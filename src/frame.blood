@@ -1,0 +1,283 @@
+/// Pulse's own window frame: a header bar that hides above the window, and edges that resize it.
+/// The compositor draws nothing. Hit testing is pure, so it can be tested without a window.
+namespace pulse.frame
+
+pub const BAR_H: f32 = 34.0
+/// The pointer this close to the top edge calls the bar.
+pub const CALL_H: f32 = 3.0
+pub const EDGE: f32 = 5.0
+const CORNER: f32 = 14.0
+const BUTTON_W: f32 = 42.0
+const SLIDE_NS: u64 = 160000000
+const DOUBLE_NS: u64 = 400000000
+
+const OWN: u64 = 1
+const MOVE: u64 = 2
+const RESIZE: u64 = 3
+const MINIMIZE: u64 = 4
+const MAXIMIZE: u64 = 5
+const STATE: u64 = 6
+
+/// Window management from Pulse's fork of `ui`. Every call returns 0 where it is not supported.
+extern service FrameSys {
+    fn frame(host: u64, op: u64, arg: u64) -> u64 = "blood_linux_frame"
+}
+
+@derive(Copy, Eq, Show) pub enum Part { Pane, Bar, Minimize, Maximize, Close, Edge(u64) }
+
+@derive(Copy) pub struct Frame {
+    /// Whether Pulse draws the frame. False leaves the compositor's own title bar alone.
+    pub own: bool = false
+    pub w: f32 = 0.0
+    pub h: f32 = 0.0
+    pub hot: Part = .Pane
+    pub maximized: bool = false
+    pub pinned: bool = false
+    pub shown: f32 = 0.0
+    priv want: bool = false
+    priv from: f32 = 0.0
+    priv since: u64 = 0
+    priv pressed: Part = .Pane
+    priv last_click: u64 = 0
+    priv down_x: f32 = 0.0
+    priv down_y: f32 = 0.0
+}
+
+pub fn new(w: f32, h: f32) -> Frame { Frame { w, h } }
+
+/// What is under the pointer. The bar wins over the edges below it, but not over the top corners.
+pub fn part_at(f: Frame, x: f32, y: f32) -> Part {
+    if !f.own { return .Pane }
+    if !f.maximized {
+        let e = edge_at(x, y, f.w, f.h)
+        // The top edge itself calls the bar, so only its corners resize.
+        if e != 0 && e != 1 { return .Edge(e) }
+    }
+    if y >= BAR_H * f.shown { return .Pane }
+    let right = f.w - x
+    if right < BUTTON_W { return .Close }
+    if right < BUTTON_W * 2.0 { return .Maximize }
+    if right < BUTTON_W * 3.0 { return .Minimize }
+    .Bar
+}
+
+/// Edge bits as xdg-shell counts them: 1 top, 2 bottom, 4 left, 8 right.
+pub fn edge_at(x: f32, y: f32, w: f32, h: f32) -> u64 {
+    let (left, right, top, bottom) = (x < EDGE, x >= w - EDGE, y < EDGE, y >= h - EDGE)
+    let across = top || bottom
+    let along = left || right
+    if !across && !along { return 0 }
+    let v: u64 = if y < CORNER && (along || top) { 1 } else if y >= h - CORNER && (along || bottom) { 2 } else { 0 }
+    let s: u64 = if x < CORNER && (across || left) { 4 } else if x >= w - CORNER && (across || right) { 8 } else { 0 }
+    v + s
+}
+
+/// Eased position of the bar, from 0 (hidden) to 1.
+priv fn slide(from: f32, to: f32, ns: u64) -> f32 {
+    if ns >= SLIDE_NS { return to }
+    let left = 1.0 - ns.to_f32() / SLIDE_NS.to_f32()
+    to + (from - to) * left * left * left
+}
+
+/// Moves the bar one step. True means it changed and the window must be drawn.
+pub fn Frame.step(mut f: Frame, now: u64) -> bool {
+    let to: f32 = if f.want || f.pinned { 1.0 } else { 0.0 }
+    let next = slide(f.from, to, now - std.num.min(now, f.since))
+    let moved = next != f.shown
+    f.shown = next
+    moved
+}
+
+pub fn Frame.moving(f: Frame) -> bool { f.shown != (if f.want || f.pinned { 1.0 } else { 0.0 }) }
+
+priv fn Frame.call(mut f: Frame, want: bool, now: u64) {
+    if want == f.want { return }
+    f.want = want
+    f.from = f.shown
+    f.since = now
+}
+
+/// Follows the pointer. True means the highlighted part changed.
+pub fn Frame.point(mut f: Frame, x: f32, y: f32, now: u64) -> bool {
+    if !f.own { return false }
+    let inside = x >= 0.0 && y >= 0.0 && x < f.w && y < f.h
+    f.call(inside && (y < CALL_H || (f.want && y < BAR_H + 6.0)), now)
+    let hot: Part = if inside { part_at(f, x, y) } else { .Pane }
+    let changed = hot != f.hot
+    f.hot = hot
+    changed
+}
+
+@derive(Copy, Eq, Show) pub enum Act { None, Taken, Close, Minimize, Maximize, Move, Resize(u64) }
+
+/// A left press. `.None` leaves it to the terminal.
+pub fn Frame.press(mut f: Frame, x: f32, y: f32, now: u64) -> Act {
+    f.pressed = f.hot
+    f.down_x = x
+    f.down_y = y
+    match f.hot {
+        .Pane => .None
+        .Edge(e) => .Resize(e)
+        .Bar => {
+            let double = f.last_click != 0 && now - std.num.min(now, f.last_click) < DOUBLE_NS
+            f.last_click = if double { 0 } else { now }
+            if double { .Maximize } else { .Taken }
+        }
+        _ => .Taken
+    }
+}
+
+/// Moving the window starts once the pointer travels, so a double click still reaches the bar.
+pub fn Frame.drag(mut f: Frame, x: f32, y: f32) -> Act {
+    if f.pressed != .Bar { return .None }
+    if std.f32.abs(x - f.down_x) + std.f32.abs(y - f.down_y) < 4.0 { return .None }
+    f.pressed = .Pane
+    f.last_click = 0
+    .Move
+}
+
+/// A button acts on release, and only if the press started on it.
+pub fn Frame.release(mut f: Frame) -> Act {
+    let from = std.mem.replace(mut f.pressed, .Pane)
+    if from == .Pane { return .None }
+    if from != f.hot { return .Taken }
+    match from { .Close => .Close, .Minimize => .Minimize, .Maximize => .Maximize, _ => .Taken }
+}
+
+pub fn Frame.claim(mut f: Frame, host: u64) needs { FrameSys } { f.own = FrameSys.frame(host, OWN, 1) == 1 }
+
+pub fn Frame.sync(mut f: Frame, host: u64) needs { FrameSys } {
+    if f.own { f.maximized = FrameSys.frame(host, STATE, 0) & 3 != 0 }
+}
+
+pub fn send(host: u64, act: Act) needs { FrameSys } {
+    let _ = match act {
+        .Move => FrameSys.frame(host, MOVE, 0)
+        .Resize(e) => FrameSys.frame(host, RESIZE, e)
+        .Minimize => FrameSys.frame(host, MINIMIZE, 0)
+        .Maximize => FrameSys.frame(host, MAXIMIZE, 0)
+        _ => 0
+    }
+}
+
+pub fn cursor(part: Part) -> ui.PointerCursor {
+    match part {
+        .Minimize => .Pointer
+        .Maximize => .Pointer
+        .Close => .Pointer
+        .Edge(e) => if e & 12 != 0 { .ResizeEW } else { .ResizeNS }
+        .Pane => .Text
+        .Bar => .Default
+    }
+}
+
+priv fn pt(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x, y) }
+
+/// The bar slides over the terminal, so no text row moves.
+pub fn draw<Msg>(f: Frame, title: str, mut v: ui.View<Msg>) {
+    if !f.own || f.shown <= 0.0 { return }
+    let clip = v.style(ui.Style { clip_children: true })
+    let bar = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 1.0)) })
+    v.col("frame", ui.Box { style: clip, h: .Fixed { pt: BAR_H * f.shown }, justify: .End }) { mut v =>
+        v.stack("bar", ui.Box { style: bar, h: .Fixed { pt: BAR_H } }) { mut v =>
+            let name = v.style(ui.Style {
+                font: ui.Font.sized(12.5, ui.FACE_MEDIUM), color: .Some(ui.Color.from_rgb(0xB8B8B8, 1.0)), text_trim: .Cap
+            })
+            let side = ui.Insets { left: BUTTON_W * 3.0, top: 0.0, right: BUTTON_W * 3.0, bottom: 0.0 }
+            v.row("name", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: side }) { mut v =>
+                v.text("title", if title.len == 0 { "Pulse" } else { title }, name)
+            }
+            v.canvas("lines", ui.Size { w: f.w, h: BAR_H }, |mut c, _| paint(f, mut c))
+        }
+    }
+}
+
+priv fn icon_ink(f: Frame, part: Part) -> ui.canvas.StrokeStyle {
+    let hex: u32 = if f.hot != part { 0x8A8A8A } else if part == .Close { pulse.theme.BLOOD } else { 0xFFFFFF }
+    ui.canvas.StrokeStyle { width: 1.3, ink: ui.Color.from_rgb(hex, 1.0) }
+}
+
+priv fn paint(f: Frame, mut c: ui.canvas.Ctx) {
+    let red = ui.canvas.StrokeStyle { width: 1.4, ink: ui.Color.from_rgb(pulse.theme.BLOOD, 1.0) }
+    // The bottom line is a heartbeat. It is drawn from the left as the bar comes in.
+    let base = BAR_H - 1.0
+    let shape = [
+        pt(0.0, base), pt(22.0, base), pt(28.0, base - 5.0), pt(33.0, base), pt(38.0, base), pt(43.0, base - 22.0)
+        pt(50.0, base), pt(56.0, base), pt(62.0, base - 6.0), pt(69.0, base), pt(f.w, base)
+    ]
+    let end = f.w * f.shown
+    for i in 0..shape.len() - 1 {
+        let (a, b) = (shape[i], shape[i + 1])
+        if a.x >= end { break }
+        let t = std.num.min((end - a.x) / (b.x - a.x), 1.0)
+        c.line(a, pt(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t), red)
+    }
+
+    let mid = BAR_H / 2.0 - 1.0
+    let (close, max, min) = (f.w - BUTTON_W * 0.5, f.w - BUTTON_W * 1.5, f.w - BUTTON_W * 2.5)
+    let r: f32 = 4.5
+    c.line(pt(min - r, mid), pt(min + r, mid), icon_ink(f, .Minimize))
+    let sq = icon_ink(f, .Maximize)
+    let s: f32 = if f.maximized { 3.2 } else { r }
+    c.line(pt(max - s, mid - s), pt(max + s, mid - s), sq)
+    c.line(pt(max + s, mid - s), pt(max + s, mid + s), sq)
+    c.line(pt(max + s, mid + s), pt(max - s, mid + s), sq)
+    c.line(pt(max - s, mid + s), pt(max - s, mid - s), sq)
+    let x = icon_ink(f, .Close)
+    c.line(pt(close - r, mid - r), pt(close + r, mid + r), x)
+    c.line(pt(close - r, mid + r), pt(close + r, mid - r), x)
+}
+
+test "the bar comes when the pointer touches the top, and leaves without moving the terminal" {
+    let f = Frame { own: true, w: 900.0, h: 600.0 }
+    let _ = f.point(400.0, 300.0, 1)
+    assert !f.moving()
+    let _ = f.point(400.0, 1.0, 1000)
+    assert f.moving()
+    let _ = f.step(1000 + SLIDE_NS)
+    assert f.shown == 1.0 && !f.moving()
+    let _ = f.point(400.0, 20.0, 2000 + SLIDE_NS)
+    assert f.hot == .Bar && !f.moving()
+    let _ = f.point(400.0, 300.0, 3000 + SLIDE_NS)
+    let _ = f.step(3000 + SLIDE_NS * 2)
+    assert f.shown == 0.0 && f.hot == .Pane
+}
+
+test "a hidden bar never takes a click from the first terminal row" {
+    let f = Frame { own: true, w: 900.0, h: 600.0 }
+    assert part_at(f, 880.0, 10.0) == .Pane
+    f.shown = 1.0
+    assert part_at(f, 880.0, 10.0) == .Close
+    assert part_at(f, 840.0, 10.0) == .Maximize
+    assert part_at(f, 800.0, 10.0) == .Minimize
+    f.own = false
+    assert part_at(f, 880.0, 10.0) == .Pane
+}
+
+test "edges and corners use the xdg-shell bits, and a maximized window has none" {
+    assert edge_at(450.0, 599.0, 900.0, 600.0) == 2
+    assert edge_at(1.0, 300.0, 900.0, 600.0) == 4
+    assert edge_at(899.0, 599.0, 900.0, 600.0) == 10
+    assert edge_at(1.0, 8.0, 900.0, 600.0) == 5
+    assert edge_at(450.0, 300.0, 900.0, 600.0) == 0
+    let f = Frame { own: true, w: 900.0, h: 600.0, maximized: true }
+    assert part_at(f, 1.0, 300.0) == .Pane
+}
+
+test "a button needs the release on itself, two quick bar clicks maximize and a drag moves" {
+    let f = Frame { own: true, w: 900.0, h: 600.0, shown: 1.0 }
+    f.hot = .Close
+    assert f.press(9.0, 9.0, 1000) == .Taken
+    f.hot = .Bar
+    assert f.release() == .Taken
+    f.hot = .Close
+    let _ = f.press(9.0, 9.0, 1000)
+    assert f.release() == .Close
+    f.hot = .Bar
+    assert f.press(9.0, 9.0, 1000) == .Taken
+    assert f.press(9.0, 9.0, 2000) == .Maximize
+    assert f.press(9.0, 9.0, 3000) == .Taken
+    assert f.drag(10.0, 9.0) == .None
+    assert f.drag(30.0, 9.0) == .Move
+    assert f.drag(60.0, 9.0) == .None
+}

@@ -14,6 +14,9 @@ Hedef ortam: Fedora, KDE, Wayland. [Ö]
 - Arka plan `#000000`. Varsayılan ANSI renkleri kitty varsayılanlarıyla yan yana karşılaştırılıp ayarlanır. [K: siyah ve canlı renk; D: palet]
 - Programların bastığı renkler değiştirilmez. Efektler çerçevede, imleçte ve geçişlerde olur; tek istisna kısa hata glitch'idir. [Ö]
 - Pulse teması: siyah zemin, kan kırmızısı yalnız vurgularda. [K]
+- Pencere başlığını masaüstü değil Pulse çizer (Wayland'da client-side). Taşıma, kenardan boyutlandırma, küçültme, büyütme ve kapatma da Pulse'ındır. [K]
+- Başlık çubuğu ile üst çubuk aynı şeydir: siyah zemin, altında kan kırmızısı bir kalp atışı çizgisi. Çizgi çubuk inerken soldan sağa çizilir. [Ö]
+- `ui` paketi Linux'ta bunu desteklemediği için küçük yamalı bir [fork](https://github.com/dethrandir/blood/tree/pulse/client-side-frame) kullanılır. X11'de masaüstünün başlığı kalır. [D]
 - Üst çubuk gizlidir, fare üst kenara gidince üstte belirir. Belirirken terminal satırları kaymaz. [K; kaymama Ö]
 - Kitty resim protokolü çalışır. [K]
 - Simge, emoji ve prompt karakterleri boş kutu çıkmaz. Sebep bulundu: `ui` 0.0.28 Linux'ta eksik karakter için tek yedek font deniyor (DejaVu Sans, yoksa Noto Sans). Nerd Font seçmek prompt okunu düzeltti, emoji ve düğme simgelerini düzeltmedi. Kalıcı çözüm karakter başına sistem fontu aramak. [D]
@@ -94,7 +97,7 @@ Aşağıdaki tuşlar öneridir ve hepsi değiştirilebilir: [Ö]
 - "Nefes alma" gibi sürekli animasyonlar düşük kare hızında çalışır ve pencere görünmüyorken durur. [Ö]
 
 ## 8. Teknik yol
-- `pty`, `vt` ve `ui.terminal` paketleri kullanılır. bterm'i çatallamak ile üstüne ince uygulama yazmak kısa bir denemeyle karşılaştırılır. [D]
+- `pty`, `vt` ve `ui.terminal` paketleri kullanılır. Pulse, `ui.terminal` üstünde kendi ince uygulamasıdır, bterm çatalı değildir. [K]
 - Blood sürümü sabitlenir (şu an 0.0.28), yükseltme ayrı iş olarak yapılır. [Ö]
 - Pulse oturana kadar kitty ve Konsole kurulu kalır. [Ö]
 
@@ -107,4 +110,4 @@ Aşağıdaki tuşlar öneridir ve hepsi değiştirilebilir: [Ö]
 
 ## 10. Açık sorular
 - Alt tuşları günlük kullanılan TUI'lerle çakışıyor mu?
-- bterm'i çatallamak mı, `ui.terminal` üstüne ince uygulama mı?
+- Hata olunca bütün pencere de glitch'lensin mi? Şimdilik yalnız metin, sonra denenir. [K]

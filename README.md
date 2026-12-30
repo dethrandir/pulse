@@ -4,7 +4,9 @@ A terminal emulator with a heartbeat, written in [Blood](https://blood-lang.org)
 
 ![A failed command tears the terminal text into red and cyan for a moment](docs/images/glitch.png)
 
-> **There is no terminal here yet.** This repo has the spec, a baseline benchmark and a playable demo of the feedback effects.
+> **Very early.** Pulse runs your shell in one window, with its own header bar. The glitch and the heartbeat are still a separate demo, and there are no tabs, tiling, search or right-click menu yet.
+
+![The header bar: a heartbeat line under the window title](docs/images/bar.png)
 
 ## The idea
 
@@ -16,15 +18,20 @@ Pulse also tells you what happened without a popup:
 - **A long command finished:** the border beats like a heart.
 - **You were in another tab:** the news slides by on a thin line at the bottom.
 
-New panes tile on their own, in the style of Hyprland.
+New panes will tile on their own, in the style of Hyprland.
 
-## Try the demo
+The header bar is Pulse's own. It stays hidden until the pointer touches the top edge, then slides over the terminal without moving a row. This works on Wayland. On X11 you get the desktop's title bar.
+
+## Try it
 
 You need Linux, [Blood](https://github.com/anomalyco/blood) 0.0.28 and what its [`ui` package needs](https://github.com/anomalyco/blood/tree/v0.0.28/pkg/ui), including `wgpu-native` v29 in `/usr/local`.
 
 ```sh
 blood test
-blood build -o pulse-demo && ./pulse-demo
+blood build -o pulse-bin && ./pulse-bin
+
+# The effects demo
+blood build pulse.demo.main -o pulse-demo && ./pulse-demo
 ```
 
 If the build cannot find `wgpu-native`, point `BLOOD_CC` at a script like this:
@@ -33,6 +40,8 @@ If the build cannot find `wgpu-native`, point `BLOOD_CC` at a script like this:
 #!/bin/sh
 exec /usr/bin/clang -DUI_LINUX_HAS_WGPU=1 -L/usr/local/lib -Wl,-rpath,/usr/local/lib "$@"
 ```
+
+Blood's `ui` package cannot draw a window without the desktop's title bar on Linux, so Pulse builds against [a fork with one small patch](https://github.com/dethrandir/blood/tree/pulse/client-side-frame).
 
 ## Docs
 

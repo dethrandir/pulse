@@ -4,17 +4,17 @@ Package {
     src: "src"
     entry: "pulse.main"
     deps: [
-        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
-        Dep { name: "ui.terminal", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true },
-        Dep { name: "pty", source: .Blood, allow_ffi: true },
-        Dep { name: "vt", source: .Blood },
-        Dep { name: "ui.tokens", source: .Blood },
+        Dep { name: "ui", source: .Git { url: "https://github.com/dethrandir/blood.git", rev: "55d29aa1871c580821eb67c41612edd69267fe4e", path: "pkg/ui" }, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
+        Dep { name: "ui.terminal", source: .Git { url: "https://github.com/dethrandir/blood.git", rev: "55d29aa1871c580821eb67c41612edd69267fe4e", path: "pkg/ui/terminal" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true },
+        Dep { name: "pty", source: .Git { url: "https://github.com/dethrandir/blood.git", rev: "55d29aa1871c580821eb67c41612edd69267fe4e", path: "pkg/pty" }, allow_ffi: true },
+        Dep { name: "vt", source: .Git { url: "https://github.com/dethrandir/blood.git", rev: "55d29aa1871c580821eb67c41612edd69267fe4e", path: "pkg/vt" } },
+        Dep { name: "ui.tokens", source: .Git { url: "https://github.com/dethrandir/blood.git", rev: "55d29aa1871c580821eb67c41612edd69267fe4e", path: "pkg/ui/tokens" } },
     ]
-    ffi: Ffi {}
+    ffi: Ffi { symbols: ["blood_linux_frame"] }
     grants: [
-        Grant { via: ["ui.terminal", "http"], source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] },
-        Grant { via: ["ui.terminal", "http", "schedule"], source: .Blood, caps: [.Clock] },
-        Grant { via: ["ui.terminal", "tls"], source: .Blood, caps: [.Fs] },
-        Grant { via: ["ui.terminal", "http", "tls.io"], source: .Blood, caps: [.Fs, .Net] },
+        Grant { via: ["ui.terminal", "http"], source: .Git { url: "https://github.com/dethrandir/blood.git", path: "pkg/http" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] },
+        Grant { via: ["ui.terminal", "http", "schedule"], source: .Git { url: "https://github.com/dethrandir/blood.git", path: "pkg/schedule" }, caps: [.Clock] },
+        Grant { via: ["ui.terminal", "tls"], source: .Git { url: "https://github.com/dethrandir/blood.git", path: "pkg/tls" }, caps: [.Fs] },
+        Grant { via: ["ui.terminal", "http", "tls.io"], source: .Git { url: "https://github.com/dethrandir/blood.git", path: "pkg/tls/io" }, caps: [.Fs, .Net] },
     ]
 }
