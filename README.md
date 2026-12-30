@@ -4,7 +4,7 @@ A terminal emulator with a heartbeat, written in [Blood](https://blood-lang.org)
 
 ![A failed command tears the terminal text into red and cyan for a moment](docs/images/glitch.png)
 
-> **Very early.** Pulse runs your shell in one window, with its own header bar. The glitch and the heartbeat are still a separate demo, and there are no tabs, tiling, search or right-click menu yet.
+> **Very early.** Pulse runs your shell in one window, with its own header bar. Failed commands glitch and long ones beat, in zsh and bash. There are no tabs, tiling, search or right-click menu yet, and emoji show as boxes.
 
 ![The header bar: a heartbeat line under the window title](docs/images/bar.png)
 
@@ -15,12 +15,12 @@ kitty's looks with Konsole's comfort: a true black background and exact colors, 
 Pulse also tells you what happened without a popup:
 
 - **A command failed:** its text glitches for 0.2 seconds. The real text never moves.
-- **A long command finished:** the border beats like a heart.
+- **A long command finished:** the border beats like a heart. Long means ten seconds.
 - **You were in another tab:** the news slides by on a thin line at the bottom.
 
 New panes will tile on their own, in the style of Hyprland.
 
-The header bar is Pulse's own. It stays hidden until the pointer touches the top edge, then slides over the terminal without moving a row. This works on Wayland. On X11 you get the desktop's title bar.
+The header bar is Pulse's own. It stays hidden until the pointer comes near the top edge, then slides over the terminal without moving a row. This works on Wayland. On X11 you get the desktop's title bar.
 
 ## Try it
 

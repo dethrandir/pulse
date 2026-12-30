@@ -1,0 +1,95 @@
+/// Starts the user's shell so that it reports each command's end and exit code (OSC 133).
+/// The user's own startup files still run, in the same order, and are never changed.
+namespace pulse.shell
+
+pub struct Launch { pub args: Vec<str>, pub env: Vec<(str, str)> }
+
+const ZSHENV: str = r##"_pulse_user="${PULSE_ZDOTDIR:-$HOME}"
+[[ -r "$_pulse_user/.zshenv" ]] && source "$_pulse_user/.zshenv"
+unset _pulse_user
+"##
+
+const ZSHRC: str = r##"_pulse_dir="$ZDOTDIR"
+if [[ -n "$PULSE_ZDOTDIR" ]]; then export ZDOTDIR="$PULSE_ZDOTDIR"; else unset ZDOTDIR; fi
+unset PULSE_ZDOTDIR
+[[ -r "${ZDOTDIR:-$HOME}/.zshrc" ]] && source "${ZDOTDIR:-$HOME}/.zshrc"
+source "$_pulse_dir/integration.zsh"
+unset _pulse_dir
+"##
+
+const BASHRC: str = r##"[ -r "$HOME/.bashrc" ] && . "$HOME/.bashrc"
+. "$PULSE_BASH_HOOK"
+unset PULSE_BASH_HOOK
+"##
+
+priv fn name_of(program: str) -> str {
+    let parts = program.split("/")
+    let last = ""
+    for p in parts { last = p.clone() }
+    last
+}
+
+/// Shells other than zsh and bash, and a cache that cannot be written, start without the reports.
+pub fn launch(program: str, home: str) -> Launch needs { std.sys.Env, std.sys.Fs } {
+    let l = Launch { args: ["-i"], env: [("TERM", "xterm-256color"), ("COLORTERM", "truecolor"), ("TERM_PROGRAM", "Pulse")] }
+    let root = "${std.sys.Env.var("XDG_CACHE_HOME") ?? "$home/.cache"}/pulse/shell"
+    let name = name_of(program)
+    let staged = try { stage(name, root)? } catch { std.sys.IoError { .. } => false }
+    if !staged { return l }
+    if name == "zsh" {
+        l.env.push(("PULSE_ZDOTDIR", std.sys.Env.var("ZDOTDIR") ?? ""))
+        l.env.push(("ZDOTDIR", "$root/zsh"))
+    } else {
+        l.args = ["--rcfile", "$root/bash/bashrc", "-i"]
+        l.env.push(("PULSE_BASH_HOOK", "$root/bash/integration.bash"))
+    }
+    l
+}
+
+priv fn stage(name: str, root: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    if name == "zsh" {
+        std.sys.Fs.make_dir_all("$root/zsh")?
+        put("$root/zsh/.zshenv", ZSHENV)?
+        put("$root/zsh/.zshrc", ZSHRC)?
+        put("$root/zsh/integration.zsh", ui.terminal.shell_integration_script(.Zsh))?
+        return true
+    }
+    if name == "bash" {
+        std.sys.Fs.make_dir_all("$root/bash")?
+        put("$root/bash/bashrc", BASHRC)?
+        put("$root/bash/integration.bash", ui.terminal.shell_integration_script(.Bash))?
+        return true
+    }
+    false
+}
+
+/// Atomic, so a shell starting in another window never reads half a file.
+priv fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(text))?
+}
+
+const QUIET: [str; 10] = ["grep", "egrep", "fgrep", "rg", "ag", "diff", "cmp", "test", "[", "[["]
+
+/// Whether exit code 1 from this command line only means "nothing found". The last command decides.
+pub fn is_quiet(line: str) -> bool {
+    let word = ""
+    let fresh = true
+    for w in line.split(" ") {
+        if w.len() == 0 { continue }
+        if w == "|" || w == "&&" || w == "||" || w == ";" { fresh = true; continue }
+        if fresh && (w == "sudo" || w == "command" || w.contains("=")) { continue }
+        if fresh { word = name_of(w) }
+        fresh = w.ends_with(";")
+    }
+    for q in QUIET { if word == q { return true } }
+    false
+}
+
+test "the last command on the line decides whether 1 is a failure" {
+    assert is_quiet("grep yok dosya")
+    assert is_quiet("cat a.txt | grep yok")
+    assert is_quiet("LC_ALL=C sudo /usr/bin/grep yok a")
+    assert !is_quiet("grep yok a | wc -l")
+    assert !is_quiet("make; false")
+    assert !is_quiet("")
+}

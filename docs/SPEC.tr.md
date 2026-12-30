@@ -17,6 +17,7 @@ Hedef ortam: Fedora, KDE, Wayland. [Ö]
 - Pencere başlığını masaüstü değil Pulse çizer (Wayland'da client-side). Taşıma, kenardan boyutlandırma, küçültme, büyütme ve kapatma da Pulse'ındır. [K]
 - Başlık çubuğu ile üst çubuk aynı şeydir: siyah zemin, altında kan kırmızısı bir kalp atışı çizgisi. Çizgi çubuk inerken soldan sağa çizilir. [Ö]
 - `ui` paketi Linux'ta bunu desteklemediği için küçük yamalı bir [fork](https://github.com/dethrandir/blood/tree/pulse/client-side-frame) kullanılır. X11'de masaüstünün başlığı kalır. [D]
+- Çubuk üst kenarın 14 puan yakınında iner. Fare aşağı inince 0,35 saniye, pencereden çıkınca 1,5 saniye bekler. Hızlı bir hareketle üstten taşmak da çubuğu çağırır. [K: kolay olması; Ö: sayılar]
 - Üst çubuk gizlidir, fare üst kenara gidince üstte belirir. Belirirken terminal satırları kaymaz. [K; kaymama Ö]
 - Kitty resim protokolü çalışır. [K]
 - Simge, emoji ve prompt karakterleri boş kutu çıkmaz. Sebep bulundu: `ui` 0.0.28 Linux'ta eksik karakter için tek yedek font deniyor (DejaVu Sans, yoksa Noto Sans). Nerd Font seçmek prompt okunu düzeltti, emoji ve düğme simgelerini düzeltmedi. Kalıcı çözüm karakter başına sistem fontu aramak. [D]
@@ -41,7 +42,7 @@ Her hareketin tek anlamı var; süs için kullanılmaz. [Ö]
 - `grep` gibi "bulunamadı" için 1 döndüren komutlar ayarlanabilir istisna listesindedir.
 - Art arda hatalarda saniyede en çok bir kez. Ekran geneli parlayıp sönmez.
 - Şiddeti ayarlanır: kapalı, hafif, tam. Sistem "hareketi azalt" diyorsa yalnız simge gösterilir.
-- Dayanak: `vt` paketi OSC 133 ile komut sonunu ve çıkış kodunu tutuyor. Efekt, asıl metnin arkasına kaydırılmış kırmızı ve camgöbeği kopyalar çizilerek `ui` ile yapılabiliyor; asıl metin yerinden oynamıyor (`src/feedback.blood`).
+- Dayanak: `vt` paketi OSC 133 ile komut sonunu ve çıkış kodunu tutuyor. Efekt, asıl metnin arkasına kaydırılmış kırmızı ve camgöbeği kopyalar çizilerek `ui` ile yapılabiliyor; asıl metin yerinden oynamıyor (`src/feedback.blood`, `src/effect.blood`). zsh ve bash, kullanıcının kendi ayar dosyalarına dokunmadan bu işaretleri verecek şekilde başlatılır (`src/shell.blood`). [D]
 
 ## 4. Digest
 - Bakılmayan olaylar tek listede toplanır: sekme, komut, süre, sonuç. [K: kanal; Ö: içerik]

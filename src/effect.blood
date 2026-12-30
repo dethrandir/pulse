@@ -1,0 +1,204 @@
+/// Turns finished commands into a glitch or a beat, and draws them around the terminal's own text.
+namespace pulse.effect
+
+const LONG_NS: u64 = 10000000000
+const GAP_NS: u64 = 1000000000
+
+@derive(Copy, Eq, Show) pub enum Kind { None, Glitch, Beat }
+
+@derive(Copy) pub struct Effect {
+    pub kind: Kind = .None
+    pub ms: u64 = 0
+    /// The command's block, from its prompt line up to the line after its output.
+    pub first: u64 = 0
+    pub last: u64 = 0
+    priv since: u64 = 0
+    priv running: Option<u64> = .None
+    priv seen: u64 = 0
+    priv glitched: u64 = 0
+}
+
+/// The newest start and end of a command among the terminal's marks.
+@derive(Copy) struct Marks { start: Option<(u64, u64)> = .None, end: Option<(u64, u64, i32)> = .None, input: Option<vt.PromptMark> = .None }
+
+priv fn newest(t: vt.Terminal, after: u64) -> Marks {
+    let m = Marks {}
+    let (s, e, p) = (0u64, 0u64, 0u64)
+    for i in 0..t.prompt_marks_len() {
+        let seq = t.prompt_marks().sequence_at(i) ?? 0
+        let .Some(mark) = t.prompt_mark_at(i) else { continue }
+        match mark.phase {
+            .Output { exit_code: .Some(code) } => if seq > e && seq > after { e = seq; m.end = .Some((seq, mark.abs_row, code)) }
+            .Output { exit_code: .None } => if seq > s { s = seq; m.start = .Some((seq, mark.abs_row)) }
+            .Input => {}
+            .Prompt => {}
+        }
+    }
+    // The prompt that belongs to this command, not the one drawn after it. A command without output
+    // ends where it started, and its end mark replaces the start mark.
+    let bound = if e > 0 { e } else { s }
+    for i in 0..t.prompt_marks_len() {
+        let seq = t.prompt_marks().sequence_at(i) ?? 0
+        if t.prompt_mark_at(i) is .Some(mark) && mark.phase == .Input && seq < bound && seq > p { p = seq; m.input = .Some(mark) }
+    }
+    m
+}
+
+priv fn command_text(t: vt.Terminal, input: Option<vt.PromptMark>) -> str {
+    let .Some(mark) = input else { return "" }
+    let top = t.primary.viewport_abs_row(0)
+    if mark.abs_row < top || mark.abs_row >= top + t.rows() { return "" }
+    // Command names are ASCII, so anything else can be left out.
+    let out = ""
+    for c in mark.col..t.size().cols {
+        let cp = t.cell(mark.abs_row - top, c).codepoint()
+        if cp == 0 { std.text.push_byte(mut out, 32) } else if cp < 128 { std.text.push_byte(mut out, cp.to_u8()) }
+    }
+    out
+}
+
+/// Reads the marks after new output. A command that ended may start an effect.
+pub fn Effect.observe(mut e: Effect, t: vt.Terminal, now: u64) {
+    if t.modes.screen != .Primary || t.prompt_marks_len() == 0 { return }
+    let m = newest(t, e.seen)
+    let ran = match e.running { .Some(at) => now - std.num.min(now, at), .None => 0 }
+    if m.end is .Some((seq, row, code)) {
+        e.seen = seq
+        e.running = .None
+        let from = match m.input { .Some(i) => i.abs_row, .None => match m.start { .Some((_, r)) => r, .None => row } }
+        e.finish(code, pulse.shell.is_quiet(command_text(t, m.input)), ran, now)
+        e.first = from
+        e.last = if row > from { row } else { from + 1 }
+    }
+    if m.start is .Some((seq, _)) && seq > e.seen && e.running is .None { e.running = .Some(now) }
+}
+
+/// A failure glitches at most once a second. A long success beats.
+pub fn Effect.finish(mut e: Effect, code: i32, quiet: bool, ran_ns: u64, now: u64) {
+    let kind: Kind = if pulse.feedback.is_failure(code, quiet) { .Glitch } else if ran_ns >= LONG_NS && code == 0 { .Beat } else { .None }
+    if kind == .None { return }
+    if kind == .Glitch {
+        if e.glitched != 0 && now - std.num.min(now, e.glitched) < GAP_NS { return }
+        e.glitched = now
+    }
+    e.kind = kind
+    e.since = now
+    e.ms = 0
+}
+
+/// Advances the effect. True means the window must be drawn, including once to clear it.
+pub fn Effect.step(mut e: Effect, now: u64) -> bool {
+    if e.kind == .None { return false }
+    e.ms = (now - std.num.min(now, e.since)) / 1000000
+    let long = if e.kind == .Glitch { pulse.feedback.GLITCH_MS } else { pulse.feedback.BEAT_MS }
+    if e.ms >= long { e.kind = .None }
+    true
+}
+
+pub fn Effect.active(e: Effect) -> bool { e.kind != .None }
+
+/// Red and cyan copies of the failed block. They go behind the terminal, whose text stays in place.
+pub fn draw_under<Msg>(e: Effect, pane: ui.terminal.PaneState, pt: f32, mut v: ui.View<Msg>) {
+    if e.kind != .Glitch || pane.term.modes.screen != .Primary { return }
+    let top = pane.term.primary.viewport_abs_row(0)
+    let m = pane.metrics
+    for r in 0..pane.term.rows() {
+        if top + r < e.first || top + r >= e.last { continue }
+        let t = pulse.feedback.tear(.Full, e.since / 1000000, e.ms, r)
+        let words = words_of(pane.term, r)
+        for (col, word) in words {
+            let x = m.pad_x + col.to_f32() * m.cell_w
+            let y = m.pad_y + r.to_f32() * m.cell_h
+            let w = word.len().to_f32() * m.cell_w + m.cell_w * 2.0
+            let font = ui.Font.sized(pt, pane.mono_face)
+            for (dx, hex) in [(t.red_dx, 0xFF0033u32), (t.cyan_dx, 0x00E5FFu32)] {
+                let _ = v.paint_text(word, ui.PaintText { at: ui.Rect.new(x + dx, y, w, m.cell_h), color: ui.Color.from_rgb(hex, t.alpha), font })
+            }
+        }
+    }
+}
+
+/// The words of a visible row with the column each starts in. Each word is placed on the cell grid
+/// by itself, so rounding in the font's width cannot add up along a long row.
+priv fn words_of(t: vt.Terminal, row: u64) -> Vec<(u64, str)> {
+    let out: Vec<(u64, str)> = []
+    let word = ""
+    let start = 0u64
+    for c in 0..t.size().cols {
+        let cell = t.cell(row, c)
+        let cp = cell.codepoint()
+        if cp > 32 {
+            if word.len() == 0 { start = c }
+            std.text.push_scalar(mut word, cp)
+        } else if word.len() > 0 && !(cell.width() is .WideTail) {
+            out.push((start, std.mem.replace(mut word, "")))
+        }
+    }
+    if word.len() > 0 { out.push((start, word)) }
+    out
+}
+
+/// The window's edge beats once after a long command.
+pub fn draw_over<Msg>(e: Effect, mut v: ui.View<Msg>) {
+    if e.kind != .Beat { return }
+    let edge = v.style(ui.Style { border_w: 2.0, border: .Some(ui.Color.from_rgb(pulse.theme.BLOOD, pulse.feedback.beat(e.ms))) })
+    v.rect("beat", ui.Box.fill().with_style(edge))
+}
+
+pub fn new() -> Effect { Effect {} }
+
+priv fn fed(bytes: str) -> vt.Terminal {
+    let t = vt.Terminal.new(10, 40)
+    t.feed(std.bytes.of_str(bytes))
+    t
+}
+
+const PROMPT: str = "\u{1b}]133;A\u{7}$ \u{1b}]133;B\u{7}"
+const RUN: str = "\r\n\u{1b}]133;C\u{7}"
+
+test "a failed command glitches its own lines and nothing else" {
+    let e = Effect {}
+    let t = fed("eski\r\n${PROMPT}yok${RUN}command not found\r\n\u{1b}]133;D;127\u{7}$PROMPT")
+    e.observe(t, 5000000)
+    assert e.kind == .Glitch
+    assert e.first == 1 && e.last == 3
+    assert e.step(5000000 + pulse.feedback.GLITCH_MS * 1000000)
+    assert !e.active()
+    e.observe(t, 9000000000)
+    assert !e.active()
+}
+
+test "each word keeps its own column" {
+    let w = words_of(fed("ls: yok  dosya"), 0)
+    assert w.len() == 3
+    assert w[1].0 == 4 && w[2].0 == 9
+    assert w[2].1 == "dosya"
+}
+
+test "a grep that finds nothing stays quiet" {
+    let e = Effect {}
+    e.observe(fed("${PROMPT}grep yok a${RUN}\u{1b}]133;D;1\u{7}$PROMPT"), 5000000)
+    assert !e.active()
+}
+
+test "a command that ran ten seconds beats, a short one does not" {
+    let e = Effect {}
+    let t = fed("${PROMPT}make$RUN")
+    e.observe(t, 1000)
+    t.feed(std.bytes.of_str("\u{1b}]133;D;0\u{7}$PROMPT"))
+    e.observe(t, 1000 + LONG_NS)
+    assert e.kind == .Beat
+    let s = Effect {}
+    s.finish(0, false, LONG_NS - 1, 1000)
+    assert !s.active()
+}
+
+test "failures in a row glitch at most once a second" {
+    let e = Effect {}
+    e.finish(1, false, 0, 1000)
+    let _ = e.step(1000 + 300000000)
+    e.finish(1, false, 0, 1000 + 400000000)
+    assert !e.active()
+    e.finish(1, false, 0, 2000 + GAP_NS)
+    assert e.kind == .Glitch
+}

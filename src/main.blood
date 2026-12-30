@@ -10,6 +10,8 @@ const FALLBACK_MS: u64 = 250
 struct Options { shot: Option<str> = .None, typed: Option<str> = .None, bar: bool = false }
 
 const SHOT_NS: u64 = 3000000000
+/// A shot is taken earlier when an effect is running, so the effect is in it.
+const SHOT_EFFECT_MS: u64 = 45
 const TYPE_NS: u64 = 1500000000
 
 priv fn options(args: [str]) -> Options {
@@ -23,14 +25,18 @@ priv fn options(args: [str]) -> Options {
     o
 }
 
-struct App { pane: ui.terminal.PaneState, frame: pulse.frame.Frame, title: str = "" }
+struct App { pane: ui.terminal.PaneState, frame: pulse.frame.Frame, effect: pulse.effect.Effect, title: str = "" }
 
 /// Everything one turn of the loop reads and writes besides the pane and the shell.
 struct Loop { x: f32 = 0.0, y: f32 = 0.0, open: bool = true, held: bool = false }
 
 priv fn draw(app: App, mut v: ui.View<u8>) {
-    v.stack("root", ui.Box.fill()) { mut v =>
+    // The pane is see-through, so an effect can sit behind its text.
+    let black = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0, 1.0)), clip_children: true })
+    v.stack("root", ui.Box.fill().with_style(black)) { mut v =>
+        pulse.effect.draw_under(app.effect, app.pane, FONT_PT, mut v)
         ui.terminal.view_pane(app.pane, mut v)
+        pulse.effect.draw_over(app.effect, mut v)
         pulse.frame.draw(app.frame, app.title, mut v)
     }
 }
@@ -144,7 +150,7 @@ priv fn handle(ev: ui.engine.HostEvent, mut app: App, mut scene: ui.Scene<u8>, m
 }
 
 priv fn run(opts: Options) -> u8
-    needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Clock, pulse.frame.FrameSys } fails { std.sys.IoError }
+    needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Clock, pulse.frame.FrameSys } fails { std.sys.IoError }
 {
     let mode: ui.SurfaceMode = if opts.shot is .Some(_) { .Headless { scale: .Retina2x } } else { .Standard { start_hidden: true, min_w_pt: 240.0, min_h_pt: 140.0 } }
     let sh = ui.Window.open(960.0, 600.0, "Pulse", ui.tokens.Theme.Dark, mode)
@@ -152,12 +158,13 @@ priv fn run(opts: Options) -> u8
     let face = if sh.font(ui.FACE_USER, "MesloLGS NF", 0) { ui.FACE_USER } else { ui.FACE_MONO }
     let cell = metrics(sh, face)
     let size = cell.grid_for(960.0, 600.0)
-    let app = App { pane: ui.terminal.PaneState.new(size.rows, size.cols, .Dark), frame: pulse.frame.new(960.0, 600.0) }
+    let app = App { pane: ui.terminal.PaneState.new(size.rows, size.cols, .Dark), frame: pulse.frame.new(960.0, 600.0), effect: pulse.effect.new() }
     // Asked for while hidden, so the compositor's own title bar never appears.
     app.frame.claim(sh.host_handle())
     if opts.shot is .None { let _ = sh.set_visible(true) }
     app.frame.pinned = opts.bar
     if opts.shot is .Some(_) { app.frame.own = true }
+    app.pane.bg_alpha = 0.0
     app.pane.mono_face = face
     app.pane.bold_face = face
     app.pane.set_custom_theme(pulse.theme.terminal(), .Dark)
@@ -166,7 +173,8 @@ priv fn run(opts: Options) -> u8
 
     let program = std.sys.Env.var("SHELL") ?? "/bin/sh"
     let home = std.sys.Env.var("HOME") ?? "/"
-    let shell = ui.terminal.LocalSession.spawn_with_env(program, ["-i"], home, size, [("TERM", "xterm-256color"), ("COLORTERM", "truecolor"), ("TERM_PROGRAM", "Pulse")])?
+    let start = pulse.shell.launch(program, home)
+    let shell = ui.terminal.LocalSession.spawn_with_env(program, start.args.view_of(), home, size, start.env.view_of())?
     // The shell must be closed even when the session fails, so errors stop here.
     let result = try serve(opts, mut shell, mut app, mut sh)
     let _ = shell.close()
@@ -212,7 +220,9 @@ priv fn serve(opts: Options, mut shell: ui.terminal.LocalSession, mut app: App, 
         app.pane.tick(now, mut actions)
         perform(mut actions, mut app, mut shell, sh, mut st, now)?
 
-        if app.frame.own && app.frame.moving() && app.frame.step(now) { app.pane.dirty = true }
+        if app.frame.own && app.frame.step(now) { app.pane.dirty = true }
+        if got > 0 { app.effect.observe(app.pane.term, now) }
+        if app.effect.step(now) { app.pane.dirty = true }
         if app.pane.has_pending_snapshot() { app.pane.flush_snapshot() }
         if app.pane.has_pending_media_sync() { app.pane.sync_gpu_media(mut sh) }
         if app.pane.dirty || sh.has_pending_submit() {
@@ -226,12 +236,12 @@ priv fn serve(opts: Options, mut shell: ui.terminal.LocalSession, mut app: App, 
             app.pane.mark_presented()
         }
 
-        if opts.shot is .Some(path) && now - started > SHOT_NS {
+        if opts.shot is .Some(path) && (now - started > SHOT_NS || app.effect.ms > SHOT_EFFECT_MS) {
             if !sh.screenshot(path) { fail std.sys.IoError { kind: .Invalid, path: path.clone() } }
             break
         }
-        let idle = if wake is .Some(_) { FALLBACK_MS } else { 4 }
-        let wait = if got >= 1048576 { 0 } else if app.frame.own && app.frame.moving() { 4 } else {
+        let idle = std.num.min(if wake is .Some(_) { FALLBACK_MS } else { 4 }, app.frame.due(now) ?? FALLBACK_MS)
+        let wait = if got >= 1048576 { 0 } else if app.effect.active() { 8 } else {
             match app.pane.next_tick_deadline_ns(now) {
                 .Some(at) => if at <= now { 0 } else { std.num.min((at - now) / 1000000 + 1, idle) }
                 .None => idle
@@ -254,7 +264,7 @@ priv fn serve(opts: Options, mut shell: ui.terminal.LocalSession, mut app: App, 
 }
 
 pub fn main() -> u8 {
-    provide { pulse.frame.FrameSys, ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live } {
+    provide { pulse.frame.FrameSys, ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.FsSys, std.sys.SystemProcess, std.sys.Clock.Live } {
         std.sys.Process.ignore_sigpipe()
         let opts = options(std.os.args())
         try { run(opts)? } catch { e => { let _ = e; 1 } }

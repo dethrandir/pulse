@@ -4,10 +4,13 @@ namespace pulse.frame
 
 pub const BAR_H: f32 = 34.0
 /// The pointer this close to the top edge calls the bar.
-pub const CALL_H: f32 = 3.0
+pub const CALL_H: f32 = 14.0
 pub const EDGE: f32 = 5.0
 const CORNER: f32 = 14.0
 const BUTTON_W: f32 = 42.0
+/// How long the bar waits after the pointer moves down into the terminal, or leaves the window.
+const LINGER_NS: u64 = 350000000
+const AWAY_NS: u64 = 1500000000
 const SLIDE_NS: u64 = 160000000
 const DOUBLE_NS: u64 = 400000000
 
@@ -37,6 +40,9 @@ extern service FrameSys {
     priv want: bool = false
     priv from: f32 = 0.0
     priv since: u64 = 0
+    priv hide_at: u64 = 0
+    priv last_x: f32 = 0.0
+    priv last_y: f32 = 0.0
     priv pressed: Part = .Pane
     priv last_click: u64 = 0
     priv down_x: f32 = 0.0
@@ -81,6 +87,10 @@ priv fn slide(from: f32, to: f32, ns: u64) -> f32 {
 
 /// Moves the bar one step. True means it changed and the window must be drawn.
 pub fn Frame.step(mut f: Frame, now: u64) -> bool {
+    if f.hide_at != 0 && now >= f.hide_at {
+        f.hide_at = 0
+        f.call(false, now)
+    }
     let to: f32 = if f.want || f.pinned { 1.0 } else { 0.0 }
     let next = slide(f.from, to, now - std.num.min(now, f.since))
     let moved = next != f.shown
@@ -89,6 +99,13 @@ pub fn Frame.step(mut f: Frame, now: u64) -> bool {
 }
 
 pub fn Frame.moving(f: Frame) -> bool { f.shown != (if f.want || f.pinned { 1.0 } else { 0.0 }) }
+
+/// Milliseconds until the bar needs another step, or `.None` while it rests.
+pub fn Frame.due(f: Frame, now: u64) -> Option<u64> {
+    if !f.own { return .None }
+    if f.moving() { return .Some(4) }
+    if f.hide_at == 0 { .None } else if f.hide_at <= now { .Some(0) } else { .Some((f.hide_at - now) / 1000000 + 1) }
+}
 
 priv fn Frame.call(mut f: Frame, want: bool, now: u64) {
     if want == f.want { return }
@@ -101,7 +118,23 @@ priv fn Frame.call(mut f: Frame, want: bool, now: u64) {
 pub fn Frame.point(mut f: Frame, x: f32, y: f32, now: u64) -> bool {
     if !f.own { return false }
     let inside = x >= 0.0 && y >= 0.0 && x < f.w && y < f.h
-    f.call(inside && (y < CALL_H || (f.want && y < BAR_H + 6.0)), now)
+    if inside {
+        if y < CALL_H || (f.want && y < BAR_H + 10.0) {
+            f.call(true, now)
+            f.hide_at = 0
+        } else if f.want && (f.hide_at == 0 || f.hide_at > now + LINGER_NS) {
+            f.hide_at = now + LINGER_NS
+        }
+        f.last_x = x
+        f.last_y = y
+    } else {
+        // A quick flick can cross the top edge between two pointer events.
+        let over_top = f.last_y < BAR_H * 2.0 && f.last_y < f.last_x && f.last_y < f.w - f.last_x
+        if over_top { f.call(true, now) }
+        if f.want { f.hide_at = now + AWAY_NS }
+        // Spent, so a second "outside" event cannot call the bar again.
+        f.last_y = f.h
+    }
     let hot: Part = if inside { part_at(f, x, y) } else { .Pane }
     let changed = hot != f.hot
     f.hot = hot
@@ -228,19 +261,35 @@ priv fn paint(f: Frame, mut c: ui.canvas.Ctx) {
     c.line(pt(close - r, mid + r), pt(close + r, mid - r), x)
 }
 
-test "the bar comes when the pointer touches the top, and leaves without moving the terminal" {
+test "the bar comes near the top, waits a little below it and then leaves" {
     let f = Frame { own: true, w: 900.0, h: 600.0 }
     let _ = f.point(400.0, 300.0, 1)
-    assert !f.moving()
-    let _ = f.point(400.0, 1.0, 1000)
-    assert f.moving()
+    assert f.due(1) is .None
+    let _ = f.point(400.0, 12.0, 1000)
     let _ = f.step(1000 + SLIDE_NS)
-    assert f.shown == 1.0 && !f.moving()
-    let _ = f.point(400.0, 20.0, 2000 + SLIDE_NS)
-    assert f.hot == .Bar && !f.moving()
-    let _ = f.point(400.0, 300.0, 3000 + SLIDE_NS)
-    let _ = f.step(3000 + SLIDE_NS * 2)
+    assert f.shown == 1.0 && f.due(1000 + SLIDE_NS) is .None
+    let below = 2000 + SLIDE_NS
+    let _ = f.point(400.0, 300.0, below)
+    let _ = f.step(below + LINGER_NS - 1)
+    assert f.shown == 1.0
+    let _ = f.step(below + LINGER_NS)
+    let _ = f.step(below + LINGER_NS + SLIDE_NS)
     assert f.shown == 0.0 && f.hot == .Pane
+}
+
+test "leaving over the top keeps the bar for a while, leaving elsewhere does not call it" {
+    let f = Frame { own: true, w: 900.0, h: 600.0 }
+    let _ = f.point(400.0, 50.0, 1000)
+    let _ = f.point(-1.0, -1.0, 2000)
+    let _ = f.step(2000 + SLIDE_NS)
+    assert f.shown == 1.0
+    let _ = f.point(400.0, 20.0, 3000 + SLIDE_NS)
+    let _ = f.step(3000 + AWAY_NS * 2)
+    assert f.shown == 1.0
+    let g = Frame { own: true, w: 900.0, h: 600.0 }
+    let _ = g.point(5.0, 50.0, 1000)
+    let _ = g.point(-1.0, -1.0, 2000)
+    assert g.due(2000) is .None
 }
 
 test "a hidden bar never takes a click from the first terminal row" {
