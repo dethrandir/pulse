@@ -1,0 +1,33 @@
+namespace pulse.feedback
+
+test "a glitch ends on time and stays within its reach" (seed: u64, mut random: std.Tape) {
+    let s = random.pick(100000)
+    let ms = random.pick(400)
+    let row = random.pick(200)
+    let t = tear(.Full, s, ms, row)
+    assert std.f32.abs(t.red_dx) <= 9.0
+    assert std.f32.abs(t.cyan_dx) <= 9.0
+    assert ms < GLITCH_MS || t.alpha == 0.0
+}
+
+test "a glitch that is switched off draws nothing" {
+    assert tear(.Off, 1, 0, 0).alpha == 0.0
+}
+
+test "a beat starts and ends at rest and its first hit is the strongest" {
+    assert beat(0) == 0.0
+    assert beat(90) == 1.0
+    assert beat(330) < beat(90)
+    assert beat(330) > 0.5
+    assert beat(BEAT_MS) == 0.0
+}
+
+test "only real failures glitch" {
+    assert is_failure(1, false)
+    assert is_failure(127, false)
+    assert !is_failure(0, false)
+    assert !is_failure(130, false)
+    assert !is_failure(148, false)
+    assert !is_failure(1, true)
+    assert is_failure(2, true)
+}

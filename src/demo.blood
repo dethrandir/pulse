@@ -1,0 +1,119 @@
+/// A window that plays Pulse's feedback on fake terminal text. It is a prototype, not the terminal.
+namespace pulse.demo
+
+@derive(Copy, Eq) pub enum Kind { Idle, Failed, Done }
+@derive(Copy, Eq) pub enum Msg { Fail, Finish, Level(pulse.feedback.Level), Tick(u64) }
+@derive(Copy) pub struct State {
+    pub kind: Kind = .Idle
+    pub level: pulse.feedback.Level = .Full
+    pub run: u64 = 0
+    pub ms: u64 = 0
+}
+
+const FRAME_MS: u64 = 16
+const RED: u32 = 0xE0142B
+const LINES: [str; 5] = [
+    "~/magnate main",
+    "$ blood build pulse.main",
+    "error: expected `str`, found `u64`",
+    "  --> src/main.blood:42:13",
+    "1 definition refused",
+]
+
+priv fn ink(row: u64) -> ui.Color {
+    if row == 0 { ui.Color.from_rgb(0x3D9BFF, 1.0) } else if row == 2 { ui.Color.from_rgb(0xFF4B4B, 1.0) } else { ui.Color.from_rgb(0xE6E6E6, 1.0) }
+}
+
+priv fn line(mut v: ui.View<Msg>, key: str, row: u64, dx: f32, color: ui.Color) {
+    let s = v.style(ui.Style {
+        font: ui.Font.sized(16.0, ui.FACE_MONO), color: .Some(color)
+        pad: ui.Insets { left: 12.0 + dx, top: 0.0, right: 0.0, bottom: 0.0 }
+    })
+    v.text(key, LINES[row], s)
+}
+
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    let glow = if s.kind == .Done { pulse.feedback.beat(s.ms) } else { 0.0 }
+    let root = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0, 1.0)), pad: ui.Insets.all(14.0) })
+    let pane = v.style(ui.Style {
+        pad: ui.Insets.all(10.0), radius: 8.0, border_w: 2.0
+        border: .Some(ui.Color.from_rgb(RED, 0.35 + 0.65 * glow))
+    })
+    v.col("root", ui.Box { h: .Fill, gap: 14.0, style: root }) { mut v =>
+        v.col("pane", ui.Box { h: .Fill, gap: 5.0, style: pane }) { mut v =>
+            for i in 0..5u64 {
+                let t = if s.kind == .Failed { pulse.feedback.tear(s.level, s.run, s.ms, i) } else { pulse.feedback.Tear {} }
+                v.stack("row${i}", ui.Box {}) { mut v =>
+                    if t.alpha > 0.0 {
+                        line(mut v, "red", i, t.red_dx, ui.Color.from_rgb(0xFF0033, t.alpha))
+                        line(mut v, "cyan", i, t.cyan_dx, ui.Color.from_rgb(0x00E5FF, t.alpha))
+                    }
+                    line(mut v, "text", i, 0.0, ink(i))
+                }
+            }
+        }
+        v.row("keys", ui.Box { gap: 10.0 }) { mut v =>
+            ui.kit.button(mut v, "fail", "Hata ver", ui.kit.ButtonStyle { kind: .Primary }, .Dark, .Fail)
+            ui.kit.button(mut v, "done", "Uzun iş bitti", ui.kit.ButtonStyle {}, .Dark, .Finish)
+            v.space()
+            ui.kit.button(mut v, "soft", "Hafif", ui.kit.ButtonStyle {}, .Dark, .Level(.Soft))
+            ui.kit.button(mut v, "full", "Tam", ui.kit.ButtonStyle {}, .Dark, .Level(.Full))
+        }
+    }
+}
+
+priv fn start(mut s: State, kind: Kind, mut cmds: ui.Cmds<Msg>) {
+    s.kind = kind
+    s.run += 1
+    s.ms = 0
+    cmds.after(std.time.millis(FRAME_MS.to_i64()), .Tick(s.run))
+}
+
+pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        .Fail => start(mut s, .Failed, mut cmds)
+        .Finish => start(mut s, .Done, mut cmds)
+        .Level(l) => { s.level = l; start(mut s, .Failed, mut cmds) }
+        .Tick(run) => if run == s.run && s.kind != .Idle {
+            s.ms += FRAME_MS
+            let end = if s.kind == .Failed { pulse.feedback.GLITCH_MS } else { pulse.feedback.BEAT_MS }
+            if s.ms >= end { s.kind = .Idle } else { cmds.after(std.time.millis(FRAME_MS.to_i64()), .Tick(run)) }
+        }
+    }
+    move cmds
+}
+
+/// `--freeze fail|done MS` holds one moment, for screenshots.
+priv fn initial() -> State needs { std.sys.Env } {
+    let args = std.os.args()
+    for i in 0..args.len() {
+        if args[i] == "--freeze" && i + 2 < args.len() {
+            let kind: Kind = if args[i + 1] == "done" { .Done } else { .Failed }
+            return State { kind, run: 7, ms: std.num.parse_u64(args[i + 2]) ?? 0 }
+        }
+    }
+    State {}
+}
+
+pub fn main() -> u8 {
+    let s = provide { std.sys.Host } { initial() }
+    provide { ui.WindowHost } { ui.run("Pulse", 640.0, 270.0, move s, draw, on) }
+}
+
+test "a failure plays once and then goes quiet" {
+    let state = State {}
+    let scene = ui.Scene.open<Msg>(64, 640.0, 270.0)
+    let shell = ui.Window.headless(.Dark)
+    let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw)
+    ui.dispatch_with(mut scene, mut state, .Fail, draw, on)
+    assert state.kind == .Failed
+    for _ in 0..13u64 { ui.dispatch_with(mut scene, mut state, .Tick(1), draw, on) }
+    assert state.kind == .Idle
+}
+
+test "a stale tick cannot advance a newer glitch" {
+    let state = State { kind: .Failed, run: 2 }
+    let scene = ui.Scene.open<Msg>(64, 640.0, 270.0)
+    ui.dispatch_with(mut scene, mut state, .Tick(1), draw, on)
+    assert state.ms == 0
+}

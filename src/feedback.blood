@@ -1,0 +1,47 @@
+/// Pulse's feedback language as pure functions of elapsed time: a glitch means a command failed,
+/// a beat means a long command finished. No clock, no drawing, so every frame can be tested.
+namespace pulse.feedback
+
+pub const GLITCH_MS: u64 = 200
+pub const BEAT_MS: u64 = 700
+
+@derive(Copy, Eq, Show) pub enum Level { Off, Soft, Full }
+
+/// How one text row is torn at one moment. Offsets are in points; the real text never moves.
+@derive(Copy) pub struct Tear { pub red_dx: f32 = 0.0, pub cyan_dx: f32 = 0.0, pub alpha: f32 = 0.0 }
+
+priv fn noise(seed: u64, step: u64, row: u64) -> u64 {
+    let x = (seed % 9973) * 7919 + (step % 1000) * 104729 + (row % 1000) * 1299709
+    (x ^ (x >> 7)) % 1000
+}
+
+/// The tear for `row`, `ms` after the failure. It holds each shape for 40 ms and fades to nothing.
+pub fn tear(level: Level, seed: u64, ms: u64, row: u64) -> Tear {
+    if level == .Off || ms >= GLITCH_MS { return Tear {} }
+    let reach: f32 = if level == .Full { 9.0 } else { 3.0 }
+    let left = 1.0 - ms.to_f32() / GLITCH_MS.to_f32()
+    let n = noise(seed, ms / 40, row)
+    let swing = n.to_f32() / 500.0 - 1.0
+    Tear { red_dx: swing * reach * left, cyan_dx: 0.0 - swing * reach * left, alpha: 0.85 * left }
+}
+
+/// Border strength from 0 to 1: a strong beat, then a weaker one, like a heart.
+pub fn beat(ms: u64) -> f32 {
+    if ms >= BEAT_MS { return 0.0 }
+    let t = ms.to_f32()
+    let first = bump(t, 90.0, 90.0)
+    let second = bump(t, 330.0, 130.0) * 0.6
+    if first > second { first } else { second }
+}
+
+priv fn bump(t: f32, center: f32, half: f32) -> f32 {
+    let d = std.f32.abs(t - center) / half
+    if d >= 1.0 { 0.0 } else { (1.0 - d) * (1.0 - d) * (1.0 + 2.0 * d) }
+}
+
+/// Whether an exit code deserves a glitch. 130 is Ctrl+C and 148 is Ctrl+Z: the user did those.
+/// `quiet` marks commands such as `grep`, where 1 only means "nothing found".
+pub fn is_failure(code: i32, quiet: bool) -> bool {
+    if code == 0 || code == 130 || code == 148 { return false }
+    !(quiet && code == 1)
+}
