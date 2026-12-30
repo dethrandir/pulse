@@ -1,0 +1,110 @@
+# Pulse · spec v0.2
+
+Durum: taslak; geri bildirim denemesi var, terminal henüz yok (2026-12-31).
+İşaretler: **[K]** kullanıcının kararı, **[Ö]** öneri (ayrıca onaylanmadı), **[D]** denemeyle kesinleşecek.
+
+## 1. Amaç
+kitty'nin görünüşü ile Konsole'un rahatlığını tek terminalde birleştirmek. Blood ile yazılır. [K]
+Başarı ölçüsü: kullanıcı kopyala-yapıştır için Konsole'a, TUI için kitty'ye geçme ihtiyacı duymaz. [Ö]
+
+Hedef ortam: Fedora, KDE, Wayland. [Ö]
+İlk sürümlerde yok: Windows ve macOS, uzak WebSocket oturumu, eklenti sistemi, ajan yan paneli. [Ö]
+
+## 2. Görünüş
+- Arka plan `#000000`. Varsayılan ANSI renkleri kitty varsayılanlarıyla yan yana karşılaştırılıp ayarlanır. [K: siyah ve canlı renk; D: palet]
+- Programların bastığı renkler değiştirilmez. Efektler çerçevede, imleçte ve geçişlerde olur; tek istisna kısa hata glitch'idir. [Ö]
+- Pulse teması: siyah zemin, kan kırmızısı yalnız vurgularda. [K]
+- Üst çubuk gizlidir, fare üst kenara gidince üstte belirir. Belirirken terminal satırları kaymaz. [K; kaymama Ö]
+- Kitty resim protokolü çalışır. [K]
+- Simge, emoji ve prompt karakterleri boş kutu çıkmaz. Sebep bulundu: `ui` 0.0.28 Linux'ta eksik karakter için tek yedek font deniyor (DejaVu Sans, yoksa Noto Sans). Nerd Font seçmek prompt okunu düzeltti, emoji ve düğme simgelerini düzeltmedi. Kalıcı çözüm karakter başına sistem fontu aramak. [D]
+
+## 3. Geri bildirim dili
+Her hareketin tek anlamı var; süs için kullanılmaz. [Ö]
+
+| Olay | Aktif panelde | Başka sekme veya alanda |
+|---|---|---|
+| Uzun iş bitti | Kenar bir kez atar | Sekme iki kez atar, bakılana kadar kısık kırmızı kalır |
+| Komut hata verdi | Kısa glitch [K] | Sekme kısaca titrer, bakılana kadar hata simgesi kalır |
+| Girdi bekliyor | Bir şey olmaz | Sekme yavaşça nefes alır |
+| Çalışıyor | Bir şey olmaz | Küçük sabit nokta |
+
+- Başka sekmede biten işi uygulama içinde gösterme isteği [K]; biçimleri öneridir.
+- "Uzun" eşiği 10 saniye, ayarlanabilir. [Ö]
+- Durum yalnız renkle anlatılmaz; hata ve bekleme için ayrıca simge vardır. [Ö]
+
+### Glitch kuralları [Ö]
+- En çok 200 ms. Yalnız biten komutun bloğunu ve panel kenarını etkiler; metin kaymaz, seçim bozulmaz, yazma beklemez.
+- Kullanıcının kestiği (130) ve askıya aldığı (148) komutlarda çalışmaz.
+- `grep` gibi "bulunamadı" için 1 döndüren komutlar ayarlanabilir istisna listesindedir.
+- Art arda hatalarda saniyede en çok bir kez. Ekran geneli parlayıp sönmez.
+- Şiddeti ayarlanır: kapalı, hafif, tam. Sistem "hareketi azalt" diyorsa yalnız simge gösterilir.
+- Dayanak: `vt` paketi OSC 133 ile komut sonunu ve çıkış kodunu tutuyor. Efekt, asıl metnin arkasına kaydırılmış kırmızı ve camgöbeği kopyalar çizilerek `ui` ile yapılabiliyor; asıl metin yerinden oynamıyor (`src/feedback.blood`).
+
+## 4. Digest
+- Bakılmayan olaylar tek listede toplanır: sekme, komut, süre, sonuç. [K: kanal; Ö: içerik]
+- Pencerenin altında ince bir şeritte haber bandı gibi kayarak geçer. [K]
+- Olay yokken şerit görünmez. Kısa metin kaymaz, fare üstüne gelince bant durur, "hareketi azalt" açıkken kaymadan sırayla gösterilir. [Ö]
+- Pencereye dönünce şeritte önce özet geçer: "3 iş bitti, 1'i hata verdi". Tıklayınca liste açılır, satır ilgili panele götürür. [Ö]
+- Bakılan olay kendiliğinden düşer. [Ö]
+- Pencere odakta değilken isteğe bağlı masaüstü bildirimi. [Ö]
+
+## 5. Klavye ve fare
+### Akıllı tuşlar [K]
+| Tuş | Davranış |
+|---|---|
+| Ctrl+C | Seçim varsa kopyalar ve seçimi kaldırır, yoksa programı keser |
+| Ctrl+V | Metni yapıştırır; panoda yalnız resim varsa tuşu uygulamaya iletir |
+| Ctrl+Z | Prompt'ta geri alır; program çalışırken askıya alır ve "Geri getir" düğmesi gösterir |
+
+- Ctrl+Shift+C/V de çalışır. Tam ekran bir program fareyi kendisi yönetiyorsa Shift ile seçim yapılır. [Ö]
+- Ctrl+Z ayrımı kabuk entegrasyonuna dayanır; entegrasyon yoksa tuş olduğu gibi iletilir. [Ö]
+- Çok satırlı yapıştırmada, program bracketed paste desteklemiyorsa onay sorulur. [Ö]
+
+### Sağ tık [K]
+Kopyala, yapıştır, ara, bağlantıyı aç, son komutun çıktısını kopyala. Ayrıca paneli böl ve kapat. [son ikisi Ö]
+
+### Hyprland usulü düzen [K]
+Yeni panel açılınca alan kendiliğinden bölünür, 1-9 çalışma alanları vardır, ana tuş Alt. Çalışma alanı ile sekme aynı şeydir: her alan üst çubukta bir sekmedir. [K]
+Aşağıdaki tuşlar öneridir ve hepsi değiştirilebilir: [Ö]
+
+| Tuş | İş |
+|---|---|
+| Alt+Q | Yeni panel |
+| Alt+Shift+Q | Paneli kapat |
+| Alt+oklar | Panele geç |
+| Alt+Shift+oklar | Paneli taşı |
+| Alt+1-9 | Çalışma alanına geç |
+| Alt+Shift+1-9 | Paneli o alana gönder |
+| Alt+Z | Paneli büyüt veya geri al |
+| Alt+sol/sağ sürükle | Paneli taşı / boyutlandır |
+
+Çakışmalar: Alt+B, Alt+F, Alt+C ve Alt+Enter kabuk, fzf ve TUI'lerde kullanıldığı için alınmaz. Alt+oklar ve Alt+rakam da bazı programlarda kullanılır; denenip kesinleşecek. [D]
+
+## 6. Bildirim API'si
+- OSC 9, 777 ve 99 bildirimleri desteklenir. [Ö]
+- `pulse notify "metin"` ve `pulse status çalışıyor|bekliyor|bitti|hata`. [Ö]
+- Yerel Unix soketi, yalnız aynı kullanıcı erişir. API yalnız olay bildirir; komut çalıştıramaz, panele yazı yazamaz, ekran okuyamaz. [Ö]
+- Gelen metin uzunlukla sınırlanır ve kontrol karakterleri atılır. [Ö]
+- T3 ve ajanlar bu kanala yazabilir. Ajan yan paneli sonra bunun üstüne kurulur. [Ö]
+
+## 7. Animasyon, hız ve bellek
+- Animasyon tuş girişini ve çıktıyı bekletmez. Ekranda değişen bir şey yokken kare çizilmez. [K]
+- Hedef sayılar aynı makinede kitty, foot, Konsole ve bterm ölçülerek konur. [K: ölçme] İlk sonuçlar: [bench/README.md](../bench/README.md). Tuş gecikmesi ve ilk karenin süresi henüz ölçülmedi. [D]
+- Önerilen çıta: açılış ve tuş gecikmesinde kitty'den kötü olmamak. [Ö]
+- "Nefes alma" gibi sürekli animasyonlar düşük kare hızında çalışır ve pencere görünmüyorken durur. [Ö]
+
+## 8. Teknik yol
+- `pty`, `vt` ve `ui.terminal` paketleri kullanılır. bterm'i çatallamak ile üstüne ince uygulama yazmak kısa bir denemeyle karşılaştırılır. [D]
+- Blood sürümü sabitlenir (şu an 0.0.28), yükseltme ayrı iş olarak yapılır. [Ö]
+- Pulse oturana kadar kitty ve Konsole kurulu kalır. [Ö]
+
+## 9. Aşamalar [Ö]
+1. **Ölçüm ve deneme:** dört terminali ölç, boş kutu sorununun sebebini bul, glitch efektini tek başına dene.
+2. **Günlük kullanılabilir çekirdek:** siyah tema, akıllı tuşlar, sağ tık, gizli çubuk, resim. Bir gün Konsole yerine kullanılır.
+3. **Hyprland düzeni:** otomatik bölme, çalışma alanları, klavye ve fare.
+4. **Pulse ruhu:** kalp atışı, glitch, sekme geri bildirimi, digest.
+5. **API:** `pulse` komutu ve soket. Sonra ajan paneli değerlendirilir.
+
+## 10. Açık sorular
+- Alt tuşları günlük kullanılan TUI'lerle çakışıyor mu?
+- bterm'i çatallamak mı, `ui.terminal` üstüne ince uygulama mı?
