@@ -1,0 +1,25 @@
+/// Keys that depend on context: Ctrl+C copies only when something is selected.
+namespace pulse.keys
+
+@derive(Copy, Eq, Show) pub enum Smart { Pass, Copy, Paste }
+
+/// `code` is the key's character. Any other modifier leaves the key to the program.
+pub fn smart(code: i32, mods: vt.KeyMods, has_selection: bool, clipboard_has_text: bool) -> Smart {
+    if !mods.ctrl || mods.shift || mods.alt || mods.super_key { return .Pass }
+    if (code == 99 || code == 67) && has_selection { return .Copy }
+    if (code == 118 || code == 86) && clipboard_has_text { return .Paste }
+    .Pass
+}
+
+test "Ctrl+C interrupts unless text is selected" {
+    let ctrl = vt.KeyMods { ctrl: true }
+    assert smart(99, ctrl, true, true) == .Copy
+    assert smart(99, ctrl, false, true) == .Pass
+    assert smart(99, vt.KeyMods { ctrl: true, alt: true }, true, true) == .Pass
+}
+
+test "Ctrl+V reaches the program when the clipboard has no text" {
+    let ctrl = vt.KeyMods { ctrl: true }
+    assert smart(118, ctrl, false, true) == .Paste
+    assert smart(118, ctrl, false, false) == .Pass
+}

@@ -1,0 +1,30 @@
+/// Pulse's default colors: true black, kitty's stock palette and a blood red cursor.
+namespace pulse.theme
+
+pub const BLOOD: u32 = 0xE0142B
+
+const ANSI: [u32; 16] = [
+    0x000000, 0xCC0403, 0x19CB00, 0xCECB00, 0x0D73CC, 0xCB1ED1, 0x0DCDCD, 0xDDDDDD,
+    0x767676, 0xF2201F, 0x23FD00, 0xFFFD00, 0x1A8FFF, 0xFD28FF, 0x14FFFF, 0xFFFFFF,
+]
+
+pub fn rgb(hex: u32) -> vt.Rgb {
+    vt.Rgb { r: ((hex >> 16) & 255).to_u8(), g: ((hex >> 8) & 255).to_u8(), b: (hex & 255).to_u8() }
+}
+
+pub fn terminal() -> ui.terminal.Theme {
+    let t = ui.terminal.Theme.dark()
+    t.fg = rgb(0xDDDDDD)
+    t.bg = rgb(0x000000)
+    t.cursor = rgb(BLOOD)
+    t.cursor_text = rgb(0xFFFFFF)
+    for i in 0..16u64 { t.ansi[i] = rgb(ANSI[i]) }
+    t
+}
+
+test "the background is true black and program red is not the brand red" {
+    let t = terminal()
+    assert t.bg == rgb(0)
+    assert t.ansi[1] == rgb(0xCC0403)
+    assert t.cursor != t.ansi[1]
+}
