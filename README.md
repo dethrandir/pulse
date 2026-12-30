@@ -4,7 +4,7 @@ A terminal emulator with a heartbeat, written in [Blood](https://blood-lang.org)
 
 ![A failed command tears the terminal text into red and cyan for a moment](docs/images/glitch.png)
 
-> **Very early.** Pulse runs your shell in one window, with its own header bar. Failed commands glitch and long ones beat, in zsh and bash. There are no tabs or tiling yet, and emoji show as boxes.
+> **Very early.** Pulse runs your shell in one window, with its own header bar. Failed commands glitch and long ones beat, in zsh and bash. There are no tabs or tiling yet.
 
 ![The header bar: a heartbeat line under the window title](docs/images/bar.png)
 
@@ -26,7 +26,7 @@ Right-click for copy, paste, find, open link and copy last output. In a program 
 
 ## Try it
 
-You need Linux, [Blood](https://github.com/anomalyco/blood) 0.0.28 and what its [`ui` package needs](https://github.com/anomalyco/blood/tree/v0.0.28/pkg/ui), including `wgpu-native` v29 in `/usr/local`.
+You need Linux, [Blood](https://github.com/anomalyco/blood) 0.0.28 and what its [`ui` package needs](https://github.com/anomalyco/blood/tree/v0.0.28/pkg/ui), including `wgpu-native` v29 in `/usr/local`. Colour emoji also need cairo 1.18 and a colour emoji font.
 
 ```sh
 blood test
@@ -43,7 +43,7 @@ If the build cannot find `wgpu-native`, point `BLOOD_CC` at a script like this:
 exec /usr/bin/clang -DUI_LINUX_HAS_WGPU=1 -L/usr/local/lib -Wl,-rpath,/usr/local/lib "$@"
 ```
 
-Blood's `ui` package cannot draw a window without the desktop's title bar on Linux, so Pulse builds against [a fork with one small patch](https://github.com/dethrandir/blood/tree/pulse/client-side-frame).
+On Linux, Blood's `ui` package cannot drop the desktop's title bar, draw colour emoji or look for a font that has a missing character. Pulse builds against [a fork that adds these](https://github.com/dethrandir/blood/tree/pulse/client-side-frame).
 
 ## Docs
 

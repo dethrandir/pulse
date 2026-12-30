@@ -233,7 +233,8 @@ priv fn run(opts: Options) -> u8
     app.pane.bold_face = face
     app.pane.set_custom_theme(pulse.theme.terminal(), .Dark)
     app.pane.set_metrics(cell, FONT_PT)
-    app.pane.color_emoji_icons = sh.has_cap(ui.CAP_ICONS)
+    // Our fork of `ui` paints them, though it does not claim every kind of icon.
+    app.pane.color_emoji_icons = true
 
     let program = std.sys.Env.var("SHELL") ?? "/bin/sh"
     let home = std.sys.Env.var("HOME") ?? "/"

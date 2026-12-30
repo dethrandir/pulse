@@ -20,7 +20,7 @@ Hedef ortam: Fedora, KDE, Wayland. [Ö]
 - Çubuk üst kenarın 14 puan yakınında iner. Fare aşağı inince 0,35 saniye, pencereden çıkınca 1,5 saniye bekler. Hızlı bir hareketle üstten taşmak da çubuğu çağırır. [K: kolay olması; Ö: sayılar]
 - Üst çubuk gizlidir, fare üst kenara gidince üstte belirir. Belirirken terminal satırları kaymaz. [K; kaymama Ö]
 - Kitty resim protokolü çalışır. [K]
-- Simge, emoji ve prompt karakterleri boş kutu çıkmaz. Sebep bulundu: `ui` 0.0.28 Linux'ta eksik karakter için tek yedek font deniyor (DejaVu Sans, yoksa Noto Sans). Nerd Font seçmek prompt okunu düzeltti, emoji ve düğme simgelerini düzeltmedi. Kalıcı çözüm karakter başına sistem fontu aramak. [D]
+- Simge, emoji ve prompt karakterleri boş kutu çıkmaz. Fork'umuz emojiyi cairo ile renkli çizer; fontta olmayan karakter için fontconfig'e hangi fontta olduğunu sorar. Arapça harfler çıkar ama henüz birleşmez. [D]
 
 ## 3. Geri bildirim dili
 Her hareketin tek anlamı var; süs için kullanılmaz. [Ö]
