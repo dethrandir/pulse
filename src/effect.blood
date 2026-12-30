@@ -138,6 +138,34 @@ priv fn words_of(t: vt.Terminal, row: u64) -> Vec<(u64, str)> {
     out
 }
 
+/// The output of the last finished command, or nothing when it printed nothing.
+pub fn last_output(mut t: vt.Terminal) -> str {
+    if t.modes.screen != .Primary { return "" }
+    let end: Option<(u64, u64)> = .None
+    let start: Option<(u64, u64)> = .None
+    for i in 0..t.prompt_marks_len() {
+        let seq = t.prompt_marks().sequence_at(i) ?? 0
+        if t.prompt_mark_at(i) is .Some(mark) && mark.phase is .Output { exit_code: .Some(_) } {
+            if seq > (match end { .Some((s, _)) => s, .None => 0 }) { end = .Some((seq, mark.abs_row)) }
+        }
+    }
+    let .Some((last, to)) = end else { return "" }
+    // The newest mark before the end is the start of the output, unless the command printed nothing.
+    for i in 0..t.prompt_marks_len() {
+        let seq = t.prompt_marks().sequence_at(i) ?? 0
+        if seq < last && seq > (match start { .Some((s, _)) => s, .None => 0 }) && t.prompt_mark_at(i) is .Some(mark) {
+            start = .Some((seq, if mark.phase is .Output { .. } { mark.abs_row } else { to }))
+        }
+    }
+    let .Some((_, from)) = start else { return "" }
+    if from >= to { return "" }
+    let before = t.selection()
+    t.set_selection(vt.Selection { anchor: vt.AbsPoint.new(from, 0), focus: vt.AbsPoint.new(to - 1, t.size().cols - 1), kind: .Line })
+    let text = t.selected_text()
+    if before is .Some(sel) { t.set_selection(sel) } else { t.clear_selection() }
+    text
+}
+
 /// The window's edge beats once after a long command.
 pub fn draw_over<Msg>(e: Effect, mut v: ui.View<Msg>) {
     if e.kind != .Beat { return }
@@ -166,6 +194,14 @@ test "a failed command glitches its own lines and nothing else" {
     assert !e.active()
     e.observe(t, 9000000000)
     assert !e.active()
+}
+
+test "the last output is copied whole, without the prompt" {
+    let t = fed("${PROMPT}ls${RUN}bir\r\niki\r\n\u{1b}]133;D;0\u{7}$PROMPT")
+    assert last_output(mut t).trim() == "bir\niki"
+    assert t.selection() is .None
+    t.feed(std.bytes.of_str("true${RUN}\u{1b}]133;D;0\u{7}$PROMPT"))
+    assert last_output(mut t) == ""
 }
 
 test "each word keeps its own column" {

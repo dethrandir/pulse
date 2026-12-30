@@ -107,7 +107,7 @@ test "a failure plays once and then goes quiet" {
     let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw)
     ui.dispatch_with(mut scene, mut state, .Fail, draw, on)
     assert state.kind == .Failed
-    for _ in 0..13u64 { ui.dispatch_with(mut scene, mut state, .Tick(1), draw, on) }
+    for _ in 0..pulse.feedback.GLITCH_MS / FRAME_MS + 1 { ui.dispatch_with(mut scene, mut state, .Tick(1), draw, on) }
     assert state.kind == .Idle
 }
 

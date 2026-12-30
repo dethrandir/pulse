@@ -15,7 +15,7 @@ Hedef ortam: Fedora, KDE, Wayland. [Ö]
 - Programların bastığı renkler değiştirilmez. Efektler çerçevede, imleçte ve geçişlerde olur; tek istisna kısa hata glitch'idir. [Ö]
 - Pulse teması: siyah zemin, kan kırmızısı yalnız vurgularda. [K]
 - Pencere başlığını masaüstü değil Pulse çizer (Wayland'da client-side). Taşıma, kenardan boyutlandırma, küçültme, büyütme ve kapatma da Pulse'ındır. [K]
-- Başlık çubuğu ile üst çubuk aynı şeydir: siyah zemin, altında kan kırmızısı bir kalp atışı çizgisi. Çizgi çubuk inerken soldan sağa çizilir. [Ö]
+- Başlık çubuğu ile üst çubuk aynı şeydir: siyah zemin, altında kan kırmızısı bir kalp atışı çizgisi. Çizgi çubuk inerken soldan sağa çizilir. [Ö] Çubuk açıkken nabız gerçekten atar: dakikada 50 atış, çubuk gizliyken hiçbir şey çizilmez. [K: animasyon; Ö: hız]
 - `ui` paketi Linux'ta bunu desteklemediği için küçük yamalı bir [fork](https://github.com/dethrandir/blood/tree/pulse/client-side-frame) kullanılır. X11'de masaüstünün başlığı kalır. [D]
 - Çubuk üst kenarın 14 puan yakınında iner. Fare aşağı inince 0,35 saniye, pencereden çıkınca 1,5 saniye bekler. Hızlı bir hareketle üstten taşmak da çubuğu çağırır. [K: kolay olması; Ö: sayılar]
 - Üst çubuk gizlidir, fare üst kenara gidince üstte belirir. Belirirken terminal satırları kaymaz. [K; kaymama Ö]
@@ -37,7 +37,7 @@ Her hareketin tek anlamı var; süs için kullanılmaz. [Ö]
 - Durum yalnız renkle anlatılmaz; hata ve bekleme için ayrıca simge vardır. [Ö]
 
 ### Glitch kuralları [Ö]
-- En çok 200 ms. Yalnız biten komutun bloğunu ve panel kenarını etkiler; metin kaymaz, seçim bozulmaz, yazma beklemez.
+- 300 ms sürer [K]. Yalnız biten komutun bloğunu ve panel kenarını etkiler; metin kaymaz, seçim bozulmaz, yazma beklemez.
 - Kullanıcının kestiği (130) ve askıya aldığı (148) komutlarda çalışmaz.
 - `grep` gibi "bulunamadı" için 1 döndüren komutlar ayarlanabilir istisna listesindedir.
 - Art arda hatalarda saniyede en çok bir kez. Ekran geneli parlayıp sönmez.
@@ -66,6 +66,10 @@ Her hareketin tek anlamı var; süs için kullanılmaz. [Ö]
 
 ### Sağ tık [K]
 Kopyala, yapıştır, ara, bağlantıyı aç, son komutun çıktısını kopyala. Ayrıca paneli böl ve kapat. [son ikisi Ö]
+
+- İlk beşi hazır, bölme ve kapatma panellerle birlikte gelir. Kullanılamayan madde soluk görünür. [D]
+- Fareyi kendisi yöneten programda menü Shift + sağ tıkla açılır. Yön tuşları, Enter ve Esc de çalışır. [Ö]
+- Menünün dili sistem dilini izler: Türkçe veya İngilizce. [Ö]
 
 ### Hyprland usulü düzen [K]
 Yeni panel açılınca alan kendiliğinden bölünür, 1-9 çalışma alanları vardır, ana tuş Alt. Çalışma alanı ile sekme aynı şeydir: her alan üst çubukta bir sekmedir. [K]

@@ -25,7 +25,7 @@ priv fn options(args: [str]) -> Options {
     o
 }
 
-struct App { pane: ui.terminal.PaneState, frame: pulse.frame.Frame, effect: pulse.effect.Effect, title: str = "" }
+struct App { pane: ui.terminal.PaneState, frame: pulse.frame.Frame, effect: pulse.effect.Effect, menu: pulse.menu.Menu, link: Option<ui.terminal.LinkTarget> = .None, title: str = "" }
 
 /// Everything one turn of the loop reads and writes besides the pane and the shell.
 struct Loop { x: f32 = 0.0, y: f32 = 0.0, open: bool = true, held: bool = false }
@@ -37,6 +37,7 @@ priv fn draw(app: App, mut v: ui.View<u8>) {
         pulse.effect.draw_under(app.effect, app.pane, FONT_PT, mut v)
         ui.terminal.view_pane(app.pane, mut v)
         pulse.effect.draw_over(app.effect, mut v)
+        pulse.menu.draw(app.menu, mut v)
         pulse.frame.draw(app.frame, app.title, mut v)
     }
 }
@@ -57,7 +58,7 @@ priv fn metrics(sh: ui.Window, face: u8) -> ui.terminal.CellMetrics needs { ui.W
 
 /// Carries out what the pane asked for. A paste request feeds the pane again, so it loops.
 priv fn perform(mut actions: Vec<ui.terminal.PaneAction>, mut app: App, mut shell: ui.terminal.LocalSession, sh: ui.Window, mut st: Loop, now: u64)
-    needs { ui.WindowHost, pty.PtySys, std.os.Libc } fails { std.sys.IoError }
+    needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Process } fails { std.sys.IoError }
 {
     while actions.len() > 0 {
         let batch = std.mem.replace(mut actions, Vec.new<ui.terminal.PaneAction>())
@@ -69,6 +70,7 @@ priv fn perform(mut actions: Vec<ui.terminal.PaneAction>, mut app: App, mut shel
                 .RequestPaste => if sh.clipboard_read() is .Some(text) {
                     app.pane.handle_input(.Paste(text), now, mut actions)
                 }
+                .OpenLink(target) => open_link(target)
                 .TitleChanged(title) => if title != app.title {
                     let _ = sh.set_title(title)
                     app.title = move title
@@ -78,6 +80,60 @@ priv fn perform(mut actions: Vec<ui.terminal.PaneAction>, mut app: App, mut shel
             }
         }
     }
+}
+
+/// Carries out a menu item.
+priv fn choose(item: pulse.menu.Item, mut app: App, sh: ui.Window, now: u64, mut actions: Vec<ui.terminal.PaneAction>)
+    needs { ui.WindowHost }
+{
+    match item {
+        .Copy => {
+            app.pane.handle_input(.Copy, now, mut actions)
+            app.pane.selection = .None
+        }
+        .Paste => actions.push(.RequestPaste)
+        .Find => app.pane.handle_input(.OpenFind, now, mut actions)
+        .OpenLink => if app.link is .Some(target) { actions.push(.OpenLink(target.clone())) }
+        .CopyOutput => { let _ = sh.clipboard_write(pulse.effect.last_output(mut app.pane.term)) }
+    }
+    app.pane.dirty = true
+}
+
+/// Opens the menu on a right click and gives it the pointer while it is open. A program that tracks
+/// the mouse keeps its right click, and Shift opens the menu there.
+priv fn menu_took(ev: ui.engine.HostEvent, mut app: App, mut sh: ui.Window, st: Loop, now: u64, mut actions: Vec<ui.terminal.PaneAction>) -> bool
+    needs { ui.WindowHost }
+{
+    if app.menu.open {
+        if app.menu.point(st.x, st.y) { app.pane.dirty = true }
+        let _ = sh.set_cursor(.Default)
+        if ev.kind == ui.engine.EV_DOWN {
+            app.menu.press(st.x, st.y)
+            app.pane.dirty = true
+        }
+        if ev.kind == ui.engine.EV_UP && app.menu.release(st.x, st.y) is .Some(item) { choose(item, mut app, sh, now, mut actions) }
+        return true
+    }
+    if ev.kind != ui.engine.EV_DOWN || !(ui.engine.button_from_mods(ev.mods) is .Right) || app.frame.hot != .Pane { return false }
+    let mods = ui.terminal.mods_from_host(ev.mods)
+    if !(app.pane.term.modes.mouse_tracking is .None) && !mods.shift { return false }
+    app.link = match app.pane.hover { .Some(h) => .Some(h.target.clone()), .None => .None }
+    let can = pulse.menu.Can {
+        copy: app.pane.selection is .Some(_), paste: sh.clipboard_read() is .Some(_)
+        open_link: app.link is .Some(_), copy_output: pulse.effect.last_output(mut app.pane.term).len() > 0
+    }
+    app.menu.show(st.x, st.y, app.frame.w, app.frame.h, can, now)
+    app.pane.dirty = true
+    true
+}
+
+/// Hands a link to the desktop. The address is an argument, never part of the command text.
+priv fn open_link(target: ui.terminal.LinkTarget) needs { std.sys.Process } {
+    let address = match target { .Url(uri) => uri.clone(), .File { path, .. } => path.clone() }
+    if !address.starts_with("/") && !address.starts_with("https://") && !address.starts_with("http://") && !address.starts_with("mailto:") { return }
+    let cmd = std.sys.command("/bin/sh")
+    for a in ["-c", "xdg-open \"$$1\" >/dev/null 2>&1 &", "sh", address] { std.sys.arg(mut cmd, a) }
+    let _ = try { std.sys.Process.run_status(cmd)?; true } catch { std.sys.IoError { .. } => false }
 }
 
 /// Gives the pointer to the header bar and the edges first. A drag that began in the terminal stays there.
@@ -120,8 +176,16 @@ priv fn handle(ev: ui.engine.HostEvent, mut app: App, mut scene: ui.Scene<u8>, m
     if ev.kind == ui.engine.EV_MOVE || ev.kind == ui.engine.EV_DOWN || ev.kind == ui.engine.EV_UP {
         st.x = ev.a.to_f32() / 16.0
         st.y = ev.b.to_f32() / 16.0
+        if menu_took(ev, mut app, mut sh, st, now, mut actions) { return }
         if frame_took(ev, mut app, mut sh, mut st, now) { return }
     }
+    if app.menu.open && ev.kind == ui.engine.EV_KEY {
+        let picked = app.menu.key(ev.a)
+        app.pane.dirty = true
+        if picked is .Some(item) { choose(item, mut app, sh, now, mut actions) }
+        return
+    }
+    if app.menu.open && ev.kind == ui.engine.EV_SCROLL { return }
     if ev.kind == ui.engine.EV_KEY {
         let mods = ui.terminal.mods_from_host(ev.mods)
         let has_text = mods.ctrl && (ev.a == 118 || ev.a == 86) && sh.clipboard_read() is .Some(_)
@@ -150,7 +214,7 @@ priv fn handle(ev: ui.engine.HostEvent, mut app: App, mut scene: ui.Scene<u8>, m
 }
 
 priv fn run(opts: Options) -> u8
-    needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Clock, pulse.frame.FrameSys } fails { std.sys.IoError }
+    needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, pulse.frame.FrameSys } fails { std.sys.IoError }
 {
     let mode: ui.SurfaceMode = if opts.shot is .Some(_) { .Headless { scale: .Retina2x } } else { .Standard { start_hidden: true, min_w_pt: 240.0, min_h_pt: 140.0 } }
     let sh = ui.Window.open(960.0, 600.0, "Pulse", ui.tokens.Theme.Dark, mode)
@@ -158,7 +222,7 @@ priv fn run(opts: Options) -> u8
     let face = if sh.font(ui.FACE_USER, "MesloLGS NF", 0) { ui.FACE_USER } else { ui.FACE_MONO }
     let cell = metrics(sh, face)
     let size = cell.grid_for(960.0, 600.0)
-    let app = App { pane: ui.terminal.PaneState.new(size.rows, size.cols, .Dark), frame: pulse.frame.new(960.0, 600.0), effect: pulse.effect.new() }
+    let app = App { pane: ui.terminal.PaneState.new(size.rows, size.cols, .Dark), frame: pulse.frame.new(960.0, 600.0), effect: pulse.effect.new(), menu: pulse.menu.new((std.sys.Env.var("LC_ALL") ?? std.sys.Env.var("LANG") ?? "").starts_with("tr")) }
     // Asked for while hidden, so the compositor's own title bar never appears.
     app.frame.claim(sh.host_handle())
     if opts.shot is .None { let _ = sh.set_visible(true) }
@@ -184,7 +248,7 @@ priv fn run(opts: Options) -> u8
 
 /// Moves bytes between the shell, the pane and the window until one of them ends.
 priv fn serve(opts: Options, mut shell: ui.terminal.LocalSession, mut app: App, mut sh: ui.Window)
-    needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Clock, pulse.frame.FrameSys } fails { std.sys.IoError }
+    needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Process, std.sys.Clock, pulse.frame.FrameSys } fails { std.sys.IoError }
 {
     let wake: Option<ui.FdWake> = match shell.wait_handle().as_raw_fd() { .Some(fd) => sh.watch_fd(fd, PTY_WAKE), .None => .None }
 
@@ -222,6 +286,7 @@ priv fn serve(opts: Options, mut shell: ui.terminal.LocalSession, mut app: App, 
 
         if app.frame.own && app.frame.step(now) { app.pane.dirty = true }
         if got > 0 { app.effect.observe(app.pane.term, now) }
+        if app.menu.step(now) { app.pane.dirty = true }
         if app.effect.step(now) { app.pane.dirty = true }
         if app.pane.has_pending_snapshot() { app.pane.flush_snapshot() }
         if app.pane.has_pending_media_sync() { app.pane.sync_gpu_media(mut sh) }
@@ -241,7 +306,7 @@ priv fn serve(opts: Options, mut shell: ui.terminal.LocalSession, mut app: App, 
             break
         }
         let idle = std.num.min(if wake is .Some(_) { FALLBACK_MS } else { 4 }, app.frame.due(now) ?? FALLBACK_MS)
-        let wait = if got >= 1048576 { 0 } else if app.effect.active() { 8 } else {
+        let wait = if got >= 1048576 { 0 } else if app.effect.active() || app.menu.unrolling() { 8 } else {
             match app.pane.next_tick_deadline_ns(now) {
                 .Some(at) => if at <= now { 0 } else { std.num.min((at - now) / 1000000 + 1, idle) }
                 .None => idle

@@ -11,6 +11,10 @@ const BUTTON_W: f32 = 42.0
 /// How long the bar waits after the pointer moves down into the terminal, or leaves the window.
 const LINGER_NS: u64 = 350000000
 const AWAY_NS: u64 = 1500000000
+const BEAT_W: f32 = 69.0
+/// 50 beats a minute: a heart at rest.
+const BEAT_EVERY_MS: u64 = 1200
+const FRAME_MS: u64 = 16
 const SLIDE_NS: u64 = 160000000
 const DOUBLE_NS: u64 = 400000000
 
@@ -41,6 +45,8 @@ extern service FrameSys {
     priv from: f32 = 0.0
     priv since: u64 = 0
     priv hide_at: u64 = 0
+    priv born: u64 = 0
+    priv beat: u64 = 0
     priv last_x: f32 = 0.0
     priv last_y: f32 = 0.0
     priv pressed: Part = .Pane
@@ -95,16 +101,21 @@ pub fn Frame.step(mut f: Frame, now: u64) -> bool {
     let next = slide(f.from, to, now - std.num.min(now, f.since))
     let moved = next != f.shown
     f.shown = next
-    moved
+    if next <= 0.0 { f.born = 0; return moved }
+    // The heart beats only while the bar is in view, so a hidden bar costs nothing.
+    if f.born == 0 { f.born = now }
+    f.beat = (now - std.num.min(now, f.born)) / 1000000
+    true
 }
 
 pub fn Frame.moving(f: Frame) -> bool { f.shown != (if f.want || f.pinned { 1.0 } else { 0.0 }) }
 
-/// Milliseconds until the bar needs another step, or `.None` while it rests.
+/// Milliseconds until the bar needs another step, or `.None` while it is hidden.
 pub fn Frame.due(f: Frame, now: u64) -> Option<u64> {
     if !f.own { return .None }
     if f.moving() { return .Some(4) }
-    if f.hide_at == 0 { .None } else if f.hide_at <= now { .Some(0) } else { .Some((f.hide_at - now) / 1000000 + 1) }
+    if f.shown > 0.0 { return .Some(FRAME_MS) }
+    .None
 }
 
 priv fn Frame.call(mut f: Frame, want: bool, now: u64) {
@@ -230,21 +241,42 @@ priv fn icon_ink(f: Frame, part: Part) -> ui.canvas.StrokeStyle {
     ui.canvas.StrokeStyle { width: 1.3, ink: ui.Color.from_rgb(hex, 1.0) }
 }
 
+@derive(Copy) struct Trace { drawn: f32 = 1.0, height: f32 = 0.0, run: f32 = 0.0, glow: f32 = 0.0 }
+
+priv fn part(ms: u64, from: u64, to: u64) -> f32 {
+    if ms <= from { 0.0 } else if ms >= to { 1.0 } else { (ms - from).to_f32() / (to - from).to_f32() }
+}
+
+/// The heartbeat at one moment. It rests as a flat line before the next beat.
+priv fn pulse_at(ms: u64) -> Trace {
+    let t = ms % BEAT_EVERY_MS
+    let fade = part(t, 380, 900)
+    let run = part(t, 220, 1000)
+    Trace { drawn: part(t, 0, 300), height: (1.0 - fade) * (1.0 - fade), run, glow: if run > 0.0 { 1.0 - run } else { 0.0 } }
+}
+
 priv fn paint(f: Frame, mut c: ui.canvas.Ctx) {
-    let red = ui.canvas.StrokeStyle { width: 1.4, ink: ui.Color.from_rgb(pulse.theme.BLOOD, 1.0) }
-    // The bottom line is a heartbeat. It is drawn from the left as the bar comes in.
     let base = BAR_H - 1.0
-    let shape = [
-        pt(0.0, base), pt(22.0, base), pt(28.0, base - 5.0), pt(33.0, base), pt(38.0, base), pt(43.0, base - 22.0)
-        pt(50.0, base), pt(56.0, base), pt(62.0, base - 6.0), pt(69.0, base), pt(f.w, base)
-    ]
     let end = f.w * f.shown
+    let p = pulse_at(f.beat)
+    let red = ui.canvas.StrokeStyle { width: 1.4, ink: ui.Color.from_rgb(pulse.theme.BLOOD, 1.0) }
+    let hot = ui.canvas.StrokeStyle { width: 2.0, ink: ui.Color.from_rgb(0xFF5A68, p.glow) }
+    // One heartbeat, drawn by a moving point as on a monitor. Ahead of the point the line is flat.
+    let shape = [
+        pt(0.0, 0.0), pt(22.0, 0.0), pt(28.0, 5.0), pt(33.0, 0.0), pt(38.0, 0.0), pt(43.0, 22.0)
+        pt(50.0, 0.0), pt(56.0, 0.0), pt(62.0, 6.0), pt(BEAT_W, 0.0)
+    ]
+    let head = std.num.min(BEAT_W * p.drawn, end)
     for i in 0..shape.len() - 1 {
         let (a, b) = (shape[i], shape[i + 1])
-        if a.x >= end { break }
-        let t = std.num.min((end - a.x) / (b.x - a.x), 1.0)
-        c.line(a, pt(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t), red)
+        if a.x >= head { break }
+        let t = std.num.min((head - a.x) / (b.x - a.x), 1.0)
+        c.line(pt(a.x, base - a.y * p.height), pt(a.x + (b.x - a.x) * t, base - (a.y + (b.y - a.y) * t) * p.height), red)
     }
+    c.line(pt(head, base), pt(end, base), red)
+    // Then the beat runs along the line to the other end and fades.
+    let front = BEAT_W + (f.w - BEAT_W) * p.run
+    if p.glow > 0.0 && front < end { c.line(pt(std.num.max(front - 110.0, BEAT_W), base), pt(front, base), hot) }
 
     let mid = BAR_H / 2.0 - 1.0
     let (close, max, min) = (f.w - BUTTON_W * 0.5, f.w - BUTTON_W * 1.5, f.w - BUTTON_W * 2.5)
@@ -267,7 +299,7 @@ test "the bar comes near the top, waits a little below it and then leaves" {
     assert f.due(1) is .None
     let _ = f.point(400.0, 12.0, 1000)
     let _ = f.step(1000 + SLIDE_NS)
-    assert f.shown == 1.0 && f.due(1000 + SLIDE_NS) is .None
+    assert f.shown == 1.0 && f.due(1000 + SLIDE_NS) is .Some(_)
     let below = 2000 + SLIDE_NS
     let _ = f.point(400.0, 300.0, below)
     let _ = f.step(below + LINGER_NS - 1)
@@ -275,6 +307,7 @@ test "the bar comes near the top, waits a little below it and then leaves" {
     let _ = f.step(below + LINGER_NS)
     let _ = f.step(below + LINGER_NS + SLIDE_NS)
     assert f.shown == 0.0 && f.hot == .Pane
+    assert f.due(below * 9) is .None
 }
 
 test "leaving over the top keeps the bar for a while, leaving elsewhere does not call it" {
@@ -329,4 +362,12 @@ test "a button needs the release on itself, two quick bar clicks maximize and a 
     assert f.drag(10.0, 9.0) == .None
     assert f.drag(30.0, 9.0) == .Move
     assert f.drag(60.0, 9.0) == .None
+}
+
+test "the heart draws a beat, then rests flat before the next" {
+    assert pulse_at(0).drawn == 0.0
+    assert pulse_at(300).drawn == 1.0 && pulse_at(300).height == 1.0
+    let rest = pulse_at(1100)
+    assert rest.height == 0.0 && rest.glow == 0.0
+    assert pulse_at(BEAT_EVERY_MS + 150).drawn == pulse_at(150).drawn
 }
