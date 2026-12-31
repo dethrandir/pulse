@@ -146,6 +146,8 @@ Başka sekmeden haber gelince: [Ö]
 - "Nefes alma" gibi sürekli animasyonlar düşük kare hızında çalışır ve pencere görünmüyorken durur. [Ö]
 
 ## 9. Teknik yol
+- Resimler kitty grafik protokolüyle çizilir. Resim metinle kayar, panelinin kenarında kesilir, `clear` ile silinir. [K]
+- Program resmi doğrudan gönderebilir ya da dosya, geçici dosya veya paylaşımlı bellek adı verebilir. Yalnız normal dosyalar okunur. Yalnız adında `tty-graphics-protocol` geçen geçici dosyalar silinir.
 - `pty`, `vt` ve `ui.terminal` paketleri kullanılır. Pulse, `ui.terminal` üstünde kendi ince uygulamasıdır, bterm çatalı değildir. [K]
 - Blood sürümü sabitlenir (şu an 0.0.28), yükseltme ayrı iş olarak yapılır. [Ö]
 - Pulse oturana kadar kitty ve Konsole kurulu kalır. [Ö]
