@@ -109,11 +109,40 @@ font_size = 12.5
 new_pane = "ctrl+shift+t"
 zoom = ""                    # turned off
 workspace = "super"          # held together with 1 to 9
+
+[effects]
+clear = "ash"                # "drip" (default), "wipe", "ash" or "none"
+close_pane = "tv"
+close_window = "none"        # "flatline" is the default
+
+[effects.commands]           # none until you write one
+"git push" = "launch"
+"rm -rf *" = "burn"
 ```
 
 The other keys are `close_pane`, `latest_news`, `bring_back`, `focus` and `move` (with the arrows) and `send` (with 1 to 9). A mistake shows up on the strip at the bottom with its line number, and the old value stays in use.
 
-With `reduced_motion` a failed command gets a red bar beside it, a finished one a still red edge, and news stands in place instead of sliding.
+## Effects
+
+Something that disappears leaves a copy of itself that plays for 0.3 to 0.4 seconds. The real screen changes at once, and what you type shows right away.
+
+| Name | What it does | Default for |
+| --- | --- | --- |
+| `drip` | the text turns red and runs down | `clear` |
+| `wipe` | a red line sweeps it away | |
+| `ash` | the letters scatter | |
+| `tv` | folds to a line, then a point, while the neighbours move in | `close_pane` |
+| `flatline` | the heartbeat line goes flat and the window goes dark | `close_window` |
+
+`clear` plays only when you clear the screen at the shell: the `clear` or `reset` command, or Ctrl+L at the prompt (zsh and bash). Programs that clear to redraw themselves, such as editors, pagers and agents, never set it off. An alias such as `c=clear` is not recognised.
+
+### Your own effects
+
+Write `~/.config/pulse-terminal/effects/<name>.toml` and use `<name>` wherever a preset goes. It is the same model the presets are made of: a duration, which cells start first, where they go, how they fade and change colour, and an optional bright line. Nothing in it runs code. Start from the commented example, [docs/effects/bleed.toml](docs/effects/bleed.toml). Saving applies it at once. Numbers out of range are brought into it, a time is at most 1 second (0.4 for closing the window), a file at most 4 KB, and a mistake shows on the bottom strip with its line number while the effect stays as it was. A name is letters, digits, `-` and `_`; a preset's name always means the preset.
+
+`[effects.commands]` plays an effect when a command **succeeds**. A pattern matches the command's words from the start, and `*` stands for any letters in a word (`*` alone is any one word). If several patterns fit, the one with the most words wins, then the one with the most letters; `"none"` carves out an exception. `launch` lifts a copy of the command and its output off the screen, `burn` burns it away. The real text stays. A failed command keeps the glitch.
+
+With `reduced_motion` no effect plays, a failed command gets a red bar beside it, a finished one a still red edge, and news stands in place instead of sliding.
 
 ## The header bar
 
@@ -132,6 +161,15 @@ Pictures work through the kitty graphics protocol, so `kitten icat` and `chafa -
 ## Try it
 
 You need Linux, [Blood](https://github.com/anomalyco/blood) 0.0.28 and what its [`ui` package needs](https://github.com/anomalyco/blood/tree/v0.0.28/pkg/ui), including `wgpu-native` v29 in `/usr/local`. Colour emoji also need cairo 1.18 and a colour emoji font.
+
+```sh
+./install.sh               # build and install for your user, no root
+./install.sh --uninstall   # remove it again, settings are kept
+```
+
+This puts the program at `~/.local/bin/pulse`, and adds Pulse to the application menu with its icon (under `$XDG_DATA_HOME`, by default `~/.local/share`). Run `./install.sh` again to upgrade, also while Pulse is open: the windows you have keep the old version until you close them. A file named `pulse` that the script did not put there is never overwritten. It needs `~/.local/bin` in your `PATH` for the `pulse` command outside Pulse; the menu entry works without it.
+
+To work on Pulse without installing it:
 
 ```sh
 blood test

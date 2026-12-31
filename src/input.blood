@@ -351,6 +351,9 @@ priv fn route(ev: ui.engine.HostEvent, mut app: App, mut scene: ui.Scene<u8>, mu
         app.frame.w = w
         app.frame.h = h
         app.frame.sync(sh.host_handle())
+        // A closing picture does not fit a window of another size.
+        app.gone = .None
+        app.slides = []
         if w > 0.0 && h > 0.0 {
             scene.input_with(mut app, ui.Input.Resize { width: w, height: h }, draw, keep)
             app.digest.wake()

@@ -149,9 +149,31 @@ Başka sekmeden haber gelince: [Ö]
 - **Hata:** satır numarasıyla bantta yazar, Pulse arkadaysa bildirim de gelir. Yanlış ayar eski değerinde kalır, diğerleri uygulanır. TOML bozuksa hiçbir şey değişmez. Dosya düzelince mesaj kalkar.
 - **Az hareket:** kayma, titreme, nabız, nefes alma ve menünün açılışı yoktur. Banda sığmayan haberler 5 saniyede bir sırayla gösterilir.
 
+### Efektler
+Çalışıyor. Kaybolan şeyin kopyası 0,3-0,4 saniye oynar. [K]
+
+- Gerçek ekran hemen değişir. Yazılan ve basılan hiç beklemez.
+- Efekt bitince hiçbir şey çizilmez, boşta işlemci 0'dır.
+- `[effects]`: `clear`, `close_pane`, `close_window`. Her biri bir efekt adı ya da `"none"`.
+- Hazır efektler: `drip`, `wipe`, `ash`, `tv`, `flatline`.
+- Seçim yapılana kadar varsayılan: `drip`, `tv`, `flatline`. [Ö]
+- `clear` yalnız kabukta temizleyince oynar: `clear` / `reset` komutu ya da istemde Ctrl+L. Kendini yeniden çizen programlar (vim, less, Claude Code) tetiklemez. `c=clear` gibi takma adlar tanınmaz. [D]
+- Ctrl+L basılı tutulursa ilk efekt sürer.
+- `close_window` en fazla 0,4 saniyedir. Kabuk hemen kapanır. Çizim takılsa da süreç kapanır. Süreç öldürülürse efekt yoktur.
+- `reduced_motion` açıkken hiçbiri oynamaz.
+- Kendi efektin: `~/.config/pulse-terminal/effects/<ad>.toml`, hazır efektlerle aynı model. Kod çalıştırmaz. Örnek: [effects/bleed.toml](effects/bleed.toml).
+  - Kaydedince uygulanır. Aralık dışı sayı sınıra çekilir. Süre en fazla 1 saniye (pencere kapatmada 0,4), dosya en fazla 4 KB.
+  - Hata satır numarasıyla bantta yazar, efekt eski halinde kalır. Hazır efekt adı her zaman hazır efekttir.
+- `[effects.commands]`: komut **başarıyla** bitince oynayan efekt, örneğin `"git push" = "launch"`. Başlangıçta kural yoktur. [K]
+  - Kalıp komutun kelimelerine baştan uyar. `*` kelime içinde her şeye uyar; tek başına bir kelimedir.
+  - Birden fazla kalıp uyarsa kelimesi çok olan, sonra harfi çok olan kazanır. `"none"` istisna yazmaya yarar.
+  - `launch` ve `burn` komut bloğunun kopyasını oynatır. Gerçek yazı kalır. Hatalı komutta glitch sürer.
+
 ## 8. Animasyon, hız ve bellek
 - Animasyon tuş girişini ve çıktıyı bekletmez. Ekranda değişen bir şey yokken kare çizilmez. [K]
-- Hedef sayılar aynı makinede kitty, foot, Konsole ve bterm ölçülerek konur. [K: ölçme] İlk sonuçlar: [bench/README.md](../bench/README.md). Tuş gecikmesi ve ilk karenin süresi henüz ölçülmedi. [D]
+- Hedef sayılar aynı makinede kitty, foot, Konsole ve bterm ölçülerek konur. [K: ölçme] Sonuçlar: [bench/README.md](../bench/README.md).
+- Tuş gecikmesi ölçüldü: ortanca 2,0 ms (kitty 4,5, foot 2,2). İlk çıktı 296 ms'de görünür (kitty 183, foot 32).
+- Yavaş kalan yer: 20 MB `cat`. Her okumadan sonra ekran beklenir. Ayrı iş olarak düzeltilecek. [Ö]
 - Önerilen çıta: açılış ve tuş gecikmesinde kitty'den kötü olmamak. [Ö]
 - "Nefes alma" gibi sürekli animasyonlar düşük kare hızında çalışır ve pencere görünmüyorken durur. [Ö]
 
@@ -162,6 +184,13 @@ Başka sekmeden haber gelince: [Ö]
 - `pty`, `vt` ve `ui.terminal` paketleri kullanılır. Pulse, `ui.terminal` üstünde kendi ince uygulamasıdır, bterm çatalı değildir. [K]
 - Blood sürümü sabitlenir (şu an 0.0.28), yükseltme ayrı iş olarak yapılır. [Ö]
 - Pulse oturana kadar kitty ve Konsole kurulu kalır. [Ö]
+
+### Kurulum
+- `./install.sh` derler ve yalnız geçerli kullanıcıya kurar; root istemez. `./install.sh --uninstall` kaldırır, ayarlar kalır.
+- Program `~/.local/bin/pulse` olur. Menü girdisi ve simge `$XDG_DATA_HOME` (yoksa `~/.local/share`) altına gider.
+- Pencerenin uygulama kimliği `pulse`'tır; KDE pencereyi bu girdiyle eşler.
+- Yeni dosya yanına yazılıp adı değiştirilir; açık Pulse bozulmaz.
+- Betiğin kurmadığı bir `pulse` dosyasının üstüne yazılmaz.
 
 ## 10. Aşamalar [Ö]
 1. **Ölçüm ve deneme:** dört terminali ölç, boş kutu sorununun sebebini bul, glitch efektini tek başına dene.

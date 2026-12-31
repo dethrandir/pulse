@@ -10,6 +10,8 @@ const MARK_MS: u64 = 1200
 
 pub struct Effect {
     pub kind: Kind = .None
+    /// A command succeeded since someone last asked.
+    pub landed: bool = false
     /// What began since someone last asked.
     pub fresh: Kind = .None
     pub ms: u64 = 0
@@ -75,13 +77,17 @@ pub fn Effect.observe(mut e: Effect, t: vt.Terminal, now: u64) {
     if t.modes.screen != .Primary || t.prompt_marks_len() == 0 { return }
     let m = newest(t, e.seen)
     let ran = match e.running { .Some(at) => now - std.num.min(now, at), .None => 0 }
+    let busy = e.running is .Some(_)
     if m.end is .Some((seq, row, code)) {
         e.seen = seq
         e.running = .None
         let from = match m.input { .Some(i) => i.abs_row, .None => match m.start { .Some((_, r)) => r, .None => row } }
         // Its first line may have left the screen by now. Then the text from its start counts.
         let text = command_text(t, m.input)
-        if text.len() > 0 { e.command = text }
+        let named = text.len() > 0
+        if named { e.command = text }
+        // Only a command that is known by name can have a rule.
+        e.landed = code == 0 && (named || busy)
         e.ran = ran
         e.finish(code, pulse.shell.is_quiet(e.command), ran, now)
         e.first = from
@@ -246,6 +252,16 @@ test "a failed command glitches its own lines and nothing else" {
     assert !e.active()
     e.observe(t, 9000000000)
     assert !e.active()
+}
+
+test "a success lands once, a failure never" {
+    let e = Effect {}
+    e.observe(fed("${PROMPT}git push${RUN}\u{1b}]133;D;0\u{7}$PROMPT"), 5000000)
+    assert e.landed && e.command == "git push"
+    assert e.first == 0 && e.last == 1
+    let f = Effect {}
+    f.observe(fed("${PROMPT}git push${RUN}\u{1b}]133;D;1\u{7}$PROMPT"), 5000000)
+    assert !f.landed
 }
 
 test "the last output is copied whole, without the prompt" {
