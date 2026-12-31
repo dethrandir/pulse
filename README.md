@@ -4,9 +4,7 @@ A terminal emulator with a heartbeat, written in [Blood](https://blood-lang.org)
 
 ![A failed command tears the terminal text into red and cyan for a moment](docs/images/glitch.png)
 
-> **Very early.** Pulse runs your shell in one window, with its own header bar. Failed commands glitch and long ones beat, in zsh and bash. There are no tabs or tiling yet.
-
-![The header bar: a heartbeat line under the window title](docs/images/bar.png)
+> **Very early.** Pulse runs your shell in panes that tile themselves, in up to nine workspaces. Failed commands glitch and long ones beat, in zsh and bash. The line that brings news from other tabs is not there yet.
 
 ## The idea
 
@@ -18,11 +16,30 @@ Pulse also tells you what happened without a popup:
 - **A long command finished:** the border beats like a heart. Long means ten seconds.
 - **You were in another tab:** the news slides by on a thin line at the bottom.
 
-New panes will tile on their own, in the style of Hyprland.
+## Panes and tabs
+
+![Three panes in one workspace, with a second workspace in the header bar](docs/images/panes.png)
+
+A new pane takes half of the focused one, along its longer side, in the style of Hyprland. It starts in the same folder. Every workspace is a tab in the header bar.
+
+| Key | Mouse | What it does |
+|---|---|---|
+| `Alt+Q` | Right-click, New pane | Open a pane |
+| `Alt+Shift+Q` | Right-click, Close pane | Close the pane |
+| `Alt+arrows` | Click | Focus a pane |
+| `Alt+Shift+arrows` | `Alt` and drag | Trade places with another pane |
+| | Drag a gap, or `Alt` and right-drag | Resize |
+| `Alt+Z` | | Show the pane alone, or bring the others back |
+| `Alt+1` to `Alt+9` | Click a tab or `+` | Go to a workspace |
+| `Alt+Shift+1` to `Alt+Shift+9` | | Take the pane to a workspace |
+
+The keys cannot be changed yet. `Alt+B`, `Alt+F`, `Alt+C` and `Alt+Enter` always reach your shell.
+
+## The header bar
 
 The header bar is Pulse's own. It stays hidden until the pointer comes near the top edge, then slides over the terminal without moving a row. The line under it is a live heartbeat. This works on Wayland. On X11 you get the desktop's title bar.
 
-Right-click for copy, paste, find, open link and copy last output. In a program that uses the mouse, hold Shift. The menu follows your system language, English or Turkish.
+Right-click for copy, paste, find, open link, copy last output, and to open or close a pane. In a program that uses the mouse, hold Shift. The menu follows your system language, English or Turkish.
 
 ## Try it
 
@@ -43,7 +60,7 @@ If the build cannot find `wgpu-native`, point `BLOOD_CC` at a script like this:
 exec /usr/bin/clang -DUI_LINUX_HAS_WGPU=1 -L/usr/local/lib -Wl,-rpath,/usr/local/lib "$@"
 ```
 
-On Linux, Blood's `ui` package cannot drop the desktop's title bar, draw colour emoji or look for a font that has a missing character. Pulse builds against [a fork that adds these](https://github.com/dethrandir/blood/tree/pulse/client-side-frame).
+On Linux, Blood's `ui` package cannot drop the desktop's title bar, leave `Ctrl+Q` to the program, draw colour emoji or look for a font that has a missing character. Pulse builds against [a fork that adds these](https://github.com/dethrandir/blood/tree/pulse/client-side-frame).
 
 ## Docs
 

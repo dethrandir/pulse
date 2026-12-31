@@ -3,12 +3,17 @@ namespace pulse
 
 struct App {
     panes: Vec<pulse.pane.Pane> = []
+    /// The workspace in view. The others rest in `desks`, where its own slot stays empty.
     tiles: pulse.tiles.Tiles
+    desks: Vec<pulse.tiles.Tiles>
+    desk: u64 = 0
     kit: pulse.pane.Kit
     frame: pulse.frame.Frame
     menu: pulse.menu.Menu
     link: Option<ui.terminal.LinkTarget> = .None
     title: str = ""
+    /// Where the focused pane is. A new pane starts there.
+    cwd: str = ""
     next: u64 = 1
     /// Whether the window itself has the keyboard.
     awake: bool = true
@@ -76,11 +81,10 @@ fn open_pane(mut app: App, mut shells: Shells, sh: ui.Window, now: u64, mut acti
     if !app.tiles.fits(area) { return true }
     let id = app.next
     let before = app.tiles.focus
-    let cwd = match app.here() { .Some(i) => app.panes[i].cwd.clone(), .None => "" }
     app.tiles.open(id, area)
     let at = area
     for p in app.tiles.places(area) { if p.id == id { at = p.at } }
-    let started = try pulse.pane.connect(id, app.kit, at, if cwd.len() == 0 { app.kit.home } else { cwd }, sh)
+    let started = try pulse.pane.connect(id, app.kit, at, if app.cwd.len() == 0 { app.kit.home } else { app.cwd }, sh)
     match move started {
         .Ok(line) => shells.lines.push(move line)
         .Err(_) => {
@@ -100,6 +104,7 @@ fn close_pane(mut app: App, mut shells: Shells, mut sh: ui.Window, id: u64, now:
     needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Threads }
 {
     app.tiles.close(id)
+    for d in mut app.desks { d.close(id) }
     if app.index(id) is .Some(i) {
         app.panes[i].state.release_gpu_media(mut sh)
         let _ = app.panes.try_remove(i)
@@ -109,7 +114,71 @@ fn close_pane(mut app: App, mut shells: Shells, mut sh: ui.Window, id: u64, now:
         if move shells.lines.try_remove(i) is .Some(line) { pulse.pane.leave(move line, mut shells.leaving) }
         break
     }
+    if app.tiles.count() == 0 && nearest_used(app) is .Some(n) { app.bring(n) }
     app.settle(now, mut actions)
+}
+
+const DESKS: u64 = 9
+
+fn no_desks() -> Vec<pulse.tiles.Tiles> {
+    let out: Vec<pulse.tiles.Tiles> = []
+    for _ in 0..DESKS { out.push(pulse.tiles.new()) }
+    out
+}
+
+fn App.used(app: App, n: u64) -> bool { (if n == app.desk { app.tiles.count() } else { app.desks[n].count() }) > 0 }
+
+priv fn nearest_used(app: App) -> Option<u64> {
+    for by in 1..DESKS {
+        if app.desk >= by && app.used(app.desk - by) { return .Some(app.desk - by) }
+        if app.desk + by < DESKS && app.used(app.desk + by) { return .Some(app.desk + by) }
+    }
+    .None
+}
+
+/// The first workspace without panes.
+fn App.spare(app: App) -> Option<u64> {
+    for n in 0..DESKS { if !app.used(n) { return .Some(n) } }
+    .None
+}
+
+/// Changes the workspace in view. The caller settles the panes and fills an empty one.
+fn App.bring(mut app: App, n: u64) {
+    if n == app.desk || n >= DESKS { return }
+    let next = std.mem.replace(mut app.desks[n], pulse.tiles.new())
+    app.desks[app.desk] = std.mem.replace(mut app.tiles, move next)
+    app.desk = n
+}
+
+/// Sends the focused pane to another workspace and follows it.
+fn App.send(mut app: App, n: u64) {
+    let area = app.area()
+    let id = app.tiles.focus
+    if n == app.desk || app.here() is .None || !app.desks[n].fits(area) { return }
+    app.tiles.close(id)
+    app.bring(n)
+    app.tiles.open(id, area)
+}
+
+/// What a tab calls its pane: the title a program set, or else the folder.
+priv fn name_of(p: pulse.pane.Pane, home: str) -> str {
+    if p.title.len() > 0 { return p.title.clone() }
+    if p.cwd == home { return "~" }
+    let last = ""
+    for part in p.cwd.split("/") { if part.len() > 0 { last = part.clone() } }
+    if last.len() > 0 { last } else { p.cwd.clone() }
+}
+
+/// The tabs of the header bar: one for every workspace in use and the one in view.
+fn App.tabs(app: App) -> Vec<pulse.frame.Tab> {
+    let out: Vec<pulse.frame.Tab> = []
+    for n in 0..DESKS {
+        if n != app.desk && !app.used(n) { continue }
+        let focus = if n == app.desk { app.tiles.focus } else { app.desks[n].focus }
+        let name = match app.index(focus) { .Some(i) => name_of(app.panes[i], app.kit.home), .None => "" }
+        out.push(pulse.frame.Tab { desk: n, name, here: n == app.desk })
+    }
+    out
 }
 
 priv fn draw(app: App, mut v: ui.View<u8>) {
@@ -123,6 +192,6 @@ priv fn draw(app: App, mut v: ui.View<u8>) {
             pulse.pane.draw(p, app.kit.pt, edge, mut v)
         }
         pulse.menu.draw(app.menu, mut v)
-        pulse.frame.draw(app.frame, app.title, mut v)
+        pulse.frame.draw(app.frame, app.tabs(), mut v)
     }
 }

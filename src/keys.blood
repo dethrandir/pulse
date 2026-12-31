@@ -17,6 +17,9 @@ pub fn smart(code: i32, mods: vt.KeyMods, has_selection: bool, clipboard_has_tex
     Zoom
     Focus(pulse.tiles.Way)
     Move(pulse.tiles.Way)
+    /// Workspaces count from 0.
+    Go(u64)
+    Send(u64)
 }
 
 /// What an Alt key does to the panes. `code` is the key's character without Shift.
@@ -28,6 +31,10 @@ pub fn command(code: i32, mods: vt.KeyMods, repeat: bool) -> Option<Command> {
     if way is .Some(w) { return .Some(if mods.shift { .Move(w) } else { .Focus(w) }) }
     // A held key must not open or close one pane after another.
     if repeat { return .None }
+    if code >= 49 && code <= 57 {
+        let n = (code - 49).to_u64()
+        return .Some(if mods.shift { .Send(n) } else { .Go(n) })
+    }
     if code == 113 || code == 81 { return .Some(if mods.shift { .Close } else { .Open }) }
     if (code == 122 || code == 90) && !mods.shift { return .Some(.Zoom) }
     .None
@@ -52,6 +59,8 @@ test "Alt keys act on panes, and the shell keeps its own" {
     assert command(113, alt, false) == .Some(.Open)
     assert command(113, both, false) == .Some(.Close)
     assert command(ui.engine.HOST_KEY_LEFT, both, true) == .Some(.Move(.Left))
+    assert command(49, alt, false) == .Some(.Go(0))
+    assert command(57, both, false) == .Some(.Send(8))
     assert command(113, alt, true) is .None
     assert command(113, vt.KeyMods { ctrl: true, alt: true }, false) is .None
     for code in [98i32, 102, 99, 13] { assert command(code, alt, false) is .None }

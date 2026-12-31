@@ -64,10 +64,11 @@ priv fn menu_opens(ev: ui.engine.HostEvent, mut app: App, sh: ui.Window, st: Han
 }
 
 /// Gives the pointer to the header bar and the edges.
-priv fn frame_took(ev: ui.engine.HostEvent, mut app: App, mut sh: ui.Window, st: Hand, now: u64) -> Option<Wish>
+priv fn frame_took(ev: ui.engine.HostEvent, mut app: App, mut sh: ui.Window, st: Hand, now: u64, mut asked: Vec<Asked>) -> Option<Wish>
     needs { ui.WindowHost, pulse.frame.FrameSys }
 {
     let left = ui.engine.button_from_mods(ev.mods) is .Left
+    app.frame.tabs = app.tabs().len()
     let act = app.frame.drag(st.x, st.y)
     if app.frame.point(st.x, st.y, now) { app.dirty = true }
     let _ = sh.set_cursor(pulse.frame.cursor(app.frame.hot))
@@ -75,6 +76,11 @@ priv fn frame_took(ev: ui.engine.HostEvent, mut app: App, mut sh: ui.Window, st:
     if is_up(ev) && left { act = app.frame.release() }
     pulse.frame.send(sh.host_handle(), act)
     if act == .Close { return .Some(.Quit) }
+    if act is .Tab(i) {
+        let tabs = app.tabs()
+        return .Some(if i < tabs.len() { go(tabs[i].desk, mut app, now, mut asked) } else { .None })
+    }
+    if act == .Plus { return .Some(match app.spare() { .Some(n) => go(n, mut app, now, mut asked), .None => .None }) }
     if act != .None || app.frame.hot != .Pane { .Some(.None) } else { .None }
 }
 
@@ -136,12 +142,27 @@ priv fn layout_took(ev: ui.engine.HostEvent, mut app: App, mut sh: ui.Window, mu
     false
 }
 
+/// Shows a workspace. An empty one gets its first pane.
+priv fn go(n: u64, mut app: App, now: u64, mut asked: Vec<Asked>) -> Wish {
+    app.bring(n)
+    app.frame.flash(now)
+    app.settle(now, mut asked)
+    if app.tiles.count() == 0 { .Open } else { .None }
+}
+
 /// Carries out one of Pulse's own keys. False leaves the key to the program.
 priv fn command_took(c: pulse.keys.Command, mut app: App, now: u64, mut asked: Vec<Asked>) -> Option<Wish> {
     let area = app.area()
     match c {
         .Open => return .Some(.Open)
         .Close => return .Some(.Close)
+        .Go(n) => return .Some(go(n, mut app, now, mut asked))
+        .Send(n) => {
+            app.send(n)
+            app.frame.flash(now)
+            app.settle(now, mut asked)
+            return .Some(.None)
+        }
         _ => {}
     }
     // A pane that is alone has nowhere to go, so its program gets the arrows.
@@ -210,7 +231,7 @@ priv fn route(ev: ui.engine.HostEvent, mut app: App, mut scene: ui.Scene<u8>, mu
         if ev.kind == ui.engine.EV_SCROLL { return .None }
     }
     if pointer && st.held is .None {
-        if st.grip is .None && frame_took(ev, mut app, mut sh, st, now) is .Some(wish) { return wish }
+        if st.grip is .None && frame_took(ev, mut app, mut sh, st, now, mut asked) is .Some(wish) { return wish }
         if layout_took(ev, mut app, mut sh, mut st, now, mut asked) { return .None }
         if is_down(ev) && app.under(st.x, st.y) is .Some(i) {
             let id = app.panes[i].id

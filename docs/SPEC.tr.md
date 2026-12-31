@@ -86,6 +86,18 @@ Aşağıdaki tuşlar öneridir ve hepsi değiştirilebilir: [Ö]
 | Alt+Z | Paneli büyüt veya geri al |
 | Alt+sol/sağ sürükle | Paneli taşı / boyutlandır |
 
+Şu an böyle çalışır: [Ö]
+
+- Yeni panel, seçili panelin uzun kenarını ikiye böler ve onunla aynı klasörde açılır.
+- Seçili panelin çevresinde ince kırmızı bir çizgi vardır. Tek panelde çizgi çizilmez.
+- Panel tıklayınca seçilir. Tekerlek, seçili olmasa da farenin altındaki paneli kaydırır.
+- Paneller arasındaki boşluk sürüklenince boyut değişir. Alt+sol sürükleme iki panelin yerini değiştirir.
+- Tek panel varken Alt+oklar ve Alt+Z kabuğa gider.
+- Alt+rakam üst çubuğu 0,9 saniye gösterir. Boş bir alana geçince orada bir kabuk açılır.
+- Bir alanın son paneli kapanınca en yakın dolu alana geçilir. Son panel kapanınca pencere de kapanır.
+- Kapatılan kabuk arka planda biter, diğer paneller beklemez. [D]
+- Ctrl+Q pencereyi kapatmaz, programa gider. [D]
+
 Çakışmalar: Alt+B, Alt+F, Alt+C ve Alt+Enter kabuk, fzf ve TUI'lerde kullanıldığı için alınmaz. Alt+oklar ve Alt+rakam da bazı programlarda kullanılır; denenip kesinleşecek. [D]
 
 ## 6. Bildirim API'si

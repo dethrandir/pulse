@@ -57,7 +57,11 @@ priv fn perform(mut asked: Vec<Asked>, mut app: App, mut shells: Shells, sh: ui.
                     for o in move out { asked.push(Asked { id, what: move o }) }
                 }
                 .OpenLink(target) => open_link(target)
-                .TitleChanged(title) => app.panes[i].title = move title
+                .TitleChanged(title) => if title != app.panes[i].title {
+                    app.panes[i].title = move title
+                    // Every tab shows a title, also those of panes out of view.
+                    if app.frame.shown > 0.0 { app.dirty = true }
+                }
                 .CwdChanged(dir) => app.panes[i].cwd = ui.terminal.strip_file_uri_cwd(dir)
                 _ => {}
             }
@@ -68,10 +72,10 @@ priv fn perform(mut asked: Vec<Asked>, mut app: App, mut shells: Shells, sh: ui.
 /// The window carries the title of the focused pane.
 priv fn name_window(mut app: App, sh: ui.Window) needs { ui.WindowHost } {
     let .Some(i) = app.here() else { return }
+    if app.panes[i].cwd != app.cwd { app.cwd = app.panes[i].cwd.clone() }
     if app.panes[i].title == app.title { return }
     app.title = app.panes[i].title.clone()
     let _ = sh.set_title(if app.title.len() == 0 { "Pulse" } else { app.title })
-    if app.frame.shown > 0.0 { app.dirty = true }
 }
 
 /// Hands a link to the desktop. The address is an argument, never part of the command text.
@@ -95,7 +99,7 @@ priv fn run(opts: Options) -> u8
     let start = pulse.shell.launch(program, home)
     let kit = pulse.pane.Kit { cell: metrics(sh, face), pt: FONT_PT, face, program, home, start }
     let menu = pulse.menu.new((std.sys.Env.var("LC_ALL") ?? std.sys.Env.var("LANG") ?? "").starts_with("tr"))
-    let app = App { tiles: pulse.tiles.new(), kit, frame: pulse.frame.new(960.0, 600.0), menu }
+    let app = App { tiles: pulse.tiles.new(), desks: no_desks(), kit, frame: pulse.frame.new(960.0, 600.0), menu }
     // Asked for while hidden, so the compositor's own title bar never appears.
     app.frame.claim(sh.host_handle())
     if opts.shot is .None { let _ = sh.set_visible(true) }
