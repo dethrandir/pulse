@@ -1,0 +1,200 @@
+/// Asks before a paste that would run by itself: text with a line break, sent to a program that has not
+/// turned on bracketed paste. With bracketed paste on the program holds it, so nothing is asked.
+namespace pulse.paste
+
+const LINES: u64 = 4
+const WIDE: u64 = 52
+
+const W: f32 = 460.0
+const PAD: f32 = 16.0
+const ROW: f32 = 18.0
+const HEAD: f32 = 32.0
+const HIGH: f32 = 30.0
+const GAP: f32 = 10.0
+
+@derive(Copy, Eq, Show) pub enum Button { None, Paste, Cancel }
+
+/// A paste that waits for an answer.
+pub struct Ask {
+    pub pane: u64
+    pub text: str
+    pub lines: u64
+    pub preview: Vec<str>
+    /// The button under the pointer, and the one a press began on.
+    pub hot: Button = .None
+    pub pressed: Button = .None
+    /// Set once it has been drawn. Before that no key can answer it.
+    pub seen: bool = false
+}
+
+/// Line breaks at the end would only run the last line, so without bracketed paste they are dropped.
+pub fn payload(text: str, bracketed: bool) -> str {
+    if bracketed { return text.clone() }
+    let end = text.len()
+    while end > 0 && (text[end - 1..end] == "\n" || text[end - 1..end] == "\r") { end -= 1 }
+    text[0..end].clone()
+}
+
+pub fn asks(text: str, bracketed: bool) -> bool {
+    let out = payload(text, bracketed)
+    !bracketed && (out.contains("\n") || out.contains("\r"))
+}
+
+/// The bytes for the program. Every ESC is replaced, so the text cannot end a bracketed paste early.
+pub fn bytes(text: str, bracketed: bool) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    vt.encode_paste_into(payload(text, bracketed), bracketed, mut out)
+    out
+}
+
+/// One line as the preview shows it: no control characters, and not too long.
+priv fn shown(line: str) -> str {
+    let out = ""
+    let n = 0u64
+    for code: u32 in line.chars() {
+        if n == WIDE { return "$out…" }
+        std.text.push_scalar(mut out, if code == 9 { 32 } else if code < 32 || (code >= 127 && code < 160) { 0xB7 } else { code })
+        n += 1
+    }
+    out
+}
+
+pub fn ask(pane: u64, text: str) -> Ask {
+    let preview: Vec<str> = []
+    let lines = 0u64
+    for line in payload(text, false).replace("\r\n", "\n").replace("\r", "\n").split("\n") {
+        if lines < LINES { preview.push(shown(line)) }
+        lines += 1
+    }
+    Ask { pane, text: text.clone(), lines, preview }
+}
+
+priv fn height(a: Ask) -> f32 {
+    let rows = a.preview.len().to_f32() + if a.lines > a.preview.len() { 1.0 } else { 0.0 }
+    PAD * 2.0 + HEAD + rows * ROW + GAP + HIGH
+}
+
+/// The card in the middle of a window, and its two buttons.
+@derive(Copy) pub struct Layout { pub card: ui.Rect, pub cancel: ui.Rect, pub paste: ui.Rect }
+
+pub fn layout(a: Ask, w: f32, h: f32) -> Layout {
+    let wide = std.num.min(W, std.num.max(w - GAP * 2.0, 0.0))
+    let high = height(a)
+    let x = std.num.max((w - wide) / 2.0, 0.0)
+    let y = std.num.max((h - high) / 2.0, 0.0)
+    let each = std.num.max((wide - PAD * 2.0 - GAP) / 2.0, 0.0)
+    let at = y + high - PAD - HIGH
+    Layout { card: ui.Rect.new(x, y, wide, high), cancel: ui.Rect.new(x + PAD, at, each, HIGH), paste: ui.Rect.new(x + PAD + each + GAP, at, each, HIGH) }
+}
+
+pub fn Ask.at(a: Ask, x: f32, y: f32, w: f32, h: f32) -> Button {
+    let l = layout(a, w, h)
+    if pulse.tiles.inside(l.paste, x, y) { .Paste } else if pulse.tiles.inside(l.cancel, x, y) { .Cancel } else { .None }
+}
+
+/// What a key answers. Everything else, and a held key, is swallowed.
+pub fn key(a: Ask, code: i32, repeat: bool) -> Button {
+    if repeat { return .None }
+    if code == ui.engine.HOST_KEY_ESCAPE { .Cancel } else if code == ui.engine.HOST_KEY_ENTER && a.seen { .Paste } else { .None }
+}
+
+priv fn title(lines: u64, turkish: bool) -> str { if turkish { "$lines satır yapıştırılsın mı?" } else { "Paste $lines lines?" } }
+
+priv fn rest(lines: u64, turkish: bool) -> str { if turkish { "… ve $lines satır daha" } else if lines == 1 { "… and 1 more line" } else { "… and $lines more lines" } }
+
+pub fn draw<Msg>(a: Ask, w: f32, h: f32, face: u8, turkish: bool, mut v: ui.View<Msg>) {
+    let l = layout(a, w, h)
+    let sheet = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x0A0A0A, 1.0)), radius: 8.0, border_w: 1.0
+        border: .Some(ui.Color.from_rgb(pulse.theme.BLOOD, 0.75)), clip_children: true
+    })
+    let head = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_MEDIUM), color: .Some(ui.Color.from_rgb(0xFFFFFF, 1.0)) })
+    let code = v.style(ui.Style { font: ui.Font.sized(12.0, face), color: .Some(ui.Color.from_rgb(0xCFCFCF, 1.0)) })
+    let dim = v.style(ui.Style { font: ui.Font.sized(11.5, ui.FACE_MEDIUM), color: .Some(ui.Color.from_rgb(0x8A8A8A, 1.0)) })
+    v.col("paste_at", ui.Box { h: .Fill, pad: ui.Insets { left: l.card.x, top: l.card.y, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.col("paste", ui.Box { style: sheet, w: .Fixed { pt: l.card.w }, h: .Fixed { pt: l.card.h }, pad: ui.Insets { left: PAD, top: PAD, right: PAD, bottom: PAD } }) { mut v =>
+            v.row("head", ui.Box { h: .Fixed { pt: HEAD }, align: .Start }) { mut v => v.text("title", title(a.lines, turkish), head) }
+            for i in 0..a.preview.len() {
+                v.row_at("line", i, ui.Box { h: .Fixed { pt: ROW }, align: .Center }) { mut v => v.text("text", a.preview[i].clone(), code) }
+            }
+            if a.lines > a.preview.len() {
+                v.row("rest", ui.Box { h: .Fixed { pt: ROW }, align: .Center }) { mut v => v.text("text", rest(a.lines - a.preview.len(), turkish), dim) }
+            }
+            v.rect("gap", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: GAP } })
+            v.row("buttons", ui.Box { h: .Fixed { pt: HIGH }, gap: GAP }) { mut v =>
+                button(mut v, "cancel", if turkish { "Vazgeç" } else { "Cancel" }, "Esc", a.hot == .Cancel, false, l.cancel.w)
+                button(mut v, "confirm", if turkish { "Yapıştır" } else { "Paste" }, "Enter", a.hot == .Paste, true, l.paste.w)
+            }
+        }
+    }
+}
+
+priv fn button<Msg>(mut v: ui.View<Msg>, id: str, name: str, key: str, hot: bool, main: bool, w: f32) {
+    let sheet = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(if hot { 0x2A0509 } else { 0x0A0A0A }, 1.0)), radius: 6.0, border_w: 1.0
+        border: .Some(ui.Color.from_rgb(if main { pulse.theme.BLOOD } else { 0x5A5A5A }, if hot { 1.0 } else { 0.75 }))
+    })
+    let text = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM), color: .Some(ui.Color.from_rgb(0xFFFFFF, 1.0)) })
+    let keys = v.style(ui.Style { font: ui.Font.sized(11.5, ui.FACE_MEDIUM), color: .Some(ui.Color.from_rgb(0x8A8A8A, 1.0)) })
+    v.row(id, ui.Box { style: sheet, w: .Fixed { pt: w }, h: .Fixed { pt: HIGH }, align: .Center, gap: 11.0, pad: ui.Insets { left: 12.0, top: 0.0, right: 12.0, bottom: 0.0 } }) { mut v =>
+        v.text("name", name, text)
+        v.space()
+        v.text("keys", key, keys)
+    }
+}
+
+priv fn same(b: std.bytes.Bytes, text: str) -> bool {
+    let got = b.view_of()
+    let want: [u8] = text[0..text.len()]
+    if got.len() != want.len() { return false }
+    for i in 0..got.len() { if got[i] != want[i] { return false } }
+    true
+}
+
+test "only an unbracketed paste with a line break is asked about" {
+    assert asks("a\nb", false)
+    assert asks("a\rb", false)
+    assert asks("a\r\nb\r\n", false)
+    assert !asks("a\nb", true)
+    assert !asks("echo hi\n", false)
+    assert !asks("echo hi", false)
+    assert !asks("", false)
+}
+
+test "trailing line breaks run nothing" {
+    assert same(bytes("echo hi\r\n\n", false), "echo hi")
+    assert same(bytes("a\nb\n", false), "a\rb")
+}
+
+test "pasted text cannot break out of bracketed paste" {
+    assert same(bytes("a\u{1b}[201~\nrm x\n", true), "\u{1b}[200~a [201~\nrm x\n\u{1b}[201~")
+}
+
+test "the preview counts every line and shows the first few" {
+    let a = ask(1, "one\r\ntwo\tx\nthree\u{1b}\nfour\nfive\nsix\n")
+    assert a.lines == 6
+    assert a.preview.len() == LINES
+    assert a.preview[1] == "two x"
+    assert a.preview[2] == "three·"
+    let long = ""
+    for _ in 0..80 { std.text.push_scalar(mut long, 120) }
+    assert shown(long).ends_with("x…")
+}
+
+test "Enter answers only what has been seen, and other keys answer nothing" {
+    let a = ask(1, "a\nb")
+    assert key(a, ui.engine.HOST_KEY_ENTER, false) == .None
+    assert key(a, ui.engine.HOST_KEY_ESCAPE, false) == .Cancel
+    a.seen = true
+    assert key(a, ui.engine.HOST_KEY_ENTER, true) == .None
+    assert key(a, ui.engine.HOST_KEY_ENTER, false) == .Paste
+    for code in [121i32, 32, 0] { assert key(a, code, false) == .None }
+}
+
+test "the buttons are where they are drawn" {
+    let a = ask(1, "a\nb")
+    let l = layout(a, 900.0, 600.0)
+    assert a.at(l.paste.x + 1.0, l.paste.y + 1.0, 900.0, 600.0) == .Paste
+    assert a.at(l.cancel.x + 1.0, l.cancel.y + 1.0, 900.0, 600.0) == .Cancel
+    assert a.at(1.0, 1.0, 900.0, 600.0) == .None
+}

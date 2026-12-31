@@ -232,6 +232,63 @@ priv fn job_took(ev: ui.engine.HostEvent, mut app: App, mut sh: ui.Window, mut s
     true
 }
 
+/// Sends a pane the pasted text.
+fn send_paste(mut app: App, i: u64, text: str, mut asked: Vec<Asked>) {
+    let bracketed = app.panes[i].state.term.modes.bracketed_paste
+    app.panes[i].job.touch()
+    asked.push(Asked { id: app.panes[i].id, what: .SendBytes(pulse.paste.bytes(text, bracketed)) })
+}
+
+/// A paste from any route. The search field takes it as it is, a program without bracketed paste
+/// only after asking.
+fn paste(mut app: App, i: u64, text: str, now: u64, mut asked: Vec<Asked>) {
+    if app.panes[i].state.overlay is ui.terminal.Overlay.Find(_) {
+        let out: Vec<ui.terminal.PaneAction> = []
+        app.panes[i].state.handle_input(.Paste(text.clone()), now, mut out)
+        let id = app.panes[i].id
+        for o in move out { asked.push(Asked { id, what: move o }) }
+        return
+    }
+    if !pulse.paste.asks(text, app.panes[i].state.term.modes.bracketed_paste) { send_paste(mut app, i, text, mut asked); return }
+    app.ask = .Some(pulse.paste.ask(app.panes[i].id, text))
+    app.menu.open = false
+    app.dirty = true
+}
+
+/// The answer to the question.
+priv fn settle_paste(answer: pulse.paste.Button, mut app: App, mut asked: Vec<Asked>) {
+    if answer == .None { return }
+    let .Some(a) = std.mem.replace(mut app.ask, .None) else { return }
+    app.dirty = true
+    if answer == .Paste && app.index(a.pane) is .Some(i) { send_paste(mut app, i, a.text, mut asked) }
+}
+
+/// While a paste waits, keys and the pointer are its own. The header bar still works.
+priv fn ask_took(ev: ui.engine.HostEvent, mut app: App, mut sh: ui.Window, mut st: Hand, mut asked: Vec<Asked>) -> bool
+    needs { ui.WindowHost }
+{
+    if ev.kind == ui.engine.EV_SCROLL || ev.kind == ui.engine.EV_PREEDIT || ev.kind == ui.engine.EV_COMMIT || ev.kind == ui.engine.EV_TEXT { return true }
+    let (w, h) = (app.frame.w, app.frame.h)
+    let answer = pulse.paste.Button.None
+    if ev.kind == ui.engine.EV_KEY {
+        if app.ask is .Some(a) { answer = pulse.paste.key(a, ev.a, ev.mods & ui.engine.MOD_REPEAT != 0) }
+    } else if ev.kind == ui.engine.EV_MOVE || is_down(ev) || is_up(ev) {
+        let left = ui.engine.button_from_mods(ev.mods) is .Left
+        if std.mem.replace(mut app.ask, .None) is .Some(q) {
+            let over = q.at(st.x, st.y, w, h)
+            if over != q.hot { q.hot = over; app.dirty = true }
+            let _ = sh.set_cursor(if over == .None { .Default } else { .Pointer })
+            if is_down(ev) && left { q.pressed = over }
+            if is_up(ev) && left && over == q.pressed { answer = over }
+            app.ask = .Some(move q)
+        }
+        // A button held in a pane since before the question must still be let go there.
+        if is_up(ev) { st.pressed = .None }
+    } else { return false }
+    settle_paste(answer, mut app, mut asked)
+    true
+}
+
 /// Carries out one of Pulse's own keys. False leaves the key to the program.
 priv fn command_took(c: pulse.keys.Command, mut app: App, now: u64, mut asked: Vec<Asked>) -> Option<Wish> {
     let area = app.area()
@@ -324,6 +381,10 @@ priv fn route(ev: ui.engine.HostEvent, mut app: App, mut scene: ui.Scene<u8>, mu
             return match picked { .Some(item) => choose(item, mut app, sh, now, mut out), .None => .None }
         }
         if ev.kind == ui.engine.EV_SCROLL { return .None }
+    }
+    if app.ask is .Some(_) && st.held is .None && st.grip is .None {
+        if pointer && frame_took(ev, mut app, mut sh, st, now, mut asked) is .Some(wish) { return wish }
+        if ask_took(ev, mut app, mut sh, mut st, mut asked) { return .None }
     }
     if pointer && st.held is .None {
         if st.grip is .None && frame_took(ev, mut app, mut sh, st, now, mut asked) is .Some(wish) { return wish }
