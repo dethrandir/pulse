@@ -15,6 +15,10 @@ pub struct Settings {
     pub font: str = ""
     pub size: f32 = 14.0
     pub keys: pulse.keys.Keys = pulse.keys.Keys {}
+    /// The effect for each event, by name, or "none".
+    pub clear: str = "drip"
+    pub close_pane: str = "tv"
+    pub close_window: str = "flatline"
 }
 
 /// What one reading of the file gave.
@@ -70,12 +74,30 @@ pub fn read(text: str, old: Settings, turkish: bool) -> Reading {
                 r.set.size = old.size
                 r.faults.push(if turkish { "$at: font_size 6 ile 72 arasında bir sayı olmalı" } else { "$at: font_size must be a number from 6 to 72" })
             }
+        } else if e.key == "effects" && e.value is .Table { .. } {
+            if e.value is .Table { entries: picks } { for c in picks { pick(c, text, old, turkish, mut r) } }
         } else if e.key == "keys" && e.value is .Table { .. } {
             if e.value is .Table { entries: binds } { for b in binds { bind(b, text, old.keys, turkish, mut r) } }
         } else { r.faults.push(if turkish { "$at: ${e.key} diye bir ayar yok" } else { "$at: there is no setting ${e.key}" }) }
     }
     clash(turkish, mut r)
     r
+}
+
+/// One line of `[effects]`.
+priv fn pick(e: toml.Entry, text: str, old: Settings, turkish: bool, mut r: Reading) {
+    let at = place(line_of(text, "effects", e.key), turkish)
+    if e.key != "clear" && e.key != "close_pane" && e.key != "close_window" {
+        r.faults.push(if turkish { "$at: ${e.key} diye bir efekt ayarı yok" } else { "$at: there is no effect setting ${e.key}" })
+        return
+    }
+    let name: Option<str> = match e.value { .Str { v } => .Some(v.trim().clone()), _ => .None }
+    let good: Option<str> = match name { .Some(n) => if n == "none" || pulse.motion.preset(n) is .Some(_) { .Some(n.clone()) } else { .None }, .None => .None }
+    if good is .None {
+        let names = "drip, wipe, ash, tv, flatline"
+        r.faults.push(if turkish { "$at: ${e.key} şunlardan biri olmalı: none, $names" } else { "$at: ${e.key} must be one of: none, $names" })
+    }
+    if e.key == "clear" { r.set.clear = good ?? old.clear.clone() } else if e.key == "close_pane" { r.set.close_pane = good ?? old.close_pane.clone() } else { r.set.close_window = good ?? old.close_window.clone() }
 }
 
 priv fn slot(k: pulse.keys.Keys, i: u64) -> Option<pulse.keys.Chord> {
@@ -179,6 +201,15 @@ const TEMPLATE_TR: str = r##"# Pulse ayarları. Kaydedince hemen uygulanır, Pul
 # 6 ile 72 arası.
 #font_size = 14
 
+# Efektler: drip (kan gibi akar), wipe (kırmızı çizgi süpürür), ash (kül gibi dağılır),
+# tv (eski ekran gibi kapanır), flatline (nabız düz çizgi olur). Kapatmak için "none".
+[effects]
+# Ekranı clear komutuyla ya da istemde Ctrl+L ile temizleyince.
+#clear = "drip"
+#close_pane = "tv"
+# En fazla 0,4 saniye sürer. Kabuk hemen kapanır.
+#close_window = "flatline"
+
 # Tuş adları: ctrl, alt, shift, super, harfler, rakamlar, f1-f12, enter, tab, space, up, down...
 # Bir tuşu kapatmak için "" yaz.
 [keys]
@@ -213,6 +244,15 @@ const TEMPLATE: str = r##"# Pulse settings. They apply as soon as you save, no r
 # From 6 to 72.
 #font_size = 14
 
+# Effects: drip (runs down like blood), wipe (a red line sweeps), ash (scatters like ash),
+# tv (collapses like an old screen), flatline (the heartbeat goes flat). "none" for no effect.
+[effects]
+# When you clear the screen with the clear command, or with Ctrl+L at the prompt.
+#clear = "drip"
+#close_pane = "tv"
+# At most 0.4 seconds. The shell ends at once.
+#close_window = "flatline"
+
 # Key names: ctrl, alt, shift, super, letters, digits, f1-f12, enter, tab, space, up, down...
 # Write "" to turn a key off.
 [keys]
@@ -238,7 +278,15 @@ test "an empty file and the files Pulse writes give the defaults" {
         assert r.faults.len() == 0
         assert r.set.notifications && !r.set.calm && r.set.size == 14.0 && r.set.font == ""
         assert r.set.keys == pulse.keys.Keys {}
+        assert r.set.clear == "drip" && r.set.close_pane == "tv" && r.set.close_window == "flatline"
     }
+}
+
+test "effects are chosen by name, and a wrong one keeps the old" {
+    let r = read("[effects]\nclear = \"ash\"\nclose_pane = \"none\"\nclose_window = \"boom\"\nopen = \"tv\"\n", Settings { close_window: "tv" }, false)
+    assert r.set.clear == "ash" && r.set.close_pane == "none" && r.set.close_window == "tv"
+    assert r.faults.len() == 2
+    assert r.faults[0].contains("line 4") && r.faults[1].contains("line 5")
 }
 
 test "the written examples are settings that work" {

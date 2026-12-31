@@ -109,11 +109,30 @@ font_size = 12.5
 new_pane = "ctrl+shift+t"
 zoom = ""                    # turned off
 workspace = "super"          # held together with 1 to 9
+
+[effects]
+clear = "ash"                # "drip" (default), "wipe", "ash" or "none"
+close_pane = "tv"
+close_window = "none"        # "flatline" is the default
 ```
 
 The other keys are `close_pane`, `latest_news`, `bring_back`, `focus` and `move` (with the arrows) and `send` (with 1 to 9). A mistake shows up on the strip at the bottom with its line number, and the old value stays in use.
 
-With `reduced_motion` a failed command gets a red bar beside it, a finished one a still red edge, and news stands in place instead of sliding.
+## Effects
+
+Something that disappears leaves a copy of itself that plays for 0.3 to 0.4 seconds. The real screen changes at once, and what you type shows right away.
+
+| Name | What it does | Default for |
+| --- | --- | --- |
+| `drip` | the text turns red and runs down | `clear` |
+| `wipe` | a red line sweeps it away | |
+| `ash` | the letters scatter | |
+| `tv` | folds to a line, then a point, while the neighbours move in | `close_pane` |
+| `flatline` | the heartbeat line goes flat and the window goes dark | `close_window` |
+
+`clear` plays only when you clear the screen at the shell: the `clear` or `reset` command, or Ctrl+L at the prompt (zsh and bash). Programs that clear to redraw themselves, such as editors, pagers and agents, never set it off. An alias such as `c=clear` is not recognised.
+
+With `reduced_motion` no effect plays, a failed command gets a red bar beside it, a finished one a still red edge, and news stands in place instead of sliding.
 
 ## The header bar
 

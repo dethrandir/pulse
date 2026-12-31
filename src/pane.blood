@@ -23,7 +23,16 @@ pub struct Pane {
     /// Whether the terminal was told that it has the keyboard.
     pub lit: Option<bool> = .None
     pub job: pulse.job.Job = pulse.job.new()
+    /// The old picture that an effect is taking away.
+    pub ghost: Option<pulse.ghost.Ghost> = .None
+    /// When Ctrl+L was last typed here.
+    pub wiped_at: u64 = 0
+    /// Nothing has run since the screen was last cleared, so there is nothing to lose.
+    pub bare: bool = false
 }
+
+/// How long after Ctrl+L the shell's clearing counts as the answer to it.
+const WIPE_NS: u64 = 500000000
 
 /// The shell is apart from what is drawn, because it must be closed and cannot just be dropped.
 pub struct Line { pub id: u64, pub shell: ui.terminal.LocalSession, pub wake: Option<ui.FdWake>, pub ended: bool = false }
@@ -122,26 +131,83 @@ pub fn sweep(mut leaving: Vec<std.sys.Thread<bool>>) {
 
 /// Takes in the shell's output, at most `most` bytes, so a flood cannot freeze the window.
 /// A shell that ended or cannot be read is marked as ended.
-pub fn read(mut p: Pane, mut line: Line, media: ui.terminal.KittyTransferLimits, mut rx: std.bytes.Bytes, most: u64, now: u64, mut actions: Vec<ui.terminal.PaneAction>) -> u64
+pub fn read(mut p: Pane, mut line: Line, media: ui.terminal.KittyTransferLimits, mut rx: std.bytes.Bytes, most: u64, now: u64, wipe: Option<pulse.motion.Spec>, slow: f32, mut actions: Vec<ui.terminal.PaneAction>) -> u64
     needs { ui.WindowHost, pty.PtySys, std.os.Libc, ui.terminal.KittyTransferSys }
 {
     let got: u64 = 0
+    let busy = p.effect.busy()
     while got < most && !line.ended {
         rx.clear()
         let n = try { take(mut line, mut rx)? } catch { std.sys.IoError { .. } => { line.ended = true; 0 } }
         if n == 0 { break }
-        p.state.feed_local_deferred(rx.view_of(), now, media, mut actions)
+        let seen = rx.view_of()
+        let at = if wipe is .Some(_) && p.shown { clearing(seen) } else { Option<u64>.None }
+        if at is .Some(k) {
+            // What comes before the clearing tells who is clearing.
+            p.state.feed_local_deferred(seen[0..k], now, media, mut actions)
+            p.effect.observe(p.state.term, now)
+            if wipe is .Some(spec) { wiped(mut p, spec, now, slow) }
+            p.state.feed_local_deferred(seen[k..seen.len()], now, media, mut actions)
+        } else {
+            p.state.feed_local_deferred(seen, now, media, mut actions)
+        }
         got += n
     }
     if line.wake is .Some(w) { let _ = w.rearm() }
     if got > 0 {
-        let busy = p.effect.busy()
         p.effect.observe(p.state.term, now)
         p.job.observe(p.state.term, now)
         // The program that reported it has ended.
         if busy && !p.effect.busy() { p.works = false; p.waits = false; p.voice = pulse.news.Voice {} }
     }
     got
+}
+
+/// Where the first order to erase the whole screen or its history begins.
+priv fn clearing(b: [u8]) -> Option<u64> {
+    for i in 0..b.len() {
+        if b[i] != 27 || i + 1 >= b.len() { continue }
+        if b[i + 1] == 99 { return .Some(i) }
+        if i + 3 < b.len() && b[i + 1] == 91 && (b[i + 2] == 50 || b[i + 2] == 51) && b[i + 3] == 74 { return .Some(i) }
+    }
+    .None
+}
+
+/// Whether a command line is one that the user clears the screen with.
+pub fn clears(command: str) -> bool {
+    for part in command.replace("&&", ";").split(";") {
+        let word = part.trim()
+        if word == "clear" || word == "reset" || word == "tput clear" || word == "tput reset" || word.starts_with("clear -") { return true }
+    }
+    false
+}
+
+/// Takes the picture of a screen that the user is about to lose. Programs that clear for their own
+/// drawing are left alone: only a clearing command, or Ctrl+L at the shell's prompt, counts.
+priv fn wiped(mut p: Pane, spec: pulse.motion.Spec, now: u64, slow: f32) {
+    if !(p.state.term.modes.screen is .Primary) || !(p.state.snap.screen is .Primary) || p.state.term.prompt_marks_len() == 0 { return }
+    let asked = p.wiped_at != 0 && now - std.num.min(now, p.wiped_at) < WIPE_NS
+    if p.effect.busy() {
+        if !clears(p.effect.command) { return }
+    } else {
+        // Clearing again shows the same prompt, so holding Ctrl+L keeps the first effect.
+        if !asked || p.bare { return }
+    }
+    p.wiped_at = 0
+    p.bare = true
+    let g = pulse.ghost.new(spec, ui.Rect.new(0.0, 0.0, p.at.w, p.at.h), p.state.metrics, p.state.font_size_pt, now, slow)
+    g.yields = true
+    g.take(p.state, 0.0, 0.0, 0, p.state.snap.rows.len())
+    if !g.empty() { p.ghost = .Some(move g) }
+}
+
+/// Moves the effect on. True means the window must be drawn, including once to clear it.
+pub fn Pane.haunt(mut p: Pane, now: u64) -> bool {
+    if p.ghost is .Some(_) && (!(p.state.term.modes.screen is .Primary) || p.state.snap.scroll.viewport_offset != 0) {
+        p.ghost = .None
+        return true
+    }
+    pulse.ghost.advance(mut p.ghost, now)
 }
 
 /// Reads what has arrived, at most one buffer.
@@ -163,12 +229,14 @@ pub fn Line.resize(mut line: Line, size: vt.GridSize, pixels: Option<vt.PixelSiz
 }
 
 /// Draws the pane at its place, with a thin line around it when it is not alone.
-pub fn draw<Msg>(p: Pane, pt: f32, edge: Option<ui.Color>, back_key: str, turkish: bool, mut v: ui.View<Msg>) {
+pub fn draw<Msg>(p: Pane, at: ui.Rect, pt: f32, edge: Option<ui.Color>, back_key: str, turkish: bool, mut v: ui.View<Msg>) {
     let clip = v.style(ui.Style { clip_children: true })
-    v.col_ix(p.id, ui.Box { h: .Fill, pad: ui.Insets { left: p.at.x, top: p.at.y, right: 0.0, bottom: 0.0 } }) { mut v =>
-        v.stack("pane", ui.Box { style: clip, w: .Fixed { pt: p.at.w }, h: .Fixed { pt: p.at.h } }) { mut v =>
+    v.col_ix(p.id, ui.Box { h: .Fill, pad: ui.Insets { left: at.x, top: at.y, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.stack("pane", ui.Box { style: clip, w: .Fixed { pt: at.w }, h: .Fixed { pt: at.h } }) { mut v =>
             // The pane is see-through, so an effect can sit behind its text.
             pulse.effect.draw_under(p.effect, p.state, pt, mut v)
+            // Under the terminal, so what is typed meanwhile is on top.
+            if p.ghost is .Some(g) && g.yields { pulse.ghost.draw(g, pulse.ghost.occupied(p.state).view_of(), p.state.snap.size.cols, mut v) }
             ui.terminal.view_pane(p.state, mut v)
             pulse.effect.draw_over(p.effect, mut v)
             pulse.job.draw(p.job, p.state, p.at.w, p.at.h, back_key, turkish, mut v)
@@ -177,4 +245,60 @@ pub fn draw<Msg>(p: Pane, pt: f32, edge: Option<ui.Color>, back_key: str, turkis
             }
         }
     }
+}
+
+priv fn pictured(bytes: str) -> Pane {
+    let kit = Kit { cell: ui.terminal.CellMetrics.default_mono(), pt: 14.0, face: 0, program: "", home: "", start: pulse.shell.Launch { args: [], env: [] }, media: ui.terminal.KittyTransferLimits.local_with_tmpdir(.None) }
+    let p = blank(1, kit, ui.Rect.new(0.0, 0.0, 400.0, 300.0))
+    p.shown = true
+    let out: Vec<ui.terminal.PaneAction> = []
+    p.state.feed(std.bytes.of_str(bytes), 0, mut out)
+    p.effect.observe(p.state.term, 1)
+    p
+}
+
+const PROMPT: str = "\u{1b}]133;A\u{7}$ \u{1b}]133;B\u{7}"
+
+priv fn ran(command: str) -> Pane { pictured("old words\r\n$PROMPT$command\r\n\u{1b}]133;C\u{7}") }
+
+test "the clear command takes a picture, other programs do not" {
+    for command in ["clear", "reset", "cd /tmp && clear", "tput clear"] {
+        let p = ran(command)
+        wiped(mut p, pulse.motion.Spec {}, 5, 1.0)
+        assert p.ghost is .Some(_)
+    }
+    for command in ["claude", "vim notes", "watch ls", "./menu.sh", "echo clear"] {
+        let p = ran(command)
+        wiped(mut p, pulse.motion.Spec {}, 5, 1.0)
+        assert p.ghost is .None
+    }
+}
+
+test "at the prompt only Ctrl+L counts, and once" {
+    let p = pictured("old words\r\n$PROMPT")
+    wiped(mut p, pulse.motion.Spec {}, 1000, 1.0)
+    assert p.ghost is .None
+    p.wiped_at = 900
+    wiped(mut p, pulse.motion.Spec {}, 1000, 1.0)
+    assert p.ghost is .Some(_)
+    p.ghost = .None
+    p.wiped_at = 1100
+    wiped(mut p, pulse.motion.Spec {}, 1200, 1.0)
+    assert p.ghost is .None
+}
+
+test "full screen programs and shells that report nothing are left alone" {
+    for bytes in ["plain shell words", "$PROMPT\u{1b}[?1049hfull screen"] {
+        let p = pictured(bytes)
+        p.wiped_at = 900
+        wiped(mut p, pulse.motion.Spec {}, 1000, 1.0)
+        assert p.ghost is .None
+    }
+}
+
+test "the orders that erase the screen are found" {
+    assert clearing(std.bytes.of_str("ab\u{1b}[H\u{1b}[2J")) == .Some(5)
+    assert clearing(std.bytes.of_str("\u{1b}[3J")) == .Some(0)
+    assert clearing(std.bytes.of_str("x\u{1b}c")) == .Some(1)
+    assert clearing(std.bytes.of_str("\u{1b}[J\u{1b}[K 2J")) is .None
 }

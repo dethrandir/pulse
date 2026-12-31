@@ -1,0 +1,496 @@
+/// A copy of an old picture that an effect moves and takes away. The real screen has already
+/// changed under it. Once its time is over nothing of it is drawn any more.
+namespace pulse.ghost
+
+/// Past this many letters the rest of the picture just vanishes.
+const MOST: u64 = 12000
+const BLOOD: u32 = 0xE0142B
+const DUST: [str; 4] = ["\u{b7}", "\u{2219}", ".", "'"]
+
+@derive(Copy, Eq) pub enum Ink { Text, Emoji, Art }
+
+/// One letter of the old picture. Places are points from the top left of the ghost's area.
+pub struct Glyph {
+    pub x: f32
+    pub y: f32
+    pub w: f32
+    pub col: u64
+    pub row: u64
+    pub text: str
+    pub color: u32
+    pub face: u8 = 0
+    pub ink: Ink = .Text
+}
+
+/// A coloured cell behind a letter, or a line under or through it.
+@derive(Copy) pub struct Block { pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub color: u32, pub col: u64, pub row: u64 }
+
+/// The letters of one column of cells, which a streak runs along.
+@derive(Copy) pub struct Column { pub x: f32, pub top: f32, pub bottom: f32, pub col: u64, pub top_row: u64, pub bottom_row: u64 }
+
+pub struct Ghost {
+    pub spec: pulse.motion.Spec
+    /// Where it lies in the window.
+    pub area: ui.Rect
+    pub cw: f32
+    pub ch: f32
+    pub pt: f32
+    /// What is on the new screen is not covered, where this is true.
+    pub yields: bool = false
+    pub pad_x: f32 = 0.0
+    pub pad_y: f32 = 0.0
+    pub glyphs: Vec<Glyph> = []
+    pub blocks: Vec<Block> = []
+    pub columns: Vec<Column> = []
+    /// The box around everything in it, which decides whose turn it is.
+    priv left: f32 = 1000000.0
+    priv top: f32 = 1000000.0
+    priv right: f32 = 0.0
+    priv bottom: f32 = 0.0
+    pub since: u64 = 0
+    /// How far it is, from 0 to 1.
+    pub t: f32 = 0.0
+    /// Tests run effects slower than real.
+    pub slow: f32 = 1.0
+}
+
+pub fn new(spec: pulse.motion.Spec, area: ui.Rect, m: ui.terminal.CellMetrics, pt: f32, now: u64, slow: f32) -> Ghost {
+    Ghost { spec, area, cw: m.cell_w, ch: m.cell_h, pt, pad_x: m.pad_x, pad_y: m.pad_y, since: now, slow }
+}
+
+pub fn Ghost.empty(g: Ghost) -> bool { g.glyphs.len() == 0 && g.blocks.len() == 0 }
+
+/// Moves on in time. False once it is over.
+pub fn Ghost.step(mut g: Ghost, now: u64) -> bool {
+    let long = std.num.min(g.spec.ms, pulse.motion.MAX_MS).to_f32() * 1000000.0 * g.slow
+    g.t = pulse.motion.unit(std.num.min(now - std.num.min(now, g.since), 600000000000u64).to_f32() / std.num.max(long, 1.0))
+    g.t < 1.0
+}
+
+/// Moves a ghost on and lets go of it once it is over. True means the window must be drawn,
+/// including the once after the end.
+pub fn advance(mut slot: Option<Ghost>, now: u64) -> bool {
+    match move std.mem.replace(mut slot, .None) {
+        .Some(g) => { if g.step(now) { slot = .Some(move g) }; true }
+        .None => false
+    }
+}
+
+priv fn hex(c: vt.Rgb) -> u32 { (c.r.to_u32() << 16) | (c.g.to_u32() << 8) | c.b.to_u32() }
+
+priv fn resolve(p: vt.Palette, color: vt.Color, fallback: vt.Rgb) -> vt.Rgb {
+    match color {
+        .Default => fallback
+        .Indexed(idx) => p.get(.Palette(idx))
+        .Rgb { r, g, b } => vt.Rgb { r, g, b }
+    }
+}
+
+/// Text and backgrounds as the terminal draws them.
+priv fn colors(p: vt.Palette, style: vt.Style, base_fg: vt.Rgb, base_bg: vt.Rgb) -> (vt.Rgb, vt.Rgb) {
+    let fg = resolve(p, style.fg(), base_fg)
+    let bg = resolve(p, style.bg(), base_bg)
+    let (a, b) = if style.has_attr(vt.ATTR_REVERSE) { (bg, fg) } else { (fg, bg) }
+    (if style.has_attr(vt.ATTR_DIM) { ui.terminal.srgb_dim_toward(a, b) } else { a }, b)
+}
+
+/// Pictures rather than letters, which the terminal draws as icons.
+priv fn is_emoji(cp: u32, wide: bool) -> bool { wide && (cp >= 0x1F000 || (cp >= 0x2300 && cp < 0x2C00)) }
+
+priv fn Ghost.grow(mut g: Ghost, x: f32, y: f32, w: f32, h: f32) {
+    g.left = std.num.min(g.left, x)
+    g.top = std.num.min(g.top, y)
+    g.right = std.num.max(g.right, x + w)
+    g.bottom = std.num.max(g.bottom, y + h)
+}
+
+priv fn Ghost.reach(mut g: Ghost, x: f32, y: f32, col: u64, row: u64) {
+    for i in 0..g.columns.len() {
+        let c = g.columns[i]
+        if std.f32.abs(c.x - x) >= 1.0 { continue }
+        if y < c.top { g.columns[i] = Column { top: y, top_row: row, ..g.columns[i] } }
+        if y > c.bottom { g.columns[i] = Column { bottom: y, bottom_row: row, ..g.columns[i] } }
+        return
+    }
+    g.columns.push(Column { x, top: y, bottom: y, col, top_row: row, bottom_row: row })
+}
+
+priv fn Ghost.block(mut g: Ghost, x: f32, y: f32, w: f32, h: f32, color: u32, col: u64, row: u64) {
+    if g.blocks.len() >= MOST { return }
+    g.grow(x, y, w, h)
+    g.blocks.push(Block { x, y, w, h, color, col, row })
+}
+
+/// Takes the rows `from..to` of what a pane shows. `dx` and `dy` are where the pane lies in the area.
+pub fn Ghost.take(mut g: Ghost, state: ui.terminal.PaneState, dx: f32, dy: f32, from: u64, to: u64) {
+    let p = state.snap_palette
+    let (mut_fg, mut_bg) = (p.get(.Foreground), p.get(.Background))
+    let (base_fg, base_bg) = if state.snap_reverse_video { (mut_bg, mut_fg) } else { (mut_fg, mut_bg) }
+    let (cw, ch) = (g.cw, g.ch)
+    let (ox, oy) = (dx + g.pad_x, dy + g.pad_y)
+    let cols = state.snap.size.cols
+    for r in from..std.num.min(to, state.snap.rows.len()) {
+        let y = oy + r.to_f32() * ch
+        for span in state.snap.rows[r].bg_spans {
+            let bg = hex(resolve(p, span.color, base_bg))
+            for c in span.start_col..std.num.min(span.end_col, cols) { g.block(ox + c.to_f32() * cw, y, cw, ch, bg, c, r) }
+        }
+        for run in state.snap.rows[r].runs {
+            if run.style.has_attr(vt.ATTR_HIDDEN) || run.start_col >= cols { continue }
+            let (fg, bg) = colors(p, run.style, base_fg, base_bg)
+            // Reversed cells without colors of their own have no background span.
+            if run.style.has_attr(vt.ATTR_REVERSE) && (run.style.fg() is .Default) {
+                for c in run.start_col..std.num.min(run.end_col, cols) { g.block(ox + c.to_f32() * cw, y, cw, ch, hex(base_fg), c, r) }
+            }
+            let face = if run.style.has_attr(vt.ATTR_BOLD) { state.bold_face } else if run.style.has_attr(vt.ATTR_ITALIC) { state.italic_face } else { state.mono_face }
+            let under = !(run.style.underline() is .None)
+            let strike = run.style.has_attr(vt.ATTR_STRIKE)
+            let color = hex(fg)
+            if under || strike {
+                for c in run.start_col..std.num.min(run.end_col, cols) {
+                    let x = ox + c.to_f32() * cw
+                    if under { g.block(x, y + ch - 2.0, cw, 1.0, color, c, r) }
+                    if strike { g.block(x, y + ch * 0.52, cw, 1.0, color, c, r) }
+                }
+            }
+            let col = run.start_col
+            if run.pinned {
+                // Several clusters may share a run, each one or two cells wide.
+                let at = 0u64
+                while at < run.text.len() && col < cols {
+                    let next = std.text.next_grapheme(run.text, at)
+                    let width = std.num.max(ui.tokens.str_width_range_with(run.text, at, next, state.snap_width_method, 0), 1)
+                    let cp = first_scalar(run.text[at..next])
+                    if cp > 32 && g.glyphs.len() < MOST {
+                        let x = ox + col.to_f32() * cw
+                        let ink: Ink = if ui.terminal.is_cell_art(cp) { .Art } else if is_emoji(cp, width > 1) && state.color_emoji_icons { .Emoji } else { .Text }
+                        g.grow(x, y, width.to_f32() * cw, ch)
+                        g.reach(x, y, col, r)
+                        g.glyphs.push(Glyph { x, y, w: width.to_f32() * cw, col, row: r, text: run.text[at..next].clone(), color, face, ink })
+                    }
+                    col += width
+                    at = next
+                }
+                continue
+            }
+            for cp: u32 in run.text.chars() {
+                if col >= cols { break }
+                if cp > 32 && g.glyphs.len() < MOST {
+                    let x = ox + col.to_f32() * cw
+                    let text = ""
+                    std.text.push_scalar(mut text, cp)
+                    g.grow(x, y, cw, ch)
+                    g.reach(x, y, col, r)
+                    g.glyphs.push(Glyph { x, y, w: cw, col, row: r, text, color, face, ink: if ui.terminal.is_cell_art(cp) { .Art } else { .Text } })
+                }
+                col += 1
+            }
+        }
+    }
+}
+
+priv fn first_scalar(text: str) -> u32 {
+    for c: u32 in text.chars() { return c }
+    0
+}
+
+/// Which cells of a pane hold something now.
+pub fn occupied(state: ui.terminal.PaneState) -> Vec<bool> {
+    let (rows, cols) = (state.snap.rows.len(), state.snap.size.cols)
+    let out: Vec<bool> = []
+    for _ in 0..rows * cols { out.push(false) }
+    for r in 0..rows {
+        for run in state.snap.rows[r].runs {
+            let c = run.start_col
+            if run.pinned {
+                for k in run.start_col..std.num.min(run.end_col, cols) { out[r * cols + k] = true }
+                continue
+            }
+            for cp: u32 in run.text.chars() {
+                if c < cols && cp > 32 { out[r * cols + c] = true }
+                c += 1
+            }
+        }
+    }
+    out
+}
+
+/// Where a letter or block is now, and how it looks.
+@derive(Copy) struct Now { x: f32, y: f32, alpha: f32, color: u32, dust: bool, dy: f32, own: f32 }
+
+priv fn now_of(g: Ghost, x: f32, y: f32, w: f32, col: u64, row: u64, color: u32) -> Now {
+    let s = g.spec
+    let u = (x + w / 2.0 - g.left) / std.num.max(g.right - g.left, 1.0)
+    let v = (y + g.ch / 2.0 - g.top) / std.num.max(g.bottom - g.top, 1.0)
+    let c = s.state(g.t, pulse.motion.turn(s.order, u, v, col, row), col, row)
+    let px = x + c.dx * g.cw
+    let py = y + c.dy * g.ch
+    let alpha = c.alpha
+    let tint = c.tint
+    let ky = pulse.motion.ease(.InOut, pulse.motion.through(g.t, s.row_from, s.row_to))
+    let kx = pulse.motion.ease(.InOut, pulse.motion.through(g.t, s.col_from, s.col_to))
+    if ky > 0.0 || kx > 0.0 {
+        let (cx, cy) = (g.area.w / 2.0, g.area.h / 2.0)
+        py = cy + (py + g.ch / 2.0 - cy) * (1.0 - ky) - g.ch / 2.0
+        px = cx + (px + w / 2.0 - cx) * (1.0 - kx) - w / 2.0
+        alpha = alpha * (1.0 - ky) * (1.0 - kx)
+        tint = std.num.max(tint, ky)
+    }
+    if s.line == .Heartbeat { alpha = alpha * (1.0 - pulse.motion.unit(g.t / 0.55)) }
+    Now { x: px, y: py, alpha, color: pulse.motion.mix(color, c.color, tint), dust: c.dust, dy: c.dy * g.ch, own: c.own }
+}
+
+priv fn ink(color: u32, alpha: f32) -> ui.Color { ui.Color.from_rgb(color, alpha) }
+
+priv fn rect(mut c: ui.canvas.Ctx, x: f32, y: f32, w: f32, h: f32, color: ui.Color) {
+    if w <= 0.0 || h <= 0.0 { return }
+    let (a, b) = (ui.canvas.Pt.new(x, y), ui.canvas.Pt.new(x + w, y))
+    let (d, e) = (ui.canvas.Pt.new(x, y + h), ui.canvas.Pt.new(x + w, y + h))
+    c.tri_solid(a, b, e, color, 0)
+    c.tri_solid(a, e, d, color, 0)
+}
+
+/// Backgrounds and the straight parts of box drawing, painted as the terminal paints them.
+priv fn marks<Msg>(g: Ghost, hidden: [bool], cols: u64, mut v: ui.View<Msg>) {
+    if g.spec.trail > 0.0 { for column in g.columns { streak(g, column, mut v) } }
+    for b in g.blocks {
+        let n = now_of(g, b.x, b.y, b.w, b.col, b.row, b.color)
+        if !seen(g, hidden, cols, n, b.w) || n.dust { continue }
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(n.x, n.y, b.w, b.h), fill: ink(n.color, n.alpha) })
+    }
+    for i in 0..g.glyphs.len() {
+        if g.glyphs[i].ink != .Art { continue }
+        let (x, y, w) = (g.glyphs[i].x, g.glyphs[i].y, g.glyphs[i].w)
+        let n = now_of(g, x, y, w, g.glyphs[i].col, g.glyphs[i].row, g.glyphs[i].color)
+        if !seen(g, hidden, cols, n, w) || n.dust { continue }
+        let prims = ui.terminal.cell_art_prims(first_scalar(g.glyphs[i].text), w, g.ch)
+        for k in 0..prims.len() {
+            if prims.get(k) is .Some(.Rect { x: rx, y: ry, w: rw, h: rh, alpha }) { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(n.x + rx, n.y + ry, rw, rh), fill: ink(n.color, n.alpha * alpha) }) }
+        }
+    }
+}
+
+priv fn spot(x0: f32, y0: f32, x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x0 + x, y0 + y) }
+
+/// The curves and slants of box drawing.
+priv fn curves(mut c: ui.canvas.Ctx, cp: u32, x: f32, y: f32, w: f32, h: f32, color: u32, alpha: f32) {
+    let prims = ui.terminal.cell_art_prims(cp, w, h)
+    for i in 0..prims.len() {
+        let .Some(prim) = prims.get(i) else { continue }
+        match prim {
+            .Rect { .. } => {}
+            .Line { x0, y0, x1, y1, thickness } => c.line(spot(x, y, x0, y0), spot(x, y, x1, y1), ui.canvas.StrokeStyle { width: std.num.max(thickness, 1.0), ink: ink(color, alpha) })
+            .Quad { x0, y0, cx, cy, x1, y1, thickness } => c.quad_bezier(spot(x, y, x0, y0), spot(x, y, cx, cy), spot(x, y, x1, y1), ui.canvas.StrokeStyle { width: std.num.max(thickness, 1.0), ink: ink(color, alpha) })
+            .Tri { x0, y0, x1, y1, x2, y2, .. } => c.tri_solid(spot(x, y, x0, y0), spot(x, y, x1, y1), spot(x, y, x2, y2), ink(color, alpha), 0)
+        }
+    }
+}
+
+/// The bright line that goes with an effect.
+priv fn line(g: Ghost, mut c: ui.canvas.Ctx) {
+    let s = g.spec
+    let (w, h, t) = (g.area.w, g.area.h, g.t)
+    match s.line {
+        .None => {}
+        .Sweep => {
+            if s.stagger <= 0.0 { return }
+            let key = t / s.stagger
+            if key > 1.0 { return }
+            let fade = 1.0 - pulse.motion.unit((key - 0.85) / 0.15)
+            let across = s.order == .Left || s.order == .Right
+            let span = if across { g.right - g.left } else { g.bottom - g.top }
+            let at = if s.order == .Right || s.order == .Bottom { (1.0 - key) * span } else { key * span }
+            // A hard red edge with a glow trailing behind it.
+            let back = if s.order == .Right || s.order == .Bottom { 1.0 } else { -1.0 }
+            for i in 0..7u64 {
+                let off = at + back * i.to_f32() * 5.0
+                let a = fade * (0.34 - i.to_f32() * 0.045)
+                if across { rect(mut c, g.left + off - 2.5, g.top - 3.0, 5.0, g.bottom - g.top + 6.0, ink(s.color, a)) }
+                else { rect(mut c, g.left - 3.0, g.top + off - 2.5, g.right - g.left + 6.0, 5.0, ink(s.color, a)) }
+            }
+            if across { rect(mut c, g.left + at - 1.0, g.top - 5.0, 2.0, g.bottom - g.top + 10.0, ink(0xFF6B78, fade)) }
+            else { rect(mut c, g.left - 5.0, g.top + at - 1.0, g.right - g.left + 10.0, 2.0, ink(0xFF6B78, fade)) }
+        }
+        .Beam => {
+            let ky = pulse.motion.through(t, s.row_from, s.row_to)
+            let kx = pulse.motion.ease(.In, pulse.motion.through(t, s.col_from, s.col_to))
+            let end = pulse.motion.through(t, s.col_to, 1.0)
+            let glow = ky * ky * (1.0 - end)
+            let long = std.num.max(w * (1.0 - kx), 5.0)
+            let x = (w - long) / 2.0
+            let thick = if kx >= 1.0 { 5.0 * (1.0 - end) } else { 2.0 }
+            rect(mut c, x, h / 2.0 - thick * 2.5, long, thick * 5.0, ink(BLOOD, glow * 0.16))
+            rect(mut c, x, h / 2.0 - thick * 1.25, long, thick * 2.5, ink(BLOOD, glow * 0.4))
+            rect(mut c, x, h / 2.0 - thick / 2.0, long, thick, ink(0xFFF0F1, glow))
+        }
+        .Heartbeat => heartbeat(mut c, w, h, t)
+    }
+}
+
+/// One last beat that runs across, then a flat line that dies.
+priv fn heartbeat(mut c: ui.canvas.Ctx, w: f32, h: f32, t: f32) {
+    let mid = h / 2.0
+    let reach = std.num.min(h * 0.22, 90.0)
+    // The beat is strong while it is drawn, then sinks into the line.
+    let strong = 1.0 - pulse.motion.ease(.InOut, pulse.motion.through(t, 0.42, 0.72))
+    let dead = 1.0 - pulse.motion.through(t, 0.8, 1.0)
+    let head = pulse.motion.unit(t / 0.5) * w
+    let xs: [f32; 10] = [0.0, 0.36, 0.40, 0.44, 0.47, 0.51, 0.56, 0.59, 0.65, 1.0]
+    let ys: [f32; 10] = [0.0, 0.0, -0.18, 0.0, 0.25, -1.0, 0.55, 0.0, 0.0, 0.0]
+    for (width, alpha) in [(9.0f32, 0.14f32), (4.0, 0.35), (1.8, 1.0)] {
+        let st = ui.canvas.StrokeStyle { width, ink: ink(BLOOD, alpha * dead) }
+        for i in 0..9u64 {
+            let (ax, bx) = (xs[i] * w, xs[i + 1] * w)
+            if ax >= head { break }
+            let part = pulse.motion.unit((head - ax) / std.num.max(bx - ax, 1.0))
+            let (ay, by) = (mid + ys[i] * reach * strong, mid + ys[i + 1] * reach * strong)
+            c.line(ui.canvas.Pt.new(ax, ay), ui.canvas.Pt.new(ax + (bx - ax) * part, ay + (by - ay) * part), st)
+        }
+    }
+    if head < w {
+        let dot = ui.canvas.StrokeStyle { width: 6.0, ink: ink(0xFFD0D4, dead) }
+        c.line(ui.canvas.Pt.new(head - 1.0, mid), ui.canvas.Pt.new(head + 1.0, mid), dot)
+    }
+}
+
+priv fn under(g: Ghost, hidden: [bool], cols: u64, mut c: ui.canvas.Ctx) {
+    for i in 0..g.glyphs.len() {
+        if g.glyphs[i].ink != .Art { continue }
+        let (x, y, w) = (g.glyphs[i].x, g.glyphs[i].y, g.glyphs[i].w)
+        let n = now_of(g, x, y, w, g.glyphs[i].col, g.glyphs[i].row, g.glyphs[i].color)
+        if seen(g, hidden, cols, n, w) && !n.dust { curves(mut c, first_scalar(g.glyphs[i].text), n.x, n.y, w, g.ch, n.color, n.alpha) }
+    }
+}
+
+/// The wet mark that runs down a column: thin where it began, ending in a heavy drop. It goes the
+/// other way for letters that rise.
+priv fn streak<Msg>(g: Ghost, column: Column, mut v: ui.View<Msg>) {
+    let col = column.col
+    if pulse.motion.noise(col + 11, 5) >= 0.7 { return }
+    let down = g.spec.y >= 0.0
+    let (lead, row) = if down { (column.bottom, column.bottom_row) } else { (column.top, column.top_row) }
+    let start = if down { column.top } else { column.bottom }
+    let n = now_of(g, column.x, lead, g.cw, col, row, g.spec.color)
+    if n.own <= 0.0 { return }
+    // Its tail lets go once it is well on its way.
+    let lag = pulse.motion.unit((n.own - 0.45) / 0.55)
+    let head = n.y + g.ch * 0.65
+    let back = start + g.ch * 0.3 + (head - start - g.ch * 0.3) * lag * lag
+    let longest = g.spec.trail * g.ch
+    let long = std.num.min(std.f32.abs(head - back), longest)
+    if long < 1.0 { return }
+    let wet = std.num.min(n.own * 3.0, 1.0) * (1.0 - pulse.motion.unit((g.t - 0.78) / 0.22))
+    let thin = pulse.motion.noise(col, 41)
+    let wide = std.num.max(g.cw * (0.18 + 0.72 * thin * thin), 2.0)
+    let color = pulse.motion.mix(g.spec.color, g.spec.then ?? g.spec.color, n.own)
+    let x = column.x + g.cw / 2.0
+    for k in 0..8u64 {
+        let part = long / 8.0
+        let at = if down { head - long + k.to_f32() * part } else { head + long - (k.to_f32() + 1.0) * part }
+        let thick = wide * (0.3 + 0.1 * k.to_f32())
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x - thick / 2.0, at, thick, part + 0.6), fill: ink(color, wet * std.num.min(0.45 + 0.1 * k.to_f32(), 1.0)) })
+    }
+    let round = wide * 1.5
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x - round / 2.0, head - round * 0.4, round, round * 1.2), fill: ink(color, wet), radius: round / 2.0 })
+}
+
+priv fn covered(g: Ghost, hidden: [bool], cols: u64, x: f32, y: f32) -> bool {
+    if hidden.len() == 0 || cols == 0 { return false }
+    let fx = (x - g.pad_x) / g.cw + 0.5
+    let fy = (y - g.pad_y) / g.ch + 0.5
+    if fx < 0.0 || fy < 0.0 || fx >= cols.to_f32() { return false }
+    let i = fy.to_u64() * cols + fx.to_u64()
+    i < hidden.len() && hidden[i]
+}
+
+/// Draws the ghost in a box of its area's size. `hidden` marks cells that the new screen uses.
+pub fn draw<Msg>(g: Ghost, hidden: [bool], cols: u64, mut v: ui.View<Msg>) {
+    let clip = v.style(ui.Style { clip_children: true })
+    let size = ui.Size { w: g.area.w, h: g.area.h }
+    v.stack("ghost", ui.Box { style: clip, w: .Fixed { pt: g.area.w }, h: .Fixed { pt: g.area.h } }) { mut v =>
+        v.canvas("under", size, |mut c, _| under(g, hidden, cols, mut c))
+        v.stack("ink", ui.Box.fill()) { mut v =>
+            // A box's own marks must come before anything inside it, so pictures follow.
+            marks(g, hidden, cols, mut v)
+            for i in 0..g.glyphs.len() {
+                if g.glyphs[i].ink != .Text { continue }
+                let (x, y, w) = (g.glyphs[i].x, g.glyphs[i].y, g.glyphs[i].w)
+                let n = now_of(g, x, y, w, g.glyphs[i].col, g.glyphs[i].row, g.glyphs[i].color)
+                if !seen(g, hidden, cols, n, w) { continue }
+                let font = ui.Font { scale: 1.0, face: g.glyphs[i].face, size_pt: g.pt, align: ui.TextAlign.Left, explicit_face: true }
+                let text = if n.dust { DUST[(pulse.motion.noise(g.glyphs[i].col, g.glyphs[i].row + 17) * 3.0).to_u64()] } else { g.glyphs[i].text }
+                let color = if n.dust && pulse.motion.noise(g.glyphs[i].row + 5, g.glyphs[i].col) < g.spec.ember { 0xFF4A24 } else { n.color }
+                let _ = v.paint_text(text, ui.PaintText { at: ui.Rect.new(n.x, n.y, w + g.cw * 2.0, g.ch), color: ink(color, n.alpha), font })
+            }
+            let pictures = 0u64
+            for i in 0..g.glyphs.len() {
+                if g.glyphs[i].ink != .Emoji { continue }
+                let (x, y, w) = (g.glyphs[i].x, g.glyphs[i].y, g.glyphs[i].w)
+                let n = now_of(g, x, y, w, g.glyphs[i].col, g.glyphs[i].row, g.glyphs[i].color)
+                if !seen(g, hidden, cols, n, w) || n.dust { continue }
+                picture(mut v, pictures, g.glyphs[i].text, n.x, n.y, w, g.ch, n.alpha)
+                pictures += 1
+            }
+        }
+        v.canvas("lines", size, |mut c, _| line(g, mut c))
+    }
+}
+
+priv fn seen(g: Ghost, hidden: [bool], cols: u64, n: Now, w: f32) -> bool {
+    n.alpha > 0.01 && n.y <= g.area.h && n.y + g.ch >= 0.0 && n.x <= g.area.w && n.x + w >= 0.0 && !covered(g, hidden, cols, n.x, n.y)
+}
+
+priv fn picture<Msg>(mut v: ui.View<Msg>, ix: u64, text: str, x: f32, y: f32, w: f32, h: f32, alpha: f32) {
+    let side = std.num.min(w, h)
+    let pad = v.style(ui.Style { pad: ui.Insets { left: std.num.max(x + (w - side) / 2.0, 0.0), top: std.num.max(y + (h - side) / 2.0, 0.0), right: 0.0, bottom: 0.0 } })
+    v.col_ix(ix, ui.Box { style: pad, w: .Fill, h: .Fill }) { mut v =>
+        let spec = ui.IconSpec { kind: ui.IconKind.Emoji, weight: 0u8, pt_size: 0.0, tint: ui.IconTint.Native { alpha } }
+        v.icon_styled("e", text, ui.Size { w: side, h: side }, spec, ui.StyleId.none())
+    }
+}
+
+priv fn pane_of(bytes: str) -> ui.terminal.PaneState {
+    let state = ui.terminal.PaneState.new(6, 20, .Dark)
+    let out: Vec<ui.terminal.PaneAction> = []
+    state.feed(std.bytes.of_str(bytes), 0, mut out)
+    state
+}
+
+test "the copy holds every letter with its place and color" {
+    let state = pane_of("a\u{1b}[31mb\u{1b}[0m 漢\r\n\u{1b}[44m \u{1b}[0m\u{2500}")
+    let g = new(pulse.motion.Spec {}, ui.Rect.new(0.0, 0.0, 200.0, 100.0), ui.terminal.CellMetrics.default_mono(), 14.0, 0, 1.0)
+    g.take(state, 0.0, 0.0, 0, 6)
+    assert g.glyphs.len() == 4
+    assert g.glyphs[1].text == "b" && g.glyphs[1].color != g.glyphs[0].color
+    assert g.glyphs[2].col == 3 && g.glyphs[2].w == g.cw * 2.0
+    assert g.glyphs[3].ink == .Art && g.glyphs[3].row == 1
+    assert g.blocks.len() == 1
+    let used = occupied(state)
+    assert used[0] && used[1] && !used[2] && used[3] && used[4] && !used[5]
+}
+
+test "nothing of it is left after the end" {
+    let slot: Option<Ghost> = .Some(new(pulse.motion.Spec { ms: 200 }, ui.Rect.new(0.0, 0.0, 10.0, 10.0), ui.terminal.CellMetrics.default_mono(), 14.0, 0, 1.0))
+    assert advance(mut slot, 100000000) && slot is .Some(_)
+    assert advance(mut slot, 200000000) && slot is .None
+    assert !advance(mut slot, 300000000)
+}
+
+test "a picture is drawn as one" {
+    let g = new(pulse.motion.Spec {}, ui.Rect.new(0.0, 0.0, 200.0, 100.0), ui.terminal.CellMetrics.default_mono(), 14.0, 0, 1.0)
+    let state = pane_of("\u{1f680}\u{1f525}a")
+    state.color_emoji_icons = true
+    g.take(state, 0.0, 0.0, 0, 6)
+    assert g.glyphs[0].w == g.cw * 2.0
+    assert g.glyphs[0].ink == .Emoji && g.glyphs[1].ink == .Emoji
+    assert g.glyphs[1].col == 2 && g.glyphs[2].col == 4
+}
+
+test "it is over after its time, at most one second" {
+    let g = new(pulse.motion.Spec { ms: 300 }, ui.Rect.new(0.0, 0.0, 10.0, 10.0), ui.terminal.CellMetrics.default_mono(), 14.0, 1000, 1.0)
+    assert g.step(1000) && g.t == 0.0
+    assert g.step(1000 + 150000000) && g.t > 0.49 && g.t < 0.51
+    assert !g.step(1000 + 300000000)
+    let long = new(pulse.motion.Spec { ms: 60000 }, g.area, ui.terminal.CellMetrics.default_mono(), 14.0, 0, 1.0)
+    assert !long.step(1000000000)
+}

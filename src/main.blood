@@ -26,6 +26,16 @@ priv fn options(args: [str]) -> Options {
     o
 }
 
+/// `PULSE_EFFECT_SLOW=20` plays effects twenty times slower, to look at them.
+priv fn slow_of(text: str) -> f32 {
+    let n = 0u64
+    for c: u32 in text.chars() {
+        if c < 48 || c > 57 || n > 99 { return 1.0 }
+        n = n * 10 + (c - 48).to_u64()
+    }
+    std.num.min(std.num.max(n, 1), 100).to_f32()
+}
+
 priv fn keep(mut _app: App, move _msg: u8, move cmds: ui.Cmds<u8>) -> ui.Cmds<u8> { cmds }
 
 priv fn metrics(sh: ui.Window, face: u8, pt: f32) -> ui.terminal.CellMetrics needs { ui.WindowHost } {
@@ -113,7 +123,13 @@ priv fn perform(mut asked: Vec<Asked>, mut app: App, mut shells: Shells, sh: ui.
             let Asked { id, what } = move a
             let .Some(i) = app.index(id) else { continue }
             match move what {
-                .SendBytes(bytes) => for n in 0..shells.lines.len() { if shells.lines[n].id == id { shells.lines[n].send(bytes.view_of()) } }
+                .SendBytes(bytes) => {
+                    for b in bytes.view_of() {
+                        if b == 12 { app.panes[i].wiped_at = now }
+                        if b == 13 { app.panes[i].bare = false }
+                    }
+                    for n in 0..shells.lines.len() { if shells.lines[n].id == id { shells.lines[n].send(bytes.view_of()) } }
+                }
                 .ResizePty { size, pixels } => for n in 0..shells.lines.len() { if shells.lines[n].id == id { shells.lines[n].resize(size, pixels) } }
                 .CopyText(text) => { let _ = sh.clipboard_write(text) }
                 .RequestPaste => if sh.clipboard_read() is .Some(text) { paste(mut app, i, text, now, mut asked) }
@@ -270,6 +286,7 @@ priv fn run(opts: Options) -> u8
     let menu = pulse.menu.new(turkish)
     let app = App { tiles: pulse.tiles.new(), desks: no_desks(), digest: pulse.digest.new(), window: api.window, kit, frame: pulse.frame.new(960.0, 600.0), menu, set }
     app.settle_motion()
+    app.slow = slow_of(std.sys.Env.var("PULSE_EFFECT_SLOW") ?? "")
     // Asked for while hidden, so the compositor's own title bar never appears.
     app.frame.claim(sh.host_handle())
     if opts.shot is .None { let _ = sh.set_visible(true) }
@@ -279,7 +296,8 @@ priv fn run(opts: Options) -> u8
     let shells = Shells {}
     // The shells must be closed even when the session fails, so errors stop here.
     let alerts = pulse.alert.new()
-    let result = try serve(opts, faults, mut file, mut api, mut shells, mut alerts, mut app, mut sh)
+    let guard: Vec<std.sys.Thread<bool>> = []
+    let result = try serve(opts, faults, mut file, mut api, mut shells, mut alerts, mut app, mut guard, mut sh)
     alerts.withdraw(.None)
     if alerts.any() { std.sys.Clock.sleep(std.time.millis(LAST_WORD_MS)) }
     for p in mut app.panes { p.state.release_gpu_media(mut sh) }
@@ -289,10 +307,14 @@ priv fn run(opts: Options) -> u8
     for line in move lines { pulse.pane.leave(move line, mut leaving) }
     pulse.alert.close(move alerts, mut leaving)
     for t in move leaving { let _ = std.sys.Thread.join(move t) }
-    if result is .Ok(_) { 0 } else { 1 }
+    let code: u8 = if result is .Ok(_) { 0 } else { 1 }
+    // Everything is closed. Leaving here does not wait for the watchdog of the closing effect.
+    if guard.len() > 0 { std.os.exit(code) }
+    for t in move guard { let _ = std.sys.Thread.join(move t) }
+    code
 }
 
-priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mut api: pulse.api.Api, mut shells: Shells, mut alerts: pulse.alert.Alerts, mut app: App, mut sh: ui.Window)
+priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mut api: pulse.api.Api, mut shells: Shells, mut alerts: pulse.alert.Alerts, mut app: App, mut guard: Vec<std.sys.Thread<bool>>, mut sh: ui.Window)
     needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Process, std.sys.Threads, std.sys.Fs, std.sys.Clock, pulse.frame.FrameSys, pulse.alert.RaiseSys, ui.terminal.KittyTransferSys } fails { std.sys.IoError }
 {
     let scene = ui.Scene.open<u8>(512, 960.0, 600.0)
@@ -322,7 +344,10 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
             let id = shells.lines[n].id
             let .Some(i) = app.index(id) else { continue }
             let out: Vec<ui.terminal.PaneAction> = []
-            let got = pulse.pane.read(mut app.panes[i], mut shells.lines[n], app.kit.media, mut rx, most, now, mut out)
+            let wipe = app.spec(app.set.clear)
+            let had = app.panes[i].ghost is .Some(_)
+            let got = pulse.pane.read(mut app.panes[i], mut shells.lines[n], app.kit.media, mut rx, most, now, wipe, app.slow, mut out)
+            if had || app.panes[i].ghost is .Some(_) { app.dirty = true }
             if got >= most { flooded = true }
             app.panes[i].state.tick(now, mut out)
             if out.len() > 0 || app.panes[i].effect.fresh != .None { hear(mut app, i, out.view_of(), sh, now, mut asked) }
@@ -361,7 +386,13 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
         if app.menu.step(now) { app.dirty = true }
         let moving = app.menu.unrolling()
         let shot_now = false
+        if pulse.ghost.advance(mut app.gone, now) {
+            app.dirty = true
+            moving = true
+            if app.gone is .None { app.slides = [] }
+        }
         for p in mut app.panes {
+            if p.haunt(now) && p.shown { app.dirty = true; if p.ghost is .Some(_) { moving = true } }
             if p.effect.step(now) && p.shown { app.dirty = true }
             if p.effect.ms > SHOT_EFFECT_MS { shot_now = true }
             if !p.shown { continue }
@@ -421,7 +452,42 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
             }
         }
     }
+    // The shells end now. Only the window stays for its last moment.
+    if !open && app.panes.len() > 0 && opts.shot is .None { app.last_look(std.sys.Clock.now()) }
+    while shells.lines.len() > 0 {
+        if move shells.lines.try_remove(0) is .Some(line) { pulse.pane.leave(move line, mut shells.leaving) }
+    }
+    if opts.shot is .None { linger(mut app, mut scene, mut guard, mut sh, mut evs) }
     scene.close()
+}
+
+/// Plays the window's closing effect. It is bounded by the clock, and should the drawing hang, the
+/// process ends all the same.
+priv fn linger(mut app: App, mut scene: ui.Scene<u8>, mut guard: Vec<std.sys.Thread<bool>>, mut sh: ui.Window, mut evs: buf<ui.engine.HostEvent>)
+    needs { ui.WindowHost, std.sys.Clock, std.sys.Threads, std.os.Libc }
+{
+    if app.farewell is .None || !sh.is_open() { return }
+    let long = (400.0 * app.slow).to_u64() + 600
+    match move std.sys.Thread.spawn(long, { move ms => std.sys.Clock.sleep(std.time.millis(ms.to_i64())); std.os.exit(0); true }) {
+        .Ok(t) => guard.push(move t)
+        // Without a watchdog the window just closes.
+        .Err(e) => { let _ = move e; return }
+    }
+    app.closing = true
+    let start = std.sys.Clock.now()
+    let going = true
+    while going && sh.is_open() && std.sys.Clock.now() - start < long * 1000000 {
+        let now = std.sys.Clock.now()
+        let _ = pulse.ghost.advance(mut app.farewell, now)
+        going = app.farewell is .Some(_)
+        scene.invalidate()
+        let kind = scene.step_host_with(app, mut sh, draw)
+        let _ = sh.present(mut scene, kind, scene.wants_frame())
+        let into = std.buf.slice_mut<ui.engine.HostEvent>(mut evs, 0, EVENTS)
+        let n = sh.poll(8, mut into)
+        // A second wish to close ends it at once.
+        for i in 0..n { if evs.get(i).kind == ui.engine.EV_QUIT { going = false } }
+    }
 }
 
 pub fn main() -> u8 {

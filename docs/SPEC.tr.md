@@ -148,6 +148,19 @@ Başka sekmeden haber gelince: [Ö]
 - **Hata:** satır numarasıyla bantta yazar, Pulse arkadaysa bildirim de gelir. Yanlış ayar eski değerinde kalır, diğerleri uygulanır. TOML bozuksa hiçbir şey değişmez. Dosya düzelince mesaj kalkar.
 - **Az hareket:** kayma, titreme, nabız, nefes alma ve menünün açılışı yoktur. Banda sığmayan haberler 5 saniyede bir sırayla gösterilir.
 
+### Efektler
+Çalışıyor. Kaybolan şeyin kopyası 0,3-0,4 saniye oynar. [K]
+
+- Gerçek ekran hemen değişir. Yazılan ve basılan hiç beklemez.
+- Efekt bitince hiçbir şey çizilmez, boşta işlemci 0'dır.
+- `[effects]`: `clear`, `close_pane`, `close_window`. Her biri bir efekt adı ya da `"none"`.
+- Hazır efektler: `drip`, `wipe`, `ash`, `tv`, `flatline`.
+- Seçim yapılana kadar varsayılan: `drip`, `tv`, `flatline`. [Ö]
+- `clear` yalnız kabukta temizleyince oynar: `clear` / `reset` komutu ya da istemde Ctrl+L. Kendini yeniden çizen programlar (vim, less, Claude Code) tetiklemez. `c=clear` gibi takma adlar tanınmaz. [D]
+- Ctrl+L basılı tutulursa ilk efekt sürer.
+- `close_window` en fazla 0,4 saniyedir. Kabuk hemen kapanır. Çizim takılsa da süreç kapanır. Süreç öldürülürse efekt yoktur.
+- `reduced_motion` açıkken hiçbiri oynamaz.
+
 ## 8. Animasyon, hız ve bellek
 - Animasyon tuş girişini ve çıktıyı bekletmez. Ekranda değişen bir şey yokken kare çizilmez. [K]
 - Hedef sayılar aynı makinede kitty, foot, Konsole ve bterm ölçülerek konur. [K: ölçme] İlk sonuçlar: [bench/README.md](../bench/README.md). Tuş gecikmesi ve ilk karenin süresi henüz ölçülmedi. [D]

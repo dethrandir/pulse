@@ -1,0 +1,187 @@
+/// What an effect is: how long it takes and how every old cell moves meanwhile. Presets and the
+/// user's own effects are both values of this one model. Pure arithmetic, no window.
+namespace pulse.motion
+
+pub const MAX_MS: u64 = 1000
+const BLOOD: u32 = 0xE0142B
+
+/// Which cells start first.
+@derive(Copy, Eq, Show) pub enum Order { Together, Top, Bottom, Left, Right, Center, Random, Drops }
+@derive(Copy, Eq, Show) pub enum Ease { Linear, In, Out, InOut }
+/// A bright line drawn with the cells.
+@derive(Copy, Eq, Show) pub enum Line { None, Sweep, Beam, Heartbeat }
+
+/// Distances are in cells. `stagger`, `jitter` and everything named `_at` or `_from` are fractions.
+@derive(Copy, Eq, Show) pub struct Spec {
+    pub ms: u64 = 300
+    pub order: Order = .Together
+    /// Part of the time over which the starts are spread, and a random part on top.
+    pub stagger: f32 = 0.0
+    pub jitter: f32 = 0.0
+    /// Where a cell ends up, and how far at random around that.
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub spread_x: f32 = 0.0
+    pub spread_y: f32 = 0.0
+    pub ease: Ease = .In
+    /// The cell is solid until this part of its own time, then fades out.
+    pub fade_from: f32 = 0.5
+    /// It takes `color` by `tint_at` of its own time, 0 keeps its own. Then turns to `then`.
+    pub color: u32 = BLOOD
+    pub then: Option<u32> = .None
+    pub tint_at: f32 = 0.0
+    /// The whole picture takes `color` by this part of the whole time, before anything moves.
+    pub soak: f32 = 0.0
+    /// A streak left behind, in cells, on every few cells.
+    pub trail: f32 = 0.0
+    /// From this part of its own time a letter is a speck, and this part of the specks glow.
+    pub dust_from: f32 = 1.0
+    pub ember: f32 = 0.0
+    /// The part of the whole time in which everything is pressed to the middle row, then column.
+    /// Equal ends mean no pressing.
+    pub row_from: f32 = 0.0
+    pub row_to: f32 = 0.0
+    pub col_from: f32 = 0.0
+    pub col_to: f32 = 0.0
+    pub line: Line = .None
+}
+
+pub fn preset(name: str) -> Option<Spec> {
+    if name == "drip" {
+        return .Some(Spec { ms: 400, order: .Drops, stagger: 0.3, jitter: 0.04, y: 15.0, ease: .In, fade_from: 0.0, color: 0xC8001C, then: .Some(0x6E0010), soak: 0.22, trail: 11.0 })
+    }
+    if name == "wipe" {
+        return .Some(Spec { ms: 320, order: .Left, stagger: 0.82, x: 3.0, ease: .Out, fade_from: 0.0, color: 0xFF2038, tint_at: 0.15, line: .Sweep })
+    }
+    if name == "ash" {
+        return .Some(Spec { ms: 400, order: .Left, stagger: 0.3, jitter: 0.2, x: 3.5, y: -2.5, spread_x: 3.0, spread_y: 2.0, ease: .In, fade_from: 0.45, color: 0x9A9290, then: .Some(0x4A4442), tint_at: 0.3, dust_from: 0.3, ember: 0.09 })
+    }
+    if name == "tv" {
+        return .Some(Spec { ms: 320, fade_from: 0.9, color: 0xFFE8EA, tint_at: 0.5, row_to: 0.52, col_from: 0.52, col_to: 0.88, line: .Beam })
+    }
+    if name == "flatline" {
+        return .Some(Spec { ms: 400, ease: .Out, fade_from: 0.0, line: .Heartbeat })
+    }
+    .None
+}
+
+pub const PRESETS: [str; 5] = ["drip", "wipe", "ash", "tv", "flatline"]
+
+/// A number from 0 to 1 that stays the same for the same input.
+@overflow(wrap)
+pub fn noise(a: u64, b: u64) -> f32 {
+    let h = (a * 0x9E3779B97F4A7C15u64) ^ ((b + 0x632BE59BD9B4E019u64) * 0xC2B2AE3D27D4EB4Fu64)
+    h = (h ^ (h >> 29)) * 0xBF58476D1CE4E5B9u64
+    ((h >> 40) & 0xFFFF).to_f32() / 65535.0
+}
+
+pub fn unit(x: f32) -> f32 { if x <= 0.0 { 0.0 } else if x >= 1.0 { 1.0 } else { x } }
+
+/// How far `t` is through a window of time. A window without length is never entered.
+pub fn through(t: f32, a: f32, b: f32) -> f32 {
+    if b <= a { 0.0 } else { unit((t - a) / (b - a)) }
+}
+
+pub fn ease(e: Ease, x: f32) -> f32 {
+    match e {
+        .Linear => x
+        .In => x * x
+        .Out => 1.0 - (1.0 - x) * (1.0 - x)
+        .InOut => x * x * (3.0 - 2.0 * x)
+    }
+}
+
+/// When a cell's turn comes, from 0 to 1. `u` and `v` are where it lies in its area.
+pub fn turn(order: Order, u: f32, v: f32, col: u64, row: u64) -> f32 {
+    match order {
+        .Together => 0.0
+        .Top => unit(v)
+        .Bottom => unit(1.0 - v)
+        .Left => unit(u)
+        .Right => unit(1.0 - u)
+        .Center => unit((std.f32.abs(u - 0.5) + std.f32.abs(v - 0.5)))
+        .Random => noise(col, row + 7919)
+        .Drops => noise(col, 0)
+    }
+}
+
+/// One cell at one moment.
+@derive(Copy) pub struct State {
+    /// Moved by this many cells.
+    pub dx: f32 = 0.0
+    pub dy: f32 = 0.0
+    pub alpha: f32 = 1.0
+    /// How much of `color` it has taken.
+    pub tint: f32 = 0.0
+    pub color: u32 = 0
+    pub dust: bool = false
+    /// Its own time, 0 to 1.
+    pub own: f32 = 0.0
+}
+
+pub fn mix(a: u32, b: u32, t: f32) -> u32 {
+    let k = unit(t)
+    let out = 0u32
+    for shift in [16u32, 8u32, 0u32] {
+        let (x, y) = (((a >> shift) & 255).to_f32(), ((b >> shift) & 255).to_f32())
+        out = out | ((x + (y - x) * k).to_u32() << shift)
+    }
+    out
+}
+
+/// The cell whose turn is `key`, at `t` of the whole effect.
+pub fn Spec.state(s: Spec, t: f32, key: f32, col: u64, row: u64) -> State {
+    let start = s.stagger * key + s.jitter * noise(col + 31, row)
+    let room = std.num.max(1.0 - s.stagger - s.jitter, 0.05)
+    let own = unit((t - start) / room)
+    let soaked = if s.soak <= 0.0 { 0.0 } else { unit(t / s.soak) }
+    if own <= 0.0 { return State { color: s.color, tint: soaked } }
+    let e = ease(s.ease, own)
+    let dx = (s.x + s.spread_x * (noise(col, row + 1) * 2.0 - 1.0)) * e
+    let dy = (s.y + s.spread_y * (noise(col, row + 2) * 2.0 - 1.0)) * e
+    let alpha = if s.fade_from >= 1.0 { 1.0 } else { 1.0 - unit((own - s.fade_from) / (1.0 - s.fade_from)) }
+    let tint = std.num.max(soaked, if s.tint_at <= 0.0 { 0.0 } else { unit(own / s.tint_at) })
+    let color = match s.then { .Some(c) => mix(s.color, c, (own - s.tint_at) / std.num.max(1.0 - s.tint_at, 0.05)), .None => s.color }
+    State { dx, dy, alpha, tint, color, dust: own >= s.dust_from && s.dust_from < 1.0, own }
+}
+
+test "every preset is there and fits the rules" {
+    for name in PRESETS {
+        assert preset(name) is .Some(_)
+        let s = preset(name) ?? Spec {}
+        assert s.ms > 0 && s.ms <= 400
+        assert s.stagger + s.jitter <= 0.9
+    }
+    assert preset("none") is .None
+}
+
+test "nothing moves before its turn, so the first frame is the old picture" {
+    for name in PRESETS {
+        assert preset(name) is .Some(_)
+        let s = preset(name) ?? Spec {}
+        let c = s.state(0.0, 0.5, 3, 4)
+        assert c.dx == 0.0 && c.dy == 0.0 && c.alpha == 1.0 && c.tint == 0.0 && !c.dust
+    }
+}
+
+test "a later turn starts later and every cell is through at the end" {
+    let s = Spec { order: .Left, stagger: 0.5, y: 10.0, fade_from: 0.0, ease: .Linear }
+    assert s.state(0.25, 0.0, 0, 0).dy == 5.0
+    assert s.state(0.25, 1.0, 9, 0).dy == 0.0
+    for col in 0..50u64 {
+        let c = s.state(1.0, turn(.Random, 0.0, 0.0, col, 2), col, 2)
+        assert c.dy == 10.0 && c.alpha == 0.0
+    }
+}
+
+test "noise is steady and stays between 0 and 1" {
+    for i in 0..200u64 {
+        let n = noise(i, i * 3)
+        assert n >= 0.0 && n <= 1.0 && n == noise(i, i * 3)
+    }
+}
+
+test "colors mix channel by channel" {
+    assert mix(0x000000, 0xFF8000, 0.5) == 0x7F4000
+    assert mix(0x102030, 0x405060, 0.0) == 0x102030
+}
