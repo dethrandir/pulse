@@ -205,7 +205,12 @@ def echo_script(tmp):
 
 
 def find_mark(name, opts, tmp, screen):
-    """A first launch, thrown away, to learn where the green mark appears."""
+    """Two launches, thrown away, to learn where the green mark appears."""
+    # Konsole remembers its size, so the size is set once before looking.
+    with Terminal(name, opts, tmp, echo_script(tmp)) as t:
+        time.sleep(1)
+        t.resize()
+        time.sleep(1)
     with Terminal(name, opts, tmp, echo_script(tmp)) as t:
         def mark():
             time.sleep(0.05)
@@ -339,7 +344,8 @@ def inside(opts):
                                   all_lost + lost, all_other + other)
                 report(part, {n: {"key_median_ms": round(statistics.median(t), 1), "key_p95_ms": round(p95(t), 1),
                                   "key_min_ms": round(min(t), 1), "samples": len(t), "lost": lost, "partial": other,
-                                  "paint_ms": round(statistics.median(p), 1), "launches": len(p)}
+                                  "paint_ms": round(statistics.median(p), 1), "paint_min_ms": round(min(p), 1),
+                                  "paint_max_ms": round(max(p), 1), "launches": len(p)}
                               for n, (p, t, lost, other) in got.items()})
             elif part == "idle":
                 used = {n: [] for n in names}
@@ -367,6 +373,8 @@ def outside(opts, argv):
         home = tmp / "home"
         (home / ".config").mkdir(parents=True)
         (home / ".config" / "kxkbrc").write_text("[Layout]\nUse=true\nLayoutList=us\n")
+        # Without this a new window fades in, and its true colors come late.
+        (home / ".config" / "kdeglobals").write_text("[KDE]\nAnimationDurationFactor=0\n")
         # No service directories: nothing of the desktop can be activated on this bus.
         (tmp / "bus.conf").write_text(
             f"<busconfig><type>session</type><listen>unix:path={tmp}/bus</listen><auth>EXTERNAL</auth>"

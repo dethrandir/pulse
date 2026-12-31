@@ -141,7 +141,9 @@ Başka sekmeden haber gelince: [Ö]
 
 ## 8. Animasyon, hız ve bellek
 - Animasyon tuş girişini ve çıktıyı bekletmez. Ekranda değişen bir şey yokken kare çizilmez. [K]
-- Hedef sayılar aynı makinede kitty, foot, Konsole ve bterm ölçülerek konur. [K: ölçme] İlk sonuçlar: [bench/README.md](../bench/README.md). Tuş gecikmesi ve ilk karenin süresi henüz ölçülmedi. [D]
+- Hedef sayılar aynı makinede kitty, foot, Konsole ve bterm ölçülerek konur. [K: ölçme] Sonuçlar: [bench/README.md](../bench/README.md).
+- Tuş gecikmesi ölçüldü: ortanca 2,0 ms (kitty 4,5, foot 2,2). İlk çıktı 296 ms'de görünür (kitty 183, foot 32).
+- Yavaş kalan yer: 20 MB `cat`. Her okumadan sonra ekran beklenir. Ayrı iş olarak düzeltilecek. [Ö]
 - Önerilen çıta: açılış ve tuş gecikmesinde kitty'den kötü olmamak. [Ö]
 - "Nefes alma" gibi sürekli animasyonlar düşük kare hızında çalışır ve pencere görünmüyorken durur. [Ö]
 
