@@ -117,7 +117,7 @@ Başka sekmeden haber gelince: [Ö]
 - **Komutlar:** `pulse notify METİN`, `pulse status DURUM [METİN]`, `pulse watch`. Durumlar: `working`, `waiting`, `done`, `failed`, `clear`; Türkçeleri de geçer: `çalışıyor`, `bekliyor`, `bitti`, `hata`, `temizle`.
 - **Bulunması:** Pulse kendi panellerinde `pulse` komutunu PATH'in sonuna ekler. Kurulu bir `pulse` varsa o kullanılır.
 - **Adres:** panelin içinde `PULSE_SOCKET` ve `PULSE_PANE` çağıranı kendi paneline bağlar. Dışarıdan gelen `notify` bütün pencerelere gider.
-- **Soket:** her pencerenin `$XDG_RUNTIME_DIR/pulse/<pid>.sock` dosyası vardır, izni 0600'dır, pencere kapanınca silinir. Çöken pencereden kalan dosyayı sıradaki pencere temizler.
+- **Soket:** her pencerenin `$XDG_RUNTIME_DIR/pulse-terminal/<pid>.sock` dosyası vardır, izni 0600'dır, pencere kapanınca silinir. Çöken pencereden kalan dosyayı sıradaki pencere temizler.
 - **Biçim:** satır başına bir JSON. Giren: `{"call":"notify|status|watch","pane":1,"state":"waiting","text":"…"}`. Çıkan: `{"event":"…","window":pid,"pane":1,"workspace":2,"text":"…","ms":0}`.
 - **Olaylar:** `working`, `waiting`, `done`, `failed`, `clear`, `message`, `seen`. Biten normal komutlar da `done` veya `failed` olarak çıkar. `seen`, haberi olan panele bakıldığını söyler.
 - **SSH üstünden:** OSC 7501 aynı işi görür (`state=working|blocked|done|error|idle|clear`, `msg` ve `title` base64). OSC 9, 777 ve 99 bildirimleri de haber sayılır.

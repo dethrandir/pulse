@@ -40,8 +40,9 @@ pub struct Api { door: Vec<std.os.Fd> = [], wake: Option<ui.FdWake> = .None, cli
 
 pub fn event_kind() -> u32 { WAKE }
 
+/// Not `pulse`: that directory belongs to PulseAudio.
 priv fn home() -> Option<str> needs { std.sys.Env } {
-    match std.sys.Env.var("XDG_RUNTIME_DIR") { .Some(d) => if d.starts_with("/") { .Some("$d/pulse") } else { .None }, .None => .None }
+    match std.sys.Env.var("XDG_RUNTIME_DIR") { .Some(d) => if d.starts_with("/") { .Some("$d/pulse-terminal") } else { .None }, .None => .None }
 }
 
 priv fn sockets(dir: str) -> Vec<str> needs { std.os.Libc } {

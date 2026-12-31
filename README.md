@@ -76,7 +76,7 @@ The events are `working`, `waiting`, `done`, `failed`, `clear`, `message` and `s
 
 Over SSH, where the socket is out of reach, the escape code [OSC 7501](docs/SPEC.tr.md) does the same: `printf '\e]7501;state=blocked\a'`.
 
-Each window listens on its own Unix socket in `$XDG_RUNTIME_DIR/pulse`, which only your user can open. Callers can report. They cannot type into a pane, run a command or read the screen.
+Each window listens on its own Unix socket in `$XDG_RUNTIME_DIR/pulse-terminal`, which only your user can open. Callers can report. They cannot type into a pane, run a command or read the screen.
 
 ## The header bar
 
