@@ -98,6 +98,14 @@ Aşağıdaki tuşlar öneridir ve hepsi değiştirilebilir: [Ö]
 - Kapatılan kabuk arka planda biter, diğer paneller beklemez. [D]
 - Ctrl+Q pencereyi kapatmaz, programa gider. [D]
 
+Başka sekmeden haber gelince: [Ö]
+
+- Üst çubuk 1,8 saniye iner ve sekme tablodaki hareketi yapar. Aynı sekmeden aynı türde yeni haber çubuğu tekrar indirmez.
+- Çubuk gizlenince sekmenin yerinde, üst kenarda kısa ve hareketsiz bir kırmızı çizgi kalır.
+- Panel ekrana gelince haber silinir. Büyütülmüş panelin arkasında kalanlar da haber verir.
+- Bir alanda birkaç haber varsa en ağırı görünür: hata, sonra bekleme, sonra biten iş.
+- Bekleme şimdilik programın zil sesinden veya bildiriminden (OSC 9, 777, 99) anlaşılır.
+
 Çakışmalar: Alt+B, Alt+F, Alt+C ve Alt+Enter kabuk, fzf ve TUI'lerde kullanıldığı için alınmaz. Alt+oklar ve Alt+rakam da bazı programlarda kullanılır; denenip kesinleşecek. [D]
 
 ## 6. Bildirim API'si

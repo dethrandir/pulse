@@ -145,7 +145,7 @@ priv fn layout_took(ev: ui.engine.HostEvent, mut app: App, mut sh: ui.Window, mu
 /// Shows a workspace. An empty one gets its first pane.
 priv fn go(n: u64, mut app: App, now: u64, mut asked: Vec<Asked>) -> Wish {
     app.bring(n)
-    app.frame.flash(now)
+    app.frame.flash(now, pulse.frame.FLASH_NS)
     app.settle(now, mut asked)
     if app.tiles.count() == 0 { .Open } else { .None }
 }
@@ -159,7 +159,7 @@ priv fn command_took(c: pulse.keys.Command, mut app: App, now: u64, mut asked: V
         .Go(n) => return .Some(go(n, mut app, now, mut asked))
         .Send(n) => {
             app.send(n)
-            app.frame.flash(now)
+            app.frame.flash(now, pulse.frame.FLASH_NS)
             app.settle(now, mut asked)
             return .Some(.None)
         }

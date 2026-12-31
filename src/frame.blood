@@ -16,7 +16,9 @@ const TAB_X: f32 = BEAT_W + 9.0
 const TAB_W: f32 = 170.0
 const PLUS_W: f32 = 30.0
 /// How long the bar shows after a key changed the workspace.
-const FLASH_NS: u64 = 900000000
+pub const FLASH_NS: u64 = 900000000
+/// How long it shows after news from another tab.
+pub const NEWS_NS: u64 = 1800000000
 /// 50 beats a minute: a heart at rest.
 const BEAT_EVERY_MS: u64 = 1200
 const FRAME_MS: u64 = 16
@@ -37,7 +39,7 @@ extern service FrameSys {
 
 @derive(Copy, Eq, Show) pub enum Part { Pane, Bar, Minimize, Maximize, Close, Tab(u64), Plus, Edge(u64) }
 
-pub struct Tab { pub desk: u64, pub name: str, pub here: bool }
+pub struct Tab { pub desk: u64, pub name: str, pub here: bool, pub note: pulse.news.Note = .None, pub ms: u64 = 0, pub busy: bool = false }
 
 @derive(Copy) pub struct Frame {
     /// Whether Pulse draws the frame. False leaves the compositor's own title bar alone.
@@ -93,11 +95,12 @@ priv fn tab_w(f: Frame) -> f32 {
 }
 
 /// Brings the bar in for a moment, so a key that changes the workspace shows where it led.
-pub fn Frame.flash(mut f: Frame, now: u64) {
+/// It never cuts a longer stay short.
+pub fn Frame.flash(mut f: Frame, now: u64, stay: u64) {
     if !f.own { return }
     let kept = f.want && f.hide_at == 0
     f.call(true, now)
-    if !kept { f.hide_at = now + FLASH_NS }
+    if !kept { f.hide_at = std.num.max(f.hide_at, now + stay) }
 }
 
 /// Edge bits as xdg-shell counts them: 1 top, 2 bottom, 4 left, 8 right.
@@ -248,7 +251,8 @@ priv fn pt(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x, y) }
 
 /// The bar slides over the terminal, so no text row moves.
 pub fn draw<Msg>(f: Frame, tabs: [Tab], mut v: ui.View<Msg>) {
-    if !f.own || f.shown <= 0.0 { return }
+    if !f.own { return }
+    if f.shown <= 0.0 { marks(f, tabs, mut v); return }
     let clip = v.style(ui.Style { clip_children: true })
     let bar = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 1.0)) })
     v.col("frame", ui.Box { style: clip, h: .Fixed { pt: BAR_H * f.shown }, justify: .End }) { mut v =>
@@ -260,17 +264,35 @@ pub fn draw<Msg>(f: Frame, tabs: [Tab], mut v: ui.View<Msg>) {
     }
 }
 
+/// While the bar is hidden, a short line at the top edge keeps the place of a tab with news.
+/// It does not move, so it costs nothing.
+priv fn marks<Msg>(f: Frame, tabs: [Tab], mut v: ui.View<Msg>) {
+    let each = tab_w(Frame { tabs: tabs.len(), ..f })
+    for i in 0..tabs.len() {
+        if tabs[i].note == .None { continue }
+        let red = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(pulse.theme.BLOOD, if tabs[i].note == .Done { 0.6 } else { 1.0 })) })
+        v.col_ix(i, ui.Box { h: .Hug, pad: ui.Insets { left: TAB_X + each * i.to_f32(), top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.rect("mark", ui.Box { style: red, w: .Fixed { pt: std.num.min(each * 0.6, 40.0) }, h: .Fixed { pt: 2.0 } })
+        }
+    }
+}
+
 priv fn tab<Msg>(f: Frame, t: Tab, i: u64, each: f32, mut v: ui.View<Msg>) {
     let hot = f.hot == .Tab(i)
     let ink: u32 = if t.here { 0xFFFFFF } else if hot { 0xD0D0D0 } else { 0x8A8A8A }
+    let ink: u32 = if t.note != .None && !t.here { 0xFFFFFF } else { ink }
     let number: u32 = if t.here { pulse.theme.BLOOD } else { ink }
     let text = v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_MEDIUM), color: .Some(ui.Color.from_rgb(ink, 1.0)), text_trim: .Cap })
     let digit = v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_MEDIUM), color: .Some(ui.Color.from_rgb(number, 1.0)), text_trim: .Cap })
-    let clip = v.style(ui.Style { clip_children: true })
-    v.row_ix(i, ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: TAB_X + each * i.to_f32(), top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+    let l = pulse.news.look(t.note, t.ms)
+    // Colours blend in linear light, so the square keeps a low glow dim.
+    let clip = v.style(ui.Style { clip_children: true, radius: 6.0, bg: .Some(ui.Color.from_rgb(pulse.theme.BLOOD, l.glow * l.glow * 0.8)) })
+    v.row_ix(i, ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: TAB_X + each * i.to_f32() + l.dx, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
         let inner = ui.Insets { left: 8.0, top: 0.0, right: 6.0, bottom: 0.0 }
-        v.row("tab", ui.Box { style: clip, w: .Fixed { pt: each }, h: .Fill, align: .Center, gap: 7.0, pad: inner }) { mut v =>
+        v.row("tab", ui.Box { style: clip, w: .Fixed { pt: each - 4.0 }, h: .Fixed { pt: 24.0 }, align: .Center, gap: 7.0, pad: inner }) { mut v =>
             v.text("number", "${t.desk + 1}", digit)
+            if t.note == .Failed { v.text("sign", "!", digit) }
+            else if t.busy { v.rect("busy", ui.Box { style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x8A8A8A, 1.0)), radius: 2.5 }), w: .Fixed { pt: 5.0 }, h: .Fixed { pt: 5.0 } }) }
             if each > 60.0 { v.text("name", if t.name.len() == 0 { "Pulse" } else { t.name }, text) }
         }
     }
@@ -428,7 +450,7 @@ test "tabs share the bar and leave the buttons free" {
 
 test "a key that changes the workspace shows the bar for a moment" {
     let f = Frame { own: true, w: 900.0, h: 600.0 }
-    f.flash(1000)
+    f.flash(1000, FLASH_NS)
     let _ = f.step(1000 + SLIDE_NS)
     assert f.shown == 1.0
     let _ = f.step(1000 + FLASH_NS)

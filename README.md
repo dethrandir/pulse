@@ -4,7 +4,7 @@ A terminal emulator with a heartbeat, written in [Blood](https://blood-lang.org)
 
 ![A failed command tears the terminal text into red and cyan for a moment](docs/images/glitch.png)
 
-> **Very early.** Pulse runs your shell in panes that tile themselves, in up to nine workspaces. Failed commands glitch and long ones beat, in zsh and bash. The line that brings news from other tabs is not there yet.
+> **Very early.** Pulse runs your shell in panes that tile themselves, in up to nine workspaces. Failed commands glitch and long ones beat, in zsh and bash. The line that brings news to the bottom of the window is not there yet.
 
 ## The idea
 
@@ -14,7 +14,7 @@ Pulse also tells you what happened without a popup:
 
 - **A command failed:** its text glitches for 0.3 seconds. The real text never moves.
 - **A long command finished:** the border beats like a heart. Long means ten seconds.
-- **You were in another tab:** the news slides by on a thin line at the bottom.
+- **You were in another tab:** that tab tells you, see below.
 
 ## Panes and tabs
 
@@ -34,6 +34,19 @@ A new pane takes half of the focused one, along its longer side, in the style of
 | `Alt+Shift+1` to `Alt+Shift+9` | | Take the pane to a workspace |
 
 The keys cannot be changed yet. `Alt+B`, `Alt+F`, `Alt+C` and `Alt+Enter` always reach your shell.
+
+### News from other tabs
+
+![A finished job, a failed one and one that waits for an answer, each on its tab](docs/images/news.png)
+
+| In another tab | Its tab |
+|---|---|
+| A long command finished | Beats twice, then stays dim red |
+| A command failed | Shakes, then shows `!` |
+| A program rang the bell or sent a notification | Breathes |
+| A command is running | Shows a grey dot |
+
+The bar comes in for a moment to show the news. After that a short red line stays at the top edge. Opening the tab clears it.
 
 ## The header bar
 

@@ -69,6 +69,16 @@ priv fn perform(mut asked: Vec<Asked>, mut app: App, mut shells: Shells, sh: ui.
     }
 }
 
+/// Turns what happens in a pane out of view into a note on its tab, and brings the bar in to show it.
+priv fn hear(mut app: App, i: u64, said: [ui.terminal.PaneAction], now: u64) {
+    let note: pulse.news.Note = match app.panes[i].effect.divert() { .Glitch => .Failed, .Beat => .Done, .None => .None }
+    for a in said { if note == .None && pulse.news.asks(a) { note = .Asks } }
+    if app.panes[i].tell(note, now) {
+        app.frame.flash(now, pulse.frame.NEWS_NS)
+        app.dirty = true
+    }
+}
+
 /// The window carries the title of the focused pane.
 priv fn name_window(mut app: App, sh: ui.Window) needs { ui.WindowHost } {
     let .Some(i) = app.here() else { return }
@@ -149,6 +159,7 @@ priv fn serve(opts: Options, mut shells: Shells, mut app: App, mut sh: ui.Window
             let got = pulse.pane.read(mut app.panes[i], mut shells.lines[n], mut rx, most, now, mut out)
             if got >= most { flooded = true }
             app.panes[i].state.tick(now, mut out)
+            if !app.panes[i].shown { hear(mut app, i, out.view_of(), now) }
             for a in move out { asked.push(Asked { id, what: move a }) }
             if shells.lines[n].ended { ended = .Some(id) }
         }
@@ -178,6 +189,7 @@ priv fn serve(opts: Options, mut shells: Shells, mut app: App, mut sh: ui.Window
             if app.dirty {
                 app.dirty = false
                 scene.invalidate()
+                app.now = now
                 kind = scene.step_host_with(app, mut sh, draw)
             }
             let _ = if opts.shot is .Some(_) { sh.present_offscreen(mut scene, kind, false) } else { sh.present(mut scene, kind, scene.wants_frame()) }

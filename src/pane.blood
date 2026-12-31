@@ -13,12 +13,23 @@ pub struct Pane {
     /// Its place in the window. A pane out of view keeps its last one.
     pub at: ui.Rect
     pub shown: bool = false
+    /// What happened here while nobody was looking.
+    pub note: pulse.news.Note = .None
+    pub noted: u64 = 0
     /// Whether the terminal was told that it has the keyboard.
     pub lit: Option<bool> = .None
 }
 
 /// The shell is apart from what is drawn, because it must be closed and cannot just be dropped.
 pub struct Line { pub id: u64, pub shell: ui.terminal.LocalSession, pub wake: Option<ui.FdWake>, pub ended: bool = false }
+
+/// Leaves a note. True means the tab had none yet of this kind, so it is worth showing.
+pub fn Pane.tell(mut p: Pane, note: pulse.news.Note, now: u64) -> bool {
+    if note == .None || note == p.note { return false }
+    p.note = note
+    p.noted = now
+    true
+}
 
 pub fn event_kind() -> u32 { WAKE }
 

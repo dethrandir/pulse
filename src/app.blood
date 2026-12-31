@@ -20,6 +20,8 @@ struct App {
     /// The pane that an Alt+drag would trade places with.
     target: Option<u64> = .None
     dirty: bool = true
+    /// The time of the frame being drawn.
+    now: u64 = 0
 }
 
 /// The shells and what they asked for, apart from everything that is drawn.
@@ -58,7 +60,10 @@ fn App.settle(mut app: App, now: u64, mut actions: Vec<Asked>) {
             }
             p.at = place.at
         }
+        // An effect that has already been seen must not come back as news.
+        if p.shown && !shown { let _ = p.effect.divert() }
         p.shown = shown
+        if shown { p.note = .None }
         let lit = awake && p.id == focus
         if p.lit != .Some(lit) {
             p.lit = .Some(lit)
@@ -176,7 +181,16 @@ fn App.tabs(app: App) -> Vec<pulse.frame.Tab> {
         if n != app.desk && !app.used(n) { continue }
         let focus = if n == app.desk { app.tiles.focus } else { app.desks[n].focus }
         let name = match app.index(focus) { .Some(i) => name_of(app.panes[i], app.kit.home), .None => "" }
-        out.push(pulse.frame.Tab { desk: n, name, here: n == app.desk })
+        let t = pulse.frame.Tab { desk: n, name, here: n == app.desk }
+        for p in app.panes {
+            if p.shown || !(if n == app.desk { app.tiles.has(p.id) } else { app.desks[n].has(p.id) }) { continue }
+            if p.effect.busy() { t.busy = true }
+            if pulse.news.weight(p.note) > pulse.news.weight(t.note) {
+                t.note = p.note
+                t.ms = (app.now - std.num.min(app.now, p.noted)) / 1000000
+            }
+        }
+        out.push(t)
     }
     out
 }

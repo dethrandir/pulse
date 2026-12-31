@@ -95,6 +95,12 @@ pub fn Effect.step(mut e: Effect, now: u64) -> bool {
     true
 }
 
+/// Takes the effect away before it is drawn, for a pane that nobody sees.
+pub fn Effect.divert(mut e: Effect) -> Kind { std.mem.replace(mut e.kind, .None) }
+
+/// Whether a command is running, as far as the shell reports it.
+pub fn Effect.busy(e: Effect) -> bool { e.running is .Some(_) }
+
 pub fn Effect.active(e: Effect) -> bool { e.kind != .None }
 
 /// Red and cyan copies of the failed block. They go behind the terminal, whose text stays in place.

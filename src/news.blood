@@ -1,0 +1,63 @@
+/// What a tab shows about a pane out of view, until someone looks at it.
+namespace pulse.news
+
+/// In order of weight. A tab with several panes shows the heaviest note.
+@derive(Copy, Eq, Show) pub enum Note { None, Done, Asks, Failed }
+
+const SHAKE_MS: u64 = 300
+const BREATH_MS: u64 = 3000
+
+pub fn weight(n: Note) -> u64 { match n { .None => 0, .Done => 1, .Asks => 2, .Failed => 3 } }
+
+/// How a tab looks `ms` after its news came in. `glow` is the strength of the red behind it.
+@derive(Copy) pub struct Look { pub dx: f32 = 0.0, pub glow: f32 = 0.0 }
+
+const REST: f32 = 0.35
+
+pub fn look(n: Note, ms: u64) -> Look {
+    match n {
+        .None => Look {}
+        // Two heartbeats, then a dim red.
+        .Done => Look { glow: std.num.max(REST, pulse.feedback.beat(if ms < pulse.feedback.BEAT_MS * 2 { ms % pulse.feedback.BEAT_MS } else { ms })) }
+        .Failed => Look { dx: shake(ms), glow: REST }
+        .Asks => {
+            let t = (ms % BREATH_MS).to_f32() / BREATH_MS.to_f32()
+            let up = 1.0 - std.f32.abs(t * 2.0 - 1.0)
+            Look { glow: 0.12 + 0.45 * up * up * (3.0 - 2.0 * up) }
+        }
+    }
+}
+
+/// Six quick steps to either side, each shorter than the last.
+priv fn shake(ms: u64) -> f32 {
+    if ms >= SHAKE_MS { return 0.0 }
+    let far = 5.0 * (1.0 - ms.to_f32() / SHAKE_MS.to_f32())
+    if (ms / 50) % 2 == 0 { far } else { 0.0 - far }
+}
+
+/// The note that a program's own message leaves. A bell and a notification both want someone to look.
+pub fn asks(what: ui.terminal.PaneAction) -> bool {
+    match what {
+        .Bell => true
+        .OscExt(.Notification { .. }) => true
+        .OscExt(.KittyNotification { .. }) => true
+        _ => false
+    }
+}
+
+test "a finished job beats twice and then stays dim" {
+    assert look(.Done, 90).glow > 0.9 && look(.Done, 90 + pulse.feedback.BEAT_MS).glow > 0.9
+    assert look(.Done, 90 + pulse.feedback.BEAT_MS * 2).glow == REST
+    assert look(.Done, 100000).glow == REST
+}
+
+test "a failure shakes for a moment and never leaves its tab" {
+    for ms in 0u64..400 { assert std.f32.abs(look(.Failed, ms).dx) <= 5.0 }
+    assert look(.Failed, 0).dx > 0.0 && look(.Failed, 60).dx < 0.0
+    assert look(.Failed, SHAKE_MS).dx == 0.0
+}
+
+test "waiting breathes between two strengths" {
+    for ms in 0u64..3000 { let g = look(.Asks, ms).glow; assert g > 0.1 && g < 0.6 }
+    assert look(.Asks, 1500).glow > look(.Asks, 0).glow
+}
