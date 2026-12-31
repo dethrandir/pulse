@@ -1,6 +1,6 @@
 # Pulse · spec v0.2
 
-Durum: taslak; geri bildirim denemesi var, terminal henüz yok (2026-12-31).
+Durum: v1 maddeleri yazıldı, günlük kullanım denemesi bekleniyor (2026-12-31).
 İşaretler: **[K]** kullanıcının kararı, **[Ö]** öneri (ayrıca onaylanmadı), **[D]** denemeyle kesinleşecek.
 
 ## 1. Amaç
