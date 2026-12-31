@@ -170,7 +170,9 @@ Başka sekmeden haber gelince: [Ö]
 
 ## 8. Animasyon, hız ve bellek
 - Animasyon tuş girişini ve çıktıyı bekletmez. Ekranda değişen bir şey yokken kare çizilmez. [K]
-- Hedef sayılar aynı makinede kitty, foot, Konsole ve bterm ölçülerek konur. [K: ölçme] İlk sonuçlar: [bench/README.md](../bench/README.md). Tuş gecikmesi ve ilk karenin süresi henüz ölçülmedi. [D]
+- Hedef sayılar aynı makinede kitty, foot, Konsole ve bterm ölçülerek konur. [K: ölçme] Sonuçlar: [bench/README.md](../bench/README.md).
+- Tuş gecikmesi ölçüldü: ortanca 2,0 ms (kitty 4,5, foot 2,2). İlk çıktı 296 ms'de görünür (kitty 183, foot 32).
+- Yavaş kalan yer: 20 MB `cat`. Her okumadan sonra ekran beklenir. Ayrı iş olarak düzeltilecek. [Ö]
 - Önerilen çıta: açılış ve tuş gecikmesinde kitty'den kötü olmamak. [Ö]
 - "Nefes alma" gibi sürekli animasyonlar düşük kare hızında çalışır ve pencere görünmüyorken durur. [Ö]
 
@@ -181,6 +183,13 @@ Başka sekmeden haber gelince: [Ö]
 - `pty`, `vt` ve `ui.terminal` paketleri kullanılır. Pulse, `ui.terminal` üstünde kendi ince uygulamasıdır, bterm çatalı değildir. [K]
 - Blood sürümü sabitlenir (şu an 0.0.28), yükseltme ayrı iş olarak yapılır. [Ö]
 - Pulse oturana kadar kitty ve Konsole kurulu kalır. [Ö]
+
+### Kurulum
+- `./install.sh` derler ve yalnız geçerli kullanıcıya kurar; root istemez. `./install.sh --uninstall` kaldırır, ayarlar kalır.
+- Program `~/.local/bin/pulse` olur. Menü girdisi ve simge `$XDG_DATA_HOME` (yoksa `~/.local/share`) altına gider.
+- Pencerenin uygulama kimliği `pulse`'tır; KDE pencereyi bu girdiyle eşler.
+- Yeni dosya yanına yazılıp adı değiştirilir; açık Pulse bozulmaz.
+- Betiğin kurmadığı bir `pulse` dosyasının üstüne yazılmaz.
 
 ## 10. Aşamalar [Ö]
 1. **Ölçüm ve deneme:** dört terminali ölç, boş kutu sorununun sebebini bul, glitch efektini tek başına dene.

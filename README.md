@@ -163,6 +163,15 @@ Pictures work through the kitty graphics protocol, so `kitten icat` and `chafa -
 You need Linux, [Blood](https://github.com/anomalyco/blood) 0.0.28 and what its [`ui` package needs](https://github.com/anomalyco/blood/tree/v0.0.28/pkg/ui), including `wgpu-native` v29 in `/usr/local`. Colour emoji also need cairo 1.18 and a colour emoji font.
 
 ```sh
+./install.sh               # build and install for your user, no root
+./install.sh --uninstall   # remove it again, settings are kept
+```
+
+This puts the program at `~/.local/bin/pulse`, and adds Pulse to the application menu with its icon (under `$XDG_DATA_HOME`, by default `~/.local/share`). Run `./install.sh` again to upgrade, also while Pulse is open: the windows you have keep the old version until you close them. A file named `pulse` that the script did not put there is never overwritten. It needs `~/.local/bin` in your `PATH` for the `pulse` command outside Pulse; the menu entry works without it.
+
+To work on Pulse without installing it:
+
+```sh
 blood test
 blood build -o pulse-bin && ./pulse-bin
 
