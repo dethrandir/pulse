@@ -172,10 +172,11 @@ Başka sekmeden haber gelince: [Ö]
 ## 8. Animasyon, hız ve bellek
 - Animasyon tuş girişini ve çıktıyı bekletmez. Ekranda değişen bir şey yokken kare çizilmez. [K]
 - Hedef sayılar aynı makinede kitty, foot, Konsole ve bterm ölçülerek konur. [K: ölçme] Sonuçlar: [bench/README.md](../bench/README.md).
-- Tuş gecikmesi ölçüldü: ortanca 1,9 ms (kitty 4,3, foot 2,0). İlk çıktı 280 ms'de görünür (kitty 176, foot 33).
-- Çok çıktı gelirken Pulse okumayı sürdürür ve ekranı tazeleme başına bir kez çizer. 20 MB `cat` 130 ms sürer (kitty 160-170, foot 145-150).
+- Tuş gecikmesi ölçüldü: ortanca 1,9 ms (kitty 4,3, foot 2,0). İlk çıktı 222 ms'de görünür (kitty 184, foot 36); kabuk 33 ms'de çalışır.
+- Çok çıktı gelirken Pulse okumayı sürdürür ve ekranı tazeleme başına bir kez çizer. 20 MB `cat` 130-160 ms sürer (kitty 160-180, foot 145-165).
 - Boşta uyanmaz: ayar ve efekt dosyaları inotify ile izlenir, imleç zamanlayıcısı yalnız yanıp sönen imleç istenince çalışır.
-- Açılışta kalan süre pencerenin ve GPU'nun hazırlanmasıdır. Kabuk bundan sonra başlar: boyutu önce bilinmez ve pencere açılırken kabuğun sorularına yanıt verilemez.
+- Kabuk, pencerenin boyutu ve yazı tipi belli olur olmaz başlar. GPU bu sırada ayrı bir iş parçacığında hazırlanır ve kabuğun sorularına ilk kareden önce yanıt verilir. İlk yazıya kalan süre Vulkan sürücüsünün hazırlanmasıdır. [K]
+- Yalnız bileşikleştiricinin GPU'sunun Vulkan sürücüsü açılır; açılamazsa aynı açılışta bütün sürücüler denenir. Kullanıcı sürücü ya da aygıt seçtiyse dokunulmaz. Pulse'un koyduğu değişken kabuğa geçmez. [K]
 - Önerilen çıta: açılış ve tuş gecikmesinde kitty'den kötü olmamak. [Ö]
 - "Nefes alma" gibi sürekli animasyonlar düşük kare hızında çalışır ve pencere görünmüyorken durur. [Ö]
 
