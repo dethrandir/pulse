@@ -146,6 +146,7 @@ Başka sekmeden haber gelince: [Ö]
 - "Nefes alma" gibi sürekli animasyonlar düşük kare hızında çalışır ve pencere görünmüyorken durur. [Ö]
 
 ## 9. Teknik yol
+- Panel daralınca veya genişleyince zsh istemi bozulmaz. Pulse istemi siler, zsh yeniden çizer. Bash isteminde bu yapılmaz. [K]
 - Resimler kitty grafik protokolüyle çizilir. Resim metinle kayar, panelinin kenarında kesilir, `clear` ile silinir. [K]
 - Program resmi doğrudan gönderebilir ya da dosya, geçici dosya veya paylaşımlı bellek adı verebilir. Yalnız normal dosyalar okunur. Yalnız adında `tty-graphics-protocol` geçen geçici dosyalar silinir.
 - `pty`, `vt` ve `ui.terminal` paketleri kullanılır. Pulse, `ui.terminal` üstünde kendi ince uygulamasıdır, bterm çatalı değildir. [K]
