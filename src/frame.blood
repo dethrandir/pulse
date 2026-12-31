@@ -268,7 +268,8 @@ pub fn draw<Msg>(f: Frame, tabs: [Tab], mut v: ui.View<Msg>) {
     if !f.own { return }
     if f.shown <= 0.0 { marks(f, tabs, mut v); return }
     let clip = v.style(ui.Style { clip_children: true })
-    let bar = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 1.0)) })
+    // Pictures in a pane are drawn on the top layer, so what lies over panes must be there too.
+    let bar = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 1.0)), overlay: true })
     v.col("frame", ui.Box { style: clip, h: .Fixed { pt: BAR_H * f.shown }, justify: .End }) { mut v =>
         v.stack("bar", ui.Box { style: bar, h: .Fixed { pt: BAR_H } }) { mut v =>
             let each = tab_w(Frame { tabs: tabs.len(), ..f })

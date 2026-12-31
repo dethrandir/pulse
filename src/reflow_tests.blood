@@ -1,0 +1,29 @@
+namespace pulse.pane
+
+/// A two-line prompt whose first line fills the pane, as zsh themes draw it, after a command.
+priv fn at_prompt() -> ui.terminal.PaneState {
+    let state = ui.terminal.PaneState.new(6, 20, .Dark)
+    let out: Vec<ui.terminal.PaneAction> = []
+    let text: str = "out\r\n\x1b]133;A;redraw=1\x07\r\n--------------------\r\n> \x1b]133;B\x07cmd"
+    state.feed_deferred(text, 1, mut out)
+    state
+}
+
+test "a narrower pane does not leave a broken prompt above the one the shell draws again" {
+    let state = at_prompt()
+    state.term.resize(6, 10)
+    let out: Vec<ui.terminal.PaneAction> = []
+    // What zsh sends after the resize: up by the rows above the cursor, clear, draw again.
+    let again: str = "\r\x1b[2A\x1b[J\r\n--------\r\n> cmd"
+    state.feed_deferred(again, 2, mut out)
+    assert state.term.row_text(0) == "out"
+    assert state.term.row_text(1) == ""
+    assert state.term.row_text(2) == "--------"
+    assert state.term.row_text(3) == "> cmd"
+    assert state.term.row_text(4) == ""
+}
+
+test "zsh says that it draws its prompt again" {
+    let script = ui.terminal.shell_integration_script(.Zsh)
+    assert script.contains("133;A;redraw=1")
+}

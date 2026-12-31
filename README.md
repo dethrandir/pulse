@@ -121,6 +121,14 @@ The header bar is Pulse's own. It stays hidden until the pointer comes near the 
 
 Right-click for copy, paste, find, open link, copy last output, and to open or close a pane. In a program that uses the mouse, hold Shift. The menu follows your system language, English or Turkish.
 
+## Narrowing a pane
+
+With zsh, the prompt stays whole when a pane gets narrower or wider: Pulse blanks it and zsh draws it again. Bash repaints only the last line of its prompt, so Pulse leaves a bash prompt to wrap like other text.
+
+## Pictures
+
+Pictures work through the kitty graphics protocol, so `kitten icat` and `chafa -f kitty` draw right in the pane. A picture scrolls with the text, is cut at its pane's edge and goes away on `clear`. A program may send the picture itself or name a file, a temporary file or shared memory. Only regular files are read, never from `/proc`, `/sys` or `/dev`. A temporary file is deleted afterwards only if it has `tty-graphics-protocol` in its name, and shared memory is always deleted once read, as the protocol asks. As in kitty, this works for any program that prints to the pane, also one at the far end of `ssh`: it can make a local file appear on your screen, but it cannot read it back. A program that does not know Pulse may need to be told, as with `-f kitty`.
+
 ## Try it
 
 You need Linux, [Blood](https://github.com/anomalyco/blood) 0.0.28 and what its [`ui` package needs](https://github.com/anomalyco/blood/tree/v0.0.28/pkg/ui), including `wgpu-native` v29 in `/usr/local`. Colour emoji also need cairo 1.18 and a colour emoji font.

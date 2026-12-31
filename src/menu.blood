@@ -129,7 +129,7 @@ pub fn draw<Msg>(m: Menu, k: pulse.keys.Keys, mut v: ui.View<Msg>) {
     let h = height() * (1.0 - (1.0 - t) * (1.0 - t))
     let sheet = v.style(ui.Style {
         bg: .Some(ui.Color.from_rgb(0x0A0A0A, 1.0)), radius: 8.0, border_w: 1.0
-        border: .Some(ui.Color.from_rgb(pulse.theme.BLOOD, 0.55)), clip_children: true
+        border: .Some(ui.Color.from_rgb(pulse.theme.BLOOD, 0.55)), clip_children: true, overlay: true
     })
     v.col("menu_at", ui.Box { h: .Fill, pad: ui.Insets { left: m.x, top: m.y, right: 0.0, bottom: 0.0 } }) { mut v =>
         v.col("menu", ui.Box { style: sheet, w: .Fixed { pt: W }, h: .Fixed { pt: h }, pad: ui.Insets { left: 0.0, top: PAD, right: 0.0, bottom: 0.0 } }) { mut v =>
