@@ -106,7 +106,7 @@ priv fn say(to: u64, text: str, mut app: App, sh: ui.Window, now: u64, mut asked
 
 /// Carries out what the panes asked for. A paste feeds its pane again, so it loops.
 priv fn perform(mut asked: Vec<Asked>, mut app: App, mut shells: Shells, sh: ui.Window, now: u64)
-    needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Process }
+    needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Process, ui.terminal.KittyTransferSys }
 {
     while asked.len() > 0 {
         for a in move std.mem.replace(mut asked, Vec.new<Asked>()) {
@@ -250,7 +250,7 @@ priv fn xdg_open(address: str) needs { std.sys.Process } {
 }
 
 priv fn run(opts: Options) -> u8
-    needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Process, std.sys.Threads, std.sys.Env, std.sys.Fs, std.sys.Clock, pulse.frame.FrameSys, pulse.alert.RaiseSys, pulse.api.SelfSys }
+    needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Process, std.sys.Threads, std.sys.Env, std.sys.Fs, std.sys.Clock, pulse.frame.FrameSys, pulse.alert.RaiseSys, pulse.api.SelfSys, ui.terminal.KittyTransferSys }
 {
     let mode: ui.SurfaceMode = if opts.shot is .Some(_) { .Headless { scale: .Retina2x } } else { .Standard { start_hidden: true, min_w_pt: 240.0, min_h_pt: 140.0 } }
     let sh = ui.Window.open(960.0, 600.0, "Pulse", ui.tokens.Theme.Dark, mode)
@@ -270,7 +270,7 @@ priv fn run(opts: Options) -> u8
         }
     }
     let api = if opts.shot is .None { pulse.api.open(sh) } else { pulse.api.none() }
-    let kit = pulse.pane.Kit { cell: metrics(sh, face, set.size), pt: set.size, face, program, home, start, socket: api.path.clone() }
+    let kit = pulse.pane.Kit { cell: metrics(sh, face, set.size), pt: set.size, face, program, home, start, socket: api.path.clone(), media: ui.terminal.KittyTransferLimits.local_with_tmpdir(std.sys.Env.var("TMPDIR")) }
     let menu = pulse.menu.new(turkish)
     let app = App { tiles: pulse.tiles.new(), desks: no_desks(), digest: pulse.digest.new(), window: api.window, kit, frame: pulse.frame.new(960.0, 600.0), menu, set }
     app.settle_motion()
@@ -297,7 +297,7 @@ priv fn run(opts: Options) -> u8
 }
 
 priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mut api: pulse.api.Api, mut shells: Shells, mut alerts: pulse.alert.Alerts, mut app: App, mut sh: ui.Window)
-    needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Process, std.sys.Threads, std.sys.Fs, std.sys.Clock, pulse.frame.FrameSys, pulse.alert.RaiseSys } fails { std.sys.IoError }
+    needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Process, std.sys.Threads, std.sys.Fs, std.sys.Clock, pulse.frame.FrameSys, pulse.alert.RaiseSys, ui.terminal.KittyTransferSys } fails { std.sys.IoError }
 {
     let scene = ui.Scene.open<u8>(512, 960.0, 600.0)
     scene.prefer(.Instant)
@@ -326,7 +326,7 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
             let id = shells.lines[n].id
             let .Some(i) = app.index(id) else { continue }
             let out: Vec<ui.terminal.PaneAction> = []
-            let got = pulse.pane.read(mut app.panes[i], mut shells.lines[n], mut rx, most, now, mut out)
+            let got = pulse.pane.read(mut app.panes[i], mut shells.lines[n], app.kit.media, mut rx, most, now, mut out)
             if got >= most { flooded = true }
             app.panes[i].state.tick(now, mut out)
             if out.len() > 0 || app.panes[i].effect.fresh != .None { hear(mut app, i, out.view_of(), sh, now, mut asked) }
@@ -425,7 +425,7 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
 }
 
 pub fn main() -> u8 {
-    provide { pulse.frame.FrameSys, pulse.alert.RaiseSys, pulse.api.SelfSys, ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.FsSys, std.sys.SystemProcess, std.sys.Threads.Live, std.sys.Clock.Live } {
+    provide { pulse.frame.FrameSys, pulse.alert.RaiseSys, pulse.api.SelfSys, ui.terminal.KittyTransferSys, ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.FsSys, std.sys.SystemProcess, std.sys.Threads.Live, std.sys.Clock.Live } {
         std.sys.Process.ignore_sigpipe()
         let args = std.os.args()
         if pulse.api.command(args) is .Some(code) { return code }

@@ -1,0 +1,43 @@
+namespace pulse.pane
+
+/// A red 2×2 picture, sent the direct way.
+const RED: str = "\x1b_Ga=T,f=24,s=2,v=2,c=4,r=2,q=2;/wAA/wAA/wAA/wAA\x1b\\"
+
+priv fn shown() -> ui.terminal.PaneState {
+    let state = ui.terminal.PaneState.new(10, 40, .Dark)
+    state.term.resize_with_pixels(vt.GridSize { rows: 10, cols: 40 }, .Some(vt.PixelSize { width: 320, height: 160 }))
+    feed(mut state, RED)
+    state
+}
+
+priv fn feed(mut state: ui.terminal.PaneState, text: str) {
+    let out: Vec<ui.terminal.PaneAction> = []
+    state.feed_deferred(text, 1, mut out)
+}
+
+test "a picture stays with its pane through scrolling and a narrower grid" {
+    let state = shown()
+    assert state.term.kitty_placement_count() == 1
+    feed(mut state, "\r\n1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7\r\n8\r\n9\r\n10\r\n11\r\n12")
+    assert state.term.kitty_placement_count() == 1
+    state.term.resize_with_pixels(vt.GridSize { rows: 10, cols: 20 }, .Some(vt.PixelSize { width: 160, height: 160 }))
+    assert state.term.kitty_placement_count() == 1
+}
+
+test "clear takes the picture away" {
+    let state = shown()
+    feed(mut state, "\x1b[H\x1b[2J\x1b[3J")
+    assert state.term.kitty_placement_count() == 0
+}
+
+test "a program that asks is told that pictures work" {
+    let state = ui.terminal.PaneState.new(10, 40, .Dark)
+    let out: Vec<ui.terminal.PaneAction> = []
+    state.feed_deferred("\x1b_Ga=q,f=24,s=1,v=1,i=31;MTIz\x1b\\", 1, mut out)
+    let ok: [u8] = "\x1b_Gi=31;OK\x1b\\"
+    let said = false
+    for a in move out {
+        if a is .SendBytes(bytes) && bytes.view_of() == ok { said = true }
+    }
+    assert said
+}

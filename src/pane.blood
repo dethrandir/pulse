@@ -49,6 +49,8 @@ pub struct Kit {
     pub start: pulse.shell.Launch
     /// The window's socket, or nothing.
     pub socket: str = ""
+    /// What a local program may hand over by name when it shows a picture.
+    pub media: ui.terminal.KittyTransferLimits
 }
 
 /// Changes the text of a pane that is already there.
@@ -119,15 +121,15 @@ pub fn sweep(mut leaving: Vec<std.sys.Thread<bool>>) {
 
 /// Takes in the shell's output, at most `most` bytes, so a flood cannot freeze the window.
 /// A shell that ended or cannot be read is marked as ended.
-pub fn read(mut p: Pane, mut line: Line, mut rx: std.bytes.Bytes, most: u64, now: u64, mut actions: Vec<ui.terminal.PaneAction>) -> u64
-    needs { ui.WindowHost, pty.PtySys, std.os.Libc }
+pub fn read(mut p: Pane, mut line: Line, media: ui.terminal.KittyTransferLimits, mut rx: std.bytes.Bytes, most: u64, now: u64, mut actions: Vec<ui.terminal.PaneAction>) -> u64
+    needs { ui.WindowHost, pty.PtySys, std.os.Libc, ui.terminal.KittyTransferSys }
 {
     let got: u64 = 0
     while got < most && !line.ended {
         rx.clear()
         let n = try { take(mut line, mut rx)? } catch { std.sys.IoError { .. } => { line.ended = true; 0 } }
         if n == 0 { break }
-        p.state.feed_deferred(rx.view_of(), now, mut actions)
+        p.state.feed_local_deferred(rx.view_of(), now, media, mut actions)
         got += n
     }
     if line.wake is .Some(w) { let _ = w.rearm() }
