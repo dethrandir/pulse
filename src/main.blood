@@ -77,19 +77,25 @@ priv fn hear(mut app: App, i: u64, said: [ui.terminal.PaneAction], sh: ui.Window
     let spoken = ""
     for a in said {
         if a is .OscExt(.ProgramStatus { status: .Report { state, fields }, .. }) {
-            let text = ""
-            let kind = ""
-            for f in fields { if f.key == "app" { app.panes[i].app = f.value.clone() } }
-            for f in fields { if f.key == "kind" { kind = f.value.clone() }; if f.key == "msg" || (f.key == "title" && text.len() == 0) { text = pulse.api.unpack(f.value) } }
+            let (text, kind, part) = ("", "", false)
+            for f in fields {
+                if f.key == "app" { app.panes[i].voice.app = f.value.clone() }
+                if f.key == "title" { app.panes[i].voice.about = pulse.api.unpack(f.value) }
+                if f.key == "msg" { text = pulse.api.unpack(f.value) }
+                if f.key == "kind" { kind = f.value.clone() }
+                if f.key == "id" { part = true }
+            }
             if text.len() == 0 && state == .Waiting { text = pulse.news.need(kind, app.menu.turkish) }
-            let s: pulse.api.State = match state { .Working => .Working, .Waiting => .Waiting, .Done => .Done, .Failed => .Failed, .Idle => .Clear, .Clear => .Clear }
+            let told: pulse.api.State = match state { .Working => .Working, .Waiting => .Waiting, .Done => .Done, .Failed => .Failed, .Idle => .Clear, .Clear => .Clear }
+            let .Some(s) = app.panes[i].voice.hear(told, state == .Idle, part, text) else { continue }
+            if text.len() == 0 && (s == .Done || s == .Failed) { text = app.panes[i].voice.about.clone() }
             report(mut app, i, s, text, sh, now, mut asked)
             continue
         }
         if note == .None && pulse.news.asks(a) { note = .Asks }
         if a is .OscExt(.Notification { title, body }) { spoken = if title.len() > 0 && body.len() > 0 { "$title: $body" } else { "$title$body" } }
     }
-    if note == .Asks && pulse.news.echoes(app.panes[i].reported, now) { return }
+    if note == .Asks && app.panes[i].voice.speaks { return }
     announce(mut app, i, note, spoken, app.panes[i].effect.ran, sh, now, mut asked)
 }
 
@@ -98,7 +104,7 @@ priv fn report(mut app: App, i: u64, state: pulse.api.State, text: str, sh: ui.W
     let id = app.panes[i].id
     app.panes[i].works = state == .Working
     app.panes[i].waits = state == .Waiting
-    if state == .Waiting || state == .Done || state == .Failed { app.panes[i].reported = .Some(now) }
+    app.panes[i].voice.speaks = true
     app.dirty = true
     match state {
         .Waiting => announce(mut app, i, .Asks, text, 0, sh, now, mut asked)
@@ -124,7 +130,7 @@ priv fn announce(mut app: App, i: u64, note: pulse.news.Note, spoken: str, took:
     let event = match note { .None => return, .Done => "done", .Failed => "failed", .Asks => "waiting" }
     let id = app.panes[i].id
     let ran = if note == .Asks || spoken.len() > 0 { 0 } else { took }
-    let name = if app.panes[i].app.len() > 0 { app.panes[i].app.clone() } else { app.panes[i].effect.command.clone() }
+    let name = if app.panes[i].voice.app.len() > 0 { app.panes[i].voice.app.clone() } else { app.panes[i].effect.command.clone() }
     app.tell(event, id, if spoken.len() > 0 { spoken } else { name }, ran / 1000000)
     if app.panes[i].shown { return }
     if app.panes[i].tell(note, now) {

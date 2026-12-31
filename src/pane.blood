@@ -19,9 +19,7 @@ pub struct Pane {
     /// What the program itself reported: at work, or waiting for an answer.
     pub works: bool = false
     pub waits: bool = false
-    /// The name it gave itself, and when it last had news.
-    pub app: str = ""
-    pub reported: Option<u64> = .None
+    pub voice: pulse.news.Voice = pulse.news.Voice {}
     /// Whether the terminal was told that it has the keyboard.
     pub lit: Option<bool> = .None
 }
@@ -128,7 +126,7 @@ pub fn read(mut p: Pane, mut line: Line, mut rx: std.bytes.Bytes, most: u64, now
         let busy = p.effect.busy()
         p.effect.observe(p.state.term, now)
         // The program that reported it has ended.
-        if busy && !p.effect.busy() { p.works = false; p.waits = false; p.app = ""; p.reported = .None }
+        if busy && !p.effect.busy() { p.works = false; p.waits = false; p.voice = pulse.news.Voice {} }
     }
     got
 }

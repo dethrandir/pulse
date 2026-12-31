@@ -4,7 +4,6 @@ namespace pulse.news
 /// In order of weight. A tab with several panes shows the heaviest note.
 @derive(Copy, Eq, Show) pub enum Note { None, Done, Asks, Failed }
 
-const ECHO_NS: u64 = 3000000000
 const SHAKE_MS: u64 = 300
 const BREATH_MS: u64 = 3000
 
@@ -41,15 +40,39 @@ pub fn asks(what: ui.terminal.PaneAction) -> bool {
     match what {
         .Bell => true
         .OscExt(.Notification { .. }) => true
-        .OscExt(.KittyNotification { .. }) => true
+        // Kitty's code also asks what the terminal can do, and closes messages.
+        .OscExt(.KittyNotification { notification, .. }) => notification.payload_type == "" || notification.payload_type == "title" || notification.payload_type == "body"
         _ => false
     }
 }
 
-/// Programs that report their state often ring as well, for terminals that know nothing else.
-/// Such a ring says nothing new.
-pub fn echoes(reported: Option<u64>, now: u64) -> bool {
-    match reported { .Some(at) => now < at + ECHO_NS, .None => false }
+/// What a program said about itself while it ran. Agents report every turn, some of them twice,
+/// so only a real change counts.
+pub struct Voice {
+    /// The name it gave itself and what it works on.
+    pub app: str = ""
+    pub about: str = ""
+    /// It speaks for itself, so its bells and notifications add nothing.
+    pub speaks: bool = false
+    pub whole: bool = false
+    pub ends: bool = false
+    pub last: Option<pulse.api.State> = .None
+    pub said: str = ""
+}
+
+/// The state that is news, if any. `part` marks a report about one of the program's own sessions.
+/// A program that never says it is done has finished when it goes idle after work that had a name.
+/// Without a name it may still be starting up.
+pub fn Voice.hear(mut v: Voice, state: pulse.api.State, idle: bool, part: bool, text: str) -> Option<pulse.api.State> {
+    v.speaks = true
+    if part && v.whole { return .None }
+    if !part { v.whole = true }
+    if state == .Done { v.ends = true }
+    let now: pulse.api.State = if idle && !v.ends && v.about.len() > 0 && v.last == .Some(.Working) { .Done } else { state }
+    if v.last == .Some(now) && v.said == text { return .None }
+    v.last = .Some(now)
+    v.said = text.clone()
+    .Some(now)
 }
 
 /// What a waiting program needs, in words, when it only gave the kind.
@@ -60,8 +83,32 @@ pub fn need(kind: str, turkish: bool) -> str {
     ""
 }
 
-test "a ring right after a report is its echo, a later one is news" {
-    assert echoes(.Some(5), 1000000000) && !echoes(.Some(5), 5 + ECHO_NS) && !echoes(.None, 0)
+test "repeated and partial reports are heard once" {
+    let v = Voice {}
+    assert v.hear(.Working, false, false, "") == .Some(.Working)
+    assert v.hear(.Working, false, true, "") is .None
+    assert v.hear(.Waiting, false, false, "ok?") == .Some(.Waiting)
+    assert v.hear(.Waiting, false, false, "ok?") is .None
+    assert v.hear(.Waiting, false, false, "and now?") == .Some(.Waiting)
+    assert v.hear(.Clear, false, true, "") is .None
+}
+
+test "going idle ends the work once, and leaving is not an end" {
+    let v = Voice {}
+    let _ = v.hear(.Working, false, false, "")
+    assert v.hear(.Clear, true, false, "") == .Some(.Clear)
+    v.about = "fix the tests"
+    let _ = v.hear(.Working, false, false, "")
+    assert v.hear(.Clear, true, false, "") == .Some(.Done)
+    assert v.hear(.Clear, true, false, "") == .Some(.Clear)
+    let _ = v.hear(.Working, false, false, "")
+    assert v.hear(.Clear, false, false, "") == .Some(.Clear)
+    let _ = v.hear(.Done, false, false, "")
+    let _ = v.hear(.Working, false, false, "")
+    assert v.hear(.Clear, true, false, "") == .Some(.Clear)
+}
+
+test "a kind becomes words" {
     assert need("permission", true) == "onayını bekliyor" && need("?", false) == ""
 }
 

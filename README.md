@@ -74,7 +74,7 @@ pulse watch                  # every event from every window, one line of JSON e
 
 The events are `working`, `waiting`, `done`, `failed`, `clear`, `message` and `seen`. Ordinary commands that end in `done` or `failed` are in there too, with their running time in `ms`.
 
-Codex CLI needs no setup: it reports its own state, so its tab shows when it works, needs your approval or is done.
+Codex, Claude Code, OpenCode and Antigravity CLI need no setup: they report their own state. You hear from them when they finish, fail or need you, such as for an approval or an answer. The tools they call along the way stay silent.
 
 Over SSH, where the socket is out of reach, the escape code [OSC 7501](docs/SPEC.tr.md) does the same: `printf '\e]7501;state=blocked\a'`.
 

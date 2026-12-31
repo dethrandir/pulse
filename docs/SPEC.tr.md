@@ -121,7 +121,9 @@ Başka sekmeden haber gelince: [Ö]
 - **Biçim:** satır başına bir JSON. Giren: `{"call":"notify|status|watch","pane":1,"state":"waiting","text":"…"}`. Çıkan: `{"event":"…","window":pid,"pane":1,"workspace":2,"text":"…","ms":0}`.
 - **Olaylar:** `working`, `waiting`, `done`, `failed`, `clear`, `message`, `seen`. Biten normal komutlar da `done` veya `failed` olarak çıkar. `seen`, haberi olan panele bakıldığını söyler.
 - **SSH üstünden:** OSC 7501 aynı işi görür (`state=working|blocked|done|error|idle|clear`, `msg` ve `title` base64). OSC 9, 777 ve 99 bildirimleri de haber sayılır.
-- **Codex CLI:** ayar istemez, OSC 7501'i kendisi gönderir (0.180.0 ile denendi). Mesaj yerine `kind` gelirse (`permission`, `question`, `auth`) Pulse bunu yazıya çevirir. Durum haberinden sonraki 3 saniyede çalan zil aynı haberin yankısı sayılır.
+- **Ajanlar:** Codex CLI, Claude Code, OpenCode ve Antigravity CLI ayar istemez, OSC 7501'i kendileri gönderir. Mesaj yerine `kind` gelirse (`permission`, `question`, `auth`) Pulse bunu yazıya çevirir.
+- **Digest'e yalnız önemli anlar düşer:** iş bitti, hata oldu, onay, cevap veya giriş bekleniyor. Tek tek araç çağrıları haber olmaz. [K]
+- Durumunu kendisi bildiren programın zili ve bildirimleri ayrıca sayılmaz, aynı haber tekrarlanmaz. "Bitti" demeyen program, adını verdiği bir işten boşa geçince bitirmiş sayılır (OpenCode böyle bildirir).
 - **Sınırlar:** API yalnız olay bildirir; komut çalıştıramaz, panele yazı yazamaz, ekran okuyamaz. Satır en çok 4096 bayt, aynı anda en çok 32 bağlantı, sessiz bağlantı 2 saniyede kapanır. Kontrol karakterleri bantta gösterilmez.
 - Olay akışı ileride Hyprland üstünde bir pencere yöneticisi katmanına da kaynak olabilir. T3 ve ajan yan paneli bunun üstüne kurulur. [Ö]
 
