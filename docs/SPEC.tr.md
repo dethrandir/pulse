@@ -52,7 +52,8 @@ Her hareketin tek anlamı var; süs için kullanılmaz. [Ö]
 - Habere tıklamak veya Alt+J (en eski haber) o panele götürür. Sağdaki çarpı hepsini siler. [Ö]
 - Bakılan olay kendiliğinden düşer. [Ö]
 - Sonra: pencereye dönünce kısa özet, "hareketi azalt" seçeneği. [Ö]
-- Pencere odakta değilken isteğe bağlı masaüstü bildirimi. [Ö]
+- Pencere odakta değilken aynı haberler masaüstü bildirimi olarak gelir. [K] Panel başına bir bildirim olur. Soru, bakılana veya cevaplanana kadar kalır; Pulse'a dönünce hepsi kalkar. Tıklayınca pencere öne gelir ve ilgili panel açılır. `notify-send` kullanır, yoksa bildirim çıkmaz.
+- Bildirimleri kapatma ayarı henüz yok. [D]
 
 ## 5. Klavye ve fare
 ### Akıllı tuşlar [K]

@@ -131,7 +131,8 @@ pub fn read(mut p: Pane, mut line: Line, mut rx: std.bytes.Bytes, most: u64, now
     got
 }
 
-priv fn take(mut line: Line, mut rx: std.bytes.Bytes) -> u64 needs { pty.PtySys, std.os.Libc } fails { std.sys.IoError } {
+/// Reads what has arrived, at most one buffer.
+pub fn take(mut line: Line, mut rx: std.bytes.Bytes) -> u64 needs { pty.PtySys, std.os.Libc } fails { std.sys.IoError } {
     let _ = line.shell.flush_tx()?
     match line.shell.poll_read(mut rx)? {
         .Ready(n) => n

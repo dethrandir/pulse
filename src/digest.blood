@@ -50,7 +50,7 @@ pub fn words(desk: Option<u64>, command: str, ran_ns: u64, said: str, turkish: b
 }
 
 /// Cuts long text at a character, never inside one, and leaves out control characters.
-priv fn short(s: str, most: u64) -> str {
+pub fn short(s: str, most: u64) -> str {
     let out = ""
     let n = 0u64
     for c: u32 in s.chars() {
@@ -62,7 +62,7 @@ priv fn short(s: str, most: u64) -> str {
     out
 }
 
-priv fn span(secs: u64, turkish: bool) -> str {
+pub fn span(secs: u64, turkish: bool) -> str {
     let (h, m, s) = if turkish { (" sa", " dk", " sn") } else { ("h", "m", "s") }
     if secs == 0 { return "" }
     if secs < 60 { return "$secs$s" }

@@ -1,0 +1,126 @@
+/// Desktop notifications for news that comes while another window has the keyboard.
+/// Each one is a `notify-send` that waits. It prints what was clicked, and Ctrl+C makes it take its
+/// notification away again. A system without it goes on without notifications.
+namespace pulse.alert
+
+/// Another program's permission to bring this window forward. See Pulse's fork of `ui`.
+extern service RaiseSys { fn activate(host: u64, token: [u8]) -> u64 = "blood_linux_activate" }
+
+const NAME_MAX: u64 = 40
+const BODY_MAX: u64 = 200
+
+/// A notification to show. `pane` is 0 when it belongs to none.
+pub struct Wish { pub pane: u64, pub title: str, pub body: str, pub stays: bool }
+
+pub struct Alert { pub line: pulse.pane.Line, said: str = "", gone: bool = false }
+
+pub struct Alerts { up: Vec<Alert> = [] }
+
+pub struct Click { pub pane: u64, pub token: str }
+
+pub fn new() -> Alerts { Alerts {} }
+
+/// What a notification says. The title has the program and its state, the body the rest.
+pub fn words(pane: u64, desk: u64, note: pulse.news.Note, command: str, ran_ns: u64, said: str, turkish: bool) -> Wish {
+    let long = pulse.digest.short(command, NAME_MAX)
+    let name = if long.len() == 0 { "Pulse" } else if said.len() > 0 { pulse.shell.first_word(long) } else { long }
+    let state = match note {
+        .Done => if turkish { "bitti" } else { "is done" }
+        .Failed => if turkish { "hata verdi" } else { "failed" }
+        _ => if turkish { "seni bekliyor" } else { "needs you" }
+    }
+    let place = if turkish { "alan ${desk + 1}" } else { "workspace ${desk + 1}" }
+    let what = if said.len() > 0 { pulse.digest.short(said, BODY_MAX) } else { pulse.digest.span(ran_ns / 1000000000, turkish) }
+    Wish { pane, title: "$name $state", body: if what.len() > 0 { "$what · $place" } else { place }, stays: note == .Asks }
+}
+
+/// Notification bodies are markup, so what a program said must not become some.
+priv fn plain(text: str) -> str { text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") }
+
+/// Shows a notification. A pane has one at a time.
+pub fn Alerts.raise(mut a: Alerts, w: Wish, sh: ui.Window, turkish: bool) needs { ui.WindowHost, pty.PtySys, std.os.Libc } {
+    a.withdraw(.Some(w.pane))
+    let args: Vec<str> = ["notify-send", "-a", "Pulse", "-i", "utilities-terminal", "-A", if turkish { "default=Göster" } else { "default=Show" }, "--activation-token-fd=1"]
+    // A question stays until someone comes.
+    if w.stays { args.push("-t"); args.push("0") }
+    for s in ["--", w.title.clone(), plain(w.body)] { args.push(s.clone()) }
+    let size = vt.GridSize { cols: 200, rows: 4 }
+    match move try ui.terminal.LocalSession.spawn_with_env("/usr/bin/env", args.view_of(), "/", size, []) {
+        .Ok(shell) => {
+            let wake: Option<ui.FdWake> = match shell.wait_handle().as_raw_fd() { .Some(fd) => sh.watch_fd(fd, pulse.pane.event_kind()), .None => .None }
+            a.up.push(Alert { line: pulse.pane.Line { id: w.pane, shell, wake } })
+        }
+        .Err(_) => {}
+    }
+}
+
+/// Takes notifications away, all of them or those of one pane.
+pub fn Alerts.withdraw(mut a: Alerts, pane: Option<u64>) needs { pty.PtySys, std.os.Libc } {
+    for u in mut a.up {
+        if u.gone || (pane is .Some(p) && p != u.line.id) { continue }
+        u.gone = true
+        u.line.send([3])
+    }
+}
+
+pub fn Alerts.any(a: Alerts) -> bool { a.up.len() > 0 }
+
+/// Notices clicks, and lets go of notifications that are over.
+pub fn Alerts.hear(mut a: Alerts, mut rx: std.bytes.Bytes, mut leaving: Vec<std.sys.Thread<bool>>) -> Vec<Click>
+    needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Threads }
+{
+    let clicks: Vec<Click> = []
+    let i = 0u64
+    while i < a.up.len() {
+        while !a.up[i].line.ended {
+            rx.clear()
+            let n = try { pulse.pane.take(mut a.up[i].line, mut rx)? } catch { std.sys.IoError { .. } => { a.up[i].line.ended = true; 0 } }
+            if n == 0 { break }
+            a.up[i].said = "${a.up[i].said}${std.text.from_utf8_lossy(rx.view_of())}"
+        }
+        if !a.up[i].line.ended {
+            if a.up[i].line.wake is .Some(w) { let _ = w.rearm() }
+            i += 1
+            continue
+        }
+        if move a.up.try_remove(i) is .Some(done) {
+            let Alert { line, said, gone } = move done
+            if !gone && token_of(said) is .Some(token) { clicks.push(Click { pane: line.id, token }) }
+            pulse.pane.leave(move line, mut leaving)
+        }
+    }
+    clicks
+}
+
+/// The token in what a clicked notification printed, empty when the desktop gave none.
+priv fn token_of(said: str) -> Option<str> {
+    let (clicked, token) = (false, "")
+    for l in said.replace("\r", "").split("\n") {
+        if l == "default" { clicked = true } else if l.len() > 0 && !l.contains(" ") { token = l.clone() }
+    }
+    if clicked { .Some(token) } else { .None }
+}
+
+pub fn come_forward(host: u64, token: str) needs { RaiseSys } {
+    if token.len() > 0 { let _ = RaiseSys.activate(host, std.bytes.of_str(token)) }
+}
+
+pub fn close(move a: Alerts, mut leaving: Vec<std.sys.Thread<bool>>) needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Threads } {
+    let Alerts { up } = move a
+    for u in move up { let Alert { line, .. } = move u; pulse.pane.leave(move line, mut leaving) }
+}
+
+test "a notification names the program, its state and its place" {
+    let w = words(3, 1, .Asks, "codex --search", 0, "onayını bekliyor", true)
+    assert w.title == "codex seni bekliyor" && w.body == "onayını bekliyor · alan 2" && w.stays
+    let d = words(3, 0, .Done, "cargo build", 100 * 1000000000, "", false)
+    assert d.title == "cargo build is done" && d.body == "1m 40s · workspace 1" && !d.stays
+    assert words(1, 0, .Failed, "", 0, "", false).title == "Pulse failed"
+}
+
+test "only a click counts, and markup stays text" {
+    assert token_of("abc-123\r\ndefault\r\n") == .Some("abc-123")
+    assert token_of("default\n") == .Some("")
+    assert token_of("^CWait cancelled, closing notification\r\n") is .None && token_of("") is .None
+    assert plain("<b>a & b</b>") == "&lt;b&gt;a &amp; b&lt;/b&gt;"
+}

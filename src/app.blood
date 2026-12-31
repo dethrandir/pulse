@@ -21,6 +21,9 @@ struct App {
     /// What listeners have not heard yet.
     events: Vec<pulse.api.Event> = []
     window: u64 = 0
+    /// Notifications to show on the desktop, and panes whose notification has had its answer.
+    wishes: Vec<pulse.alert.Wish> = []
+    settled: Vec<u64> = []
     /// The pane that an Alt+drag would trade places with.
     target: Option<u64> = .None
     dirty: bool = true

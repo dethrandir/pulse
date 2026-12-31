@@ -52,6 +52,8 @@ The bar comes in for a moment to show the news. After that a short red line stay
 
 The same news slides in along the bottom like a ticker, with the command and how long it ran. Click an item to go to its pane, or press `Alt+J` for the oldest one. The band stops under the pointer, and the cross clears it. The strip takes its room from the panes, so it never covers your prompt, and it is gone when there is no news.
 
+When another window has the keyboard, the same news comes as a desktop notification. Click it and Pulse comes forward with the right pane open. Questions stay up until you come back, and everything goes away once you do. This needs `notify-send`.
+
 ### Telling Pulse something
 
 Programs and scripts can use the same tabs and band. `pulse` is on the path in every Pulse pane:

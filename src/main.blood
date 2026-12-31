@@ -1,6 +1,8 @@
 /// The Pulse terminal: one window, split into panes that each run the user's shell.
 namespace pulse
 
+/// How long notifications get to leave the screen when Pulse closes.
+const LAST_WORD_MS: i64 = 150
 const FONT_PT: f32 = 14.0
 const EVENTS: u64 = 256
 const FALLBACK_MS: u64 = 250
@@ -111,6 +113,7 @@ priv fn report(mut app: App, i: u64, state: pulse.api.State, text: str, sh: ui.W
         .Done => announce(mut app, i, .Done, text, 0, sh, now, mut asked)
         .Failed => announce(mut app, i, .Failed, text, 0, sh, now, mut asked)
         _ => {
+            app.settled.push(id)
             // It no longer asks, so nobody has to look for that.
             if app.panes[i].note == .Asks {
                 app.panes[i].note = .None
@@ -132,6 +135,7 @@ priv fn announce(mut app: App, i: u64, note: pulse.news.Note, spoken: str, took:
     let ran = if note == .Asks || spoken.len() > 0 { 0 } else { took }
     let name = if app.panes[i].voice.app.len() > 0 { app.panes[i].voice.app.clone() } else { app.panes[i].effect.command.clone() }
     app.tell(event, id, if spoken.len() > 0 { spoken } else { name }, ran / 1000000)
+    if !app.awake { app.wishes.push(pulse.alert.words(id, app.desk_of(id), note, name, ran, spoken, app.menu.turkish)) }
     if app.panes[i].shown { return }
     if app.panes[i].tell(note, now) {
         app.frame.flash(now, pulse.frame.NEWS_NS)
@@ -156,6 +160,7 @@ priv fn answer(c: pulse.api.Call, mut app: App, sh: ui.Window, now: u64, mut ask
     if c.call == "notify" { if pane is .Some(i) { if !app.panes[i].shown { announce(mut app, i, .Asks, text, 0, sh, now, mut asked); return } } }
     let to = if pane is .Some(_) { c.pane } else { 0 }
     app.tell("message", to, text, 0)
+    if !app.awake { app.wishes.push(pulse.alert.Wish { pane: to, title: "Pulse", body: pulse.digest.short(text, 200), stays: false }) }
     let line = pulse.digest.words(.None, "", 0, text, app.menu.turkish)
     if line.len() == 0 { return }
     let first = !app.digest.any()
@@ -183,7 +188,7 @@ priv fn open_link(target: ui.terminal.LinkTarget) needs { std.sys.Process } {
 }
 
 priv fn run(opts: Options) -> u8
-    needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Process, std.sys.Threads, std.sys.Env, std.sys.Fs, std.sys.Clock, pulse.frame.FrameSys, pulse.api.SelfSys }
+    needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Process, std.sys.Threads, std.sys.Env, std.sys.Fs, std.sys.Clock, pulse.frame.FrameSys, pulse.alert.RaiseSys, pulse.api.SelfSys }
 {
     let mode: ui.SurfaceMode = if opts.shot is .Some(_) { .Headless { scale: .Retina2x } } else { .Standard { start_hidden: true, min_w_pt: 240.0, min_h_pt: 140.0 } }
     let sh = ui.Window.open(960.0, 600.0, "Pulse", ui.tokens.Theme.Dark, mode)
@@ -204,18 +209,22 @@ priv fn run(opts: Options) -> u8
 
     let shells = Shells {}
     // The shells must be closed even when the session fails, so errors stop here.
-    let result = try serve(opts, mut api, mut shells, mut app, mut sh)
+    let alerts = pulse.alert.new()
+    let result = try serve(opts, mut api, mut shells, mut alerts, mut app, mut sh)
+    alerts.withdraw(.None)
+    if alerts.any() { std.sys.Clock.sleep(std.time.millis(LAST_WORD_MS)) }
     for p in mut app.panes { p.state.release_gpu_media(mut sh) }
     pulse.api.close(move api)
     sh.close()
     let Shells { lines, leaving } = move shells
     for line in move lines { pulse.pane.leave(move line, mut leaving) }
+    pulse.alert.close(move alerts, mut leaving)
     for t in move leaving { let _ = std.sys.Thread.join(move t) }
     if result is .Ok(_) { 0 } else { 1 }
 }
 
-priv fn serve(opts: Options, mut api: pulse.api.Api, mut shells: Shells, mut app: App, mut sh: ui.Window)
-    needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Process, std.sys.Threads, std.sys.Clock, pulse.frame.FrameSys } fails { std.sys.IoError }
+priv fn serve(opts: Options, mut api: pulse.api.Api, mut shells: Shells, mut alerts: pulse.alert.Alerts, mut app: App, mut sh: ui.Window)
+    needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Process, std.sys.Threads, std.sys.Clock, pulse.frame.FrameSys, pulse.alert.RaiseSys } fails { std.sys.IoError }
 {
     let scene = ui.Scene.open<u8>(512, 960.0, 600.0)
     scene.prefer(.Instant)
@@ -262,6 +271,14 @@ priv fn serve(opts: Options, mut api: pulse.api.Api, mut shells: Shells, mut app
             app.events = []
         }
         perform(mut asked, mut app, mut shells, sh, now)
+        // The band and the tabs tell the rest once someone is here.
+        if app.awake { alerts.withdraw(.None); app.wishes.clear() }
+        for id in std.mem.replace(mut app.settled, []) { alerts.withdraw(.Some(id)) }
+        for w in std.mem.replace(mut app.wishes, []) { alerts.raise(w, sh, app.menu.turkish) }
+        for c in alerts.hear(mut rx, mut shells.leaving) {
+            pulse.alert.come_forward(sh.host_handle(), c.token)
+            if app.index(c.pane) is .Some(_) { visit(c.pane, mut app, now, mut asked) }
+        }
         pulse.pane.sweep(mut shells.leaving)
         name_window(mut app, sh)
 
@@ -326,7 +343,7 @@ priv fn serve(opts: Options, mut api: pulse.api.Api, mut shells: Shells, mut app
 }
 
 pub fn main() -> u8 {
-    provide { pulse.frame.FrameSys, pulse.api.SelfSys, ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.FsSys, std.sys.SystemProcess, std.sys.Threads.Live, std.sys.Clock.Live } {
+    provide { pulse.frame.FrameSys, pulse.alert.RaiseSys, pulse.api.SelfSys, ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.FsSys, std.sys.SystemProcess, std.sys.Threads.Live, std.sys.Clock.Live } {
         std.sys.Process.ignore_sigpipe()
         let args = std.os.args()
         if pulse.api.command(args) is .Some(code) { return code }
