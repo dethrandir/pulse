@@ -119,6 +119,7 @@ priv fn perform(mut asked: Vec<Asked>, mut app: App, mut shells: Shells, sh: ui.
                 .RequestPaste => if sh.clipboard_read() is .Some(text) {
                     let out: Vec<ui.terminal.PaneAction> = []
                     app.panes[i].state.handle_input(.Paste(text), now, mut out)
+                    app.panes[i].job.touch()
                     for o in move out { asked.push(Asked { id, what: move o }) }
                 }
                 .OpenLink(target) => open_link(target)

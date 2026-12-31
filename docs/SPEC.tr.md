@@ -65,6 +65,13 @@ Her hareketin tek anlamı var; süs için kullanılmaz. [Ö]
 
 - Ctrl+Shift+C/V de çalışır. Tam ekran bir program fareyi kendisi yönetiyorsa Shift ile seçim yapılır. [Ö]
 - Ctrl+Z ayrımı kabuk entegrasyonuna dayanır; entegrasyon yoksa tuş olduğu gibi iletilir. [Ö]
+- Prompt'ta Ctrl+Z, kabuğa Ctrl+_ yollar. zsh'in vi modunda bu tuş boşsa Pulse geri almaya bağlar. [D]
+- Alternatif ekrandaki ve kitty klavye protokolü kullanan programlar Ctrl+Z'yi kendisi alır. [D]
+- "Geri getir" düğmesi yalnız Ctrl+Z'ye basıldıysa ve kabuk "durduruldu" (148) dediyse çıkar. Tıklama veya Ctrl+Shift+Z `fg` yazar. Tuş `bring_back` ayarıyla değişir. [Ö]
+- Düğme yalnız boş prompt'a yazar. Satırda yazı varsa soluk görünür ve bir şey yapmaz. Başka bir komut çalışınca kaybolur. [D]
+- Kabuğun cevap vermediği bir tuştan sonra, kabuk yeniden yazana kadar düğme soluk kalır. vi komut modunda ilk deneme yalnız yazma moduna dönebilir, ikincisi programı geri getirir. [D]
+- powerlevel10k gibi temalar prompt'u yeniden yazar; Pulse yazmanın başladığı işareti satır düzenleyici açılırken geri koyar. [D]
+- Askıya alınan program hata sayılmaz: glitch ve haber yoktur. [D]
 - Çok satırlı yapıştırmada, program bracketed paste desteklemiyorsa onay sorulur. [Ö]
 
 ### Sağ tık [K]

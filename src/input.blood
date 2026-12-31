@@ -8,6 +8,8 @@ struct Hand {
     /// The pane a press began in. It gets the pointer until the release.
     held: Option<u64> = .None
     grip: Grip = .None
+    /// The pane whose button a press began on.
+    pressed: Option<u64> = .None
 }
 
 /// A drag that changes the layout. A seam is held at a distance from its middle.
@@ -187,12 +189,62 @@ priv fn digest_took(ev: ui.engine.HostEvent, mut app: App, mut sh: ui.Window, st
     true
 }
 
+priv fn bytes_of(text: str) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    out.push_str(text)
+    out
+}
+
+/// Types `fg` for the pane's suspended program. A line with text in it is left as it is.
+priv fn bring_back(mut app: App, i: u64, mut asked: Vec<Asked>) {
+    let .Some(text) = app.panes[i].job.take(mut app.panes[i].state.term) else { return }
+    asked.push(Asked { id: app.panes[i].id, what: .SendBytes(bytes_of(text)) })
+    app.dirty = true
+}
+
+/// The "bring back" button: a press and a release on it take the offer.
+priv fn job_took(ev: ui.engine.HostEvent, mut app: App, mut sh: ui.Window, mut st: Hand, now: u64, mut asked: Vec<Asked>) -> bool
+    needs { ui.WindowHost }
+{
+    let over: Option<u64> = match app.under(st.x, st.y) {
+        .Some(i) => {
+            let p = app.panes[i]
+            if pulse.job.button(p.job, p.state, p.at.w, p.at.h) is .Some(r) && pulse.tiles.inside(r, st.x - p.at.x, st.y - p.at.y) { .Some(i) } else { .None }
+        }
+        .None => .None
+    }
+    for k in 0..app.panes.len() {
+        let hot = over == .Some(k)
+        if app.panes[k].job.hot != hot { app.panes[k].job.hot = hot; app.dirty = true }
+    }
+    let left = ui.engine.button_from_mods(ev.mods) is .Left
+    let began = st.pressed
+    if is_up(ev) && left { st.pressed = .None }
+    let .Some(i) = over else { return is_up(ev) && left && began is .Some(_) }
+    let id = app.panes[i].id
+    let _ = sh.set_cursor(.Pointer)
+    if !left { return !is_down(ev) && !is_up(ev) }
+    if is_down(ev) {
+        st.pressed = .Some(id)
+        if app.tiles.focus != id { app.tiles.focus = id; app.settle(now, mut asked) }
+    }
+    if is_up(ev) && began == .Some(id) { bring_back(mut app, i, mut asked) }
+    true
+}
+
 /// Carries out one of Pulse's own keys. False leaves the key to the program.
 priv fn command_took(c: pulse.keys.Command, mut app: App, now: u64, mut asked: Vec<Asked>) -> Option<Wish> {
     let area = app.area()
     match c {
         .Open => return .Some(.Open)
         .Close => return .Some(.Close)
+        .Back => {
+            let .Some(i) = app.here() else { return .None }
+            // Without the button the key is the program's.
+            if !app.panes[i].job.offers(app.panes[i].state.term) { return .None }
+            bring_back(mut app, i, mut asked)
+            return .Some(.None)
+        }
         .Jump => {
             if !app.digest.any() { return .None }
             follow(0, mut app, now, mut asked)
@@ -276,6 +328,7 @@ priv fn route(ev: ui.engine.HostEvent, mut app: App, mut scene: ui.Scene<u8>, mu
     if pointer && st.held is .None {
         if st.grip is .None && frame_took(ev, mut app, mut sh, st, now, mut asked) is .Some(wish) { return wish }
         if st.grip is .None && digest_took(ev, mut app, mut sh, st, now, mut asked) { return .None }
+        if st.grip is .None && job_took(ev, mut app, mut sh, mut st, now, mut asked) { return .None }
         if layout_took(ev, mut app, mut sh, mut st, now, mut asked) { return .None }
         if is_down(ev) && app.under(st.x, st.y) is .Some(i) {
             let id = app.panes[i].id
@@ -323,6 +376,13 @@ priv fn to_pane(ev: ui.engine.HostEvent, mut p: pulse.pane.Pane, sh: ui.Window, 
                 return
             }
             .Paste => { out.push(.RequestPaste); return }
+            .Stop => if pulse.job.undoes(p.state.term) {
+                p.state.term.scroll(vt.ScrollTarget.Bottom)
+                p.state.dirty = true
+                p.job.touch()
+                out.push(.SendBytes(bytes_of(pulse.job.UNDO)))
+                return
+            } else { p.job.press(now) }
             .Pass => {}
         }
     }
@@ -339,6 +399,10 @@ priv fn to_pane(ev: ui.engine.HostEvent, mut p: pulse.pane.Pane, sh: ui.Window, 
     let here = ui.engine.HostEvent { t_ns: now, a, b, ..ev }
     let (x, y) = (a.to_f32() / 16.0, b.to_f32() / 16.0)
     if ui.terminal.translate_host_event(here, p.state.metrics, p.state.term.size(), x, y, ctx, ime, mut tracker) is .Some(input) {
+        let before = out.len()
         p.state.handle_input(input, now, mut out)
+        if ev.kind == ui.engine.EV_KEY || ev.kind == ui.engine.EV_TEXT || ev.kind == ui.engine.EV_COMMIT {
+            for k in before..out.len() { if out[k] is .SendBytes(_) { p.job.touch() } }
+        }
     }
 }

@@ -249,7 +249,7 @@ priv fn draw(app: App, mut v: ui.View<u8>) {
             if !p.shown { continue }
             let edge: Option<ui.Color> = if !many { .None } else if app.target == .Some(p.id) { .Some(ui.Color.from_rgb(0xFF5A68, 1.0)) }
                 else if p.id == app.tiles.focus { .Some(ui.Color.from_rgb(pulse.theme.BLOOD, 0.85)) } else { .Some(ui.Color.from_rgb(0x242424, 1.0)) }
-            pulse.pane.draw(p, app.kit.pt, edge, mut v)
+            pulse.pane.draw(p, app.kit.pt, edge, pulse.keys.label(app.set.keys.back), app.menu.turkish, mut v)
         }
         pulse.digest.draw(app.digest, app.frame.w, app.frame.h, mut v)
         pulse.menu.draw(app.menu, app.set.keys, mut v)

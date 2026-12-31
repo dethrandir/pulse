@@ -1,13 +1,14 @@
 /// Pulse's own keys, and keys that depend on context: Ctrl+C copies only when something is selected.
 namespace pulse.keys
 
-@derive(Copy, Eq, Show) pub enum Smart { Pass, Copy, Paste }
+@derive(Copy, Eq, Show) pub enum Smart { Pass, Copy, Paste, Stop }
 
 /// `code` is the key's character. Any other modifier leaves the key to the program.
 pub fn smart(code: i32, mods: vt.KeyMods, has_selection: bool, clipboard_has_text: bool) -> Smart {
     if !mods.ctrl || mods.shift || mods.alt || mods.super_key { return .Pass }
     if (code == 99 || code == 67) && has_selection { return .Copy }
     if (code == 118 || code == 86) && clipboard_has_text { return .Paste }
+    if code == 122 || code == 90 { return .Stop }
     .Pass
 }
 
@@ -22,6 +23,8 @@ pub fn smart(code: i32, mods: vt.KeyMods, has_selection: bool, clipboard_has_tex
     /// Workspaces count from 0.
     Go(u64)
     Send(u64)
+    /// Brings a suspended program back.
+    Back
 }
 
 /// A key with the modifiers held for it. Code 0 stands for the modifiers alone.
@@ -38,6 +41,8 @@ pub fn smart(code: i32, mods: vt.KeyMods, has_selection: bool, clipboard_has_tex
     pub move_pane: Option<Chord> = .Some(Chord { alt: true, shift: true })
     pub go: Option<Chord> = .Some(Chord { alt: true })
     pub send: Option<Chord> = .Some(Chord { alt: true, shift: true })
+    /// Ctrl+Z suspends, and with Shift it brings back. Shells cannot tell the two apart anyway.
+    pub back: Option<Chord> = .Some(Chord { ctrl: true, shift: true, code: 122 })
 }
 
 const NAMED: [(str, i32); 17] = [
@@ -97,7 +102,8 @@ pub fn command(k: Keys, code: i32, mods: vt.KeyMods, repeat: bool) -> Option<Com
     let pressed: Option<Chord> = .Some(Chord { code: lower(code), ..held })
     let only: Option<Chord> = .Some(held)
     let mine: Option<Command> = if pressed == k.open { .Some(.Open) } else if pressed == k.close { .Some(.Close) }
-        else if pressed == k.zoom { .Some(.Zoom) } else if pressed == k.jump { .Some(.Jump) } else { .None }
+        else if pressed == k.zoom { .Some(.Zoom) } else if pressed == k.jump { .Some(.Jump) }
+        else if pressed == k.back { .Some(.Back) } else { .None }
     // A held key must not open or close one pane after another.
     if mine is .Some(_) { return if repeat { .None } else { mine } }
     let way: Option<pulse.tiles.Way> = if code == ui.engine.HOST_KEY_LEFT { .Some(.Left) } else if code == ui.engine.HOST_KEY_RIGHT { .Some(.Right) }
@@ -119,6 +125,13 @@ test "Ctrl+V reaches the program when the clipboard has no text" {
     let ctrl = vt.KeyMods { ctrl: true }
     assert smart(118, ctrl, false, true) == .Paste
     assert smart(118, ctrl, false, false) == .Pass
+}
+
+test "Ctrl+Z is told apart from the key that brings back" {
+    assert smart(122, vt.KeyMods { ctrl: true }, false, false) == .Stop
+    assert smart(122, vt.KeyMods { ctrl: true, shift: true }, false, false) == .Pass
+    assert command(Keys {}, 90, vt.KeyMods { ctrl: true, shift: true }, false) == .Some(.Back)
+    assert command(Keys {}, 122, vt.KeyMods { ctrl: true }, false) is .None
 }
 
 test "Alt keys act on panes, and the shell keeps its own" {

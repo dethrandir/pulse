@@ -20,7 +20,7 @@ pub struct Settings {
 /// What one reading of the file gave.
 pub struct Reading { pub set: Settings, pub faults: Vec<str> = [] }
 
-const KEY_NAMES: [str; 8] = ["new_pane", "close_pane", "zoom", "latest_news", "focus", "move", "workspace", "send"]
+const KEY_NAMES: [str; 9] = ["new_pane", "close_pane", "zoom", "latest_news", "focus", "move", "workspace", "send", "bring_back"]
 
 /// The line a setting stands on, for messages. 0 when it cannot be found.
 priv fn line_of(text: str, table: str, name: str) -> u64 {
@@ -79,11 +79,11 @@ pub fn read(text: str, old: Settings, turkish: bool) -> Reading {
 }
 
 priv fn slot(k: pulse.keys.Keys, i: u64) -> Option<pulse.keys.Chord> {
-    match i { 0 => k.open, 1 => k.close, 2 => k.zoom, 3 => k.jump, 4 => k.focus, 5 => k.move_pane, 6 => k.go, _ => k.send }
+    match i { 0 => k.open, 1 => k.close, 2 => k.zoom, 3 => k.jump, 4 => k.focus, 5 => k.move_pane, 6 => k.go, 7 => k.send, _ => k.back }
 }
 
 priv fn put(mut k: pulse.keys.Keys, i: u64, c: Option<pulse.keys.Chord>) {
-    match i { 0 => k.open = c, 1 => k.close = c, 2 => k.zoom = c, 3 => k.jump = c, 4 => k.focus = c, 5 => k.move_pane = c, 6 => k.go = c, _ => k.send = c }
+    match i { 0 => k.open = c, 1 => k.close = c, 2 => k.zoom = c, 3 => k.jump = c, 4 => k.focus = c, 5 => k.move_pane = c, 6 => k.go = c, 7 => k.send = c, _ => k.back = c }
 }
 
 /// One line of `[keys]`. An empty text turns the key off.
@@ -91,7 +91,7 @@ priv fn bind(e: toml.Entry, text: str, old: pulse.keys.Keys, turkish: bool, mut 
     let at = place(line_of(text, "keys", e.key), turkish)
     for i in 0..KEY_NAMES.len() {
         if KEY_NAMES[i] != e.key { continue }
-        let bare = i >= 4
+        let bare = i >= 4 && i < 8
         if e.value is .Str { v } {
             if v.trim().len() == 0 { put(mut r.set.keys, i, .None); return }
             if pulse.keys.chord(v, bare) is .Some(c) { put(mut r.set.keys, i, .Some(c)); return }
@@ -107,7 +107,7 @@ priv fn bind(e: toml.Entry, text: str, old: pulse.keys.Keys, turkish: bool, mut 
 /// Two jobs on one key: the first one in the list gets it.
 priv fn clash(turkish: bool, mut r: Reading) {
     let k = r.set.keys
-    for (a, b) in [(0u64, 1u64), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3), (4, 5), (6, 7)] {
+    for (a, b) in [(0u64, 1u64), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3), (0, 8), (1, 8), (2, 8), (3, 8), (4, 5), (6, 7)] {
         if slot(k, a) is .None || slot(k, a) != slot(k, b) { continue }
         let (x, y) = (KEY_NAMES[a], KEY_NAMES[b])
         r.faults.push(if turkish { "pulse.toml: $x ve $y aynı tuşta, $x çalışır" } else { "pulse.toml: $x and $y share a key, $x wins" })
@@ -186,6 +186,8 @@ const TEMPLATE_TR: str = r##"# Pulse ayarları. Kaydedince hemen uygulanır, Pul
 #close_pane = "alt+shift+q"
 #zoom = "alt+z"
 #latest_news = "alt+j"
+# Askıya alınan programı geri getirir ("Geri getir" düğmesi görünürken).
+#bring_back = "ctrl+shift+z"
 
 # Bunlar ok tuşlarıyla birlikte basılır.
 #focus = "alt"
@@ -218,6 +220,8 @@ const TEMPLATE: str = r##"# Pulse settings. They apply as soon as you save, no r
 #close_pane = "alt+shift+q"
 #zoom = "alt+z"
 #latest_news = "alt+j"
+# Brings a suspended program back, while the "Bring back" button shows.
+#bring_back = "ctrl+shift+z"
 
 # Held together with the arrows.
 #focus = "alt"

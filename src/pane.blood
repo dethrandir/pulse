@@ -22,6 +22,7 @@ pub struct Pane {
     pub voice: pulse.news.Voice = pulse.news.Voice {}
     /// Whether the terminal was told that it has the keyboard.
     pub lit: Option<bool> = .None
+    pub job: pulse.job.Job = pulse.job.new()
 }
 
 /// The shell is apart from what is drawn, because it must be closed and cannot just be dropped.
@@ -136,6 +137,7 @@ pub fn read(mut p: Pane, mut line: Line, media: ui.terminal.KittyTransferLimits,
     if got > 0 {
         let busy = p.effect.busy()
         p.effect.observe(p.state.term, now)
+        p.job.observe(p.state.term, now)
         // The program that reported it has ended.
         if busy && !p.effect.busy() { p.works = false; p.waits = false; p.voice = pulse.news.Voice {} }
     }
@@ -161,7 +163,7 @@ pub fn Line.resize(mut line: Line, size: vt.GridSize, pixels: Option<vt.PixelSiz
 }
 
 /// Draws the pane at its place, with a thin line around it when it is not alone.
-pub fn draw<Msg>(p: Pane, pt: f32, edge: Option<ui.Color>, mut v: ui.View<Msg>) {
+pub fn draw<Msg>(p: Pane, pt: f32, edge: Option<ui.Color>, back_key: str, turkish: bool, mut v: ui.View<Msg>) {
     let clip = v.style(ui.Style { clip_children: true })
     v.col_ix(p.id, ui.Box { h: .Fill, pad: ui.Insets { left: p.at.x, top: p.at.y, right: 0.0, bottom: 0.0 } }) { mut v =>
         v.stack("pane", ui.Box { style: clip, w: .Fixed { pt: p.at.w }, h: .Fixed { pt: p.at.h } }) { mut v =>
@@ -169,6 +171,7 @@ pub fn draw<Msg>(p: Pane, pt: f32, edge: Option<ui.Color>, mut v: ui.View<Msg>) 
             pulse.effect.draw_under(p.effect, p.state, pt, mut v)
             ui.terminal.view_pane(p.state, mut v)
             pulse.effect.draw_over(p.effect, mut v)
+            pulse.job.draw(p.job, p.state, p.at.w, p.at.h, back_key, turkish, mut v)
             if edge is .Some(color) {
                 v.rect("edge", ui.Box.fill().with_style(v.style(ui.Style { border_w: 1.0, border: .Some(color) })))
             }

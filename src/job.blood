@@ -1,0 +1,254 @@
+/// Ctrl+Z that knows where it is: undo at the prompt, and a button that brings a suspended program back.
+/// Everything comes from the shell's own marks (OSC 133). Without them nothing here acts.
+namespace pulse.job
+
+/// What Ctrl+_ sends. zsh and bash bind it to undo.
+pub const UNDO: str = "\u{1f}"
+/// Typed text starts at the cursor. A right prompt stands further off than this.
+const GAP: u64 = 8
+/// What the button types at an empty prompt.
+pub const RESUME: str = "fg\r"
+/// How a shell reports a command stopped by Ctrl+Z: 128 and SIGTSTP.
+const STOPPED: i32 = 148
+/// A program stops at once. A later 148 has some other reason.
+const SOON_NS: u64 = 3000000000
+
+const W: f32 = 232.0
+const H: f32 = 28.0
+const EDGE: f32 = 10.0
+
+@derive(Copy) pub struct Job {
+    /// A program was suspended here by Ctrl+Z and the shell said so.
+    pub stopped: bool = false
+    /// The pointer is over the button.
+    pub hot: bool = false
+    /// Sent, but the shell has not answered yet.
+    pub unechoed: bool = false
+    priv pressed: u64 = 0
+    priv ended: u64 = 0
+}
+
+/// The newest mark of the given sort, and its number.
+priv fn newest(t: vt.Terminal, want: fn(vt.PromptPhase) -> bool) -> Option<(u64, vt.PromptMark)> {
+    let found: Option<(u64, vt.PromptMark)> = .None
+    let most = 0u64
+    for i in 0..t.prompt_marks_len() {
+        let seq = t.prompt_marks().sequence_at(i) ?? 0
+        if seq <= most { continue }
+        if t.prompt_mark_at(i) is .Some(mark) && want(mark.phase) { most = seq; found = .Some((seq, mark)) }
+    }
+    found
+}
+
+priv fn any(_p: vt.PromptPhase) -> bool { true }
+priv fn is_end(p: vt.PromptPhase) -> bool { p is .Output { exit_code: .Some(_) } }
+
+/// Where the command line starts, when the shell is waiting at its prompt.
+pub fn prompt(t: vt.Terminal) -> Option<vt.PromptMark> {
+    if t.modes.screen != .Primary { return .None }
+    match newest(t, any) { .Some((_, mark)) => if mark.phase == .Input { .Some(mark) } else { .None }, .None => .None }
+}
+
+/// Whether Ctrl+Z means undo here. A program with its own keyboard protocol keeps the key.
+pub fn undoes(t: vt.Terminal) -> bool { t.kitty_flags().is_empty() && prompt(t) is .Some(_) }
+
+pub fn new() -> Job { Job {} }
+
+/// Ctrl+Z is on its way to a program.
+pub fn Job.press(mut j: Job, now: u64) { j.pressed = now }
+
+/// Something the user typed or pasted is on its way.
+pub fn Job.touch(mut j: Job) {
+    j.unechoed = true
+}
+
+/// Reads the marks after new output.
+pub fn Job.observe(mut j: Job, t: vt.Terminal, now: u64) {
+    j.unechoed = false
+    if t.modes.screen != .Primary { return }
+    let .Some((seq, mark)) = newest(t, is_end) else { return }
+    if seq <= j.ended { return }
+    j.ended = seq
+    j.stopped = mark.phase is .Output { exit_code: .Some(code) } && code == STOPPED && j.pressed != 0 && now - std.num.min(now, j.pressed) <= SOON_NS
+    j.pressed = 0
+}
+
+/// The button shows only at a prompt, so any command that runs hides it.
+pub fn Job.offers(j: Job, t: vt.Terminal) -> bool { j.stopped && prompt(t) is .Some(_) }
+
+/// Whether the command line is surely empty, so that typing `fg` cannot join other text.
+/// The view must not be scrolled.
+pub fn Job.clear_line(j: Job, t: vt.Terminal) -> bool {
+    let .Some(mark) = prompt(t) else { return false }
+    let at = t.cursor()
+    if j.unechoed || t.viewport_offset() != 0 || at.col != mark.col || t.primary.viewport_abs_row(at.row) != mark.abs_row { return false }
+    // At the start of an empty line nothing is near the cursor and nothing is below it.
+    let cols = t.size().cols
+    for row in at.row..t.rows() {
+        let from: u64 = if row == at.row { at.col } else { 0 }
+        let to: u64 = if row == at.row { std.num.min(at.col + GAP, cols) } else { cols }
+        for col in from..to {
+            let c = t.cell(row, col).codepoint()
+            if c != 0 && c != 32 { return false }
+        }
+    }
+    true
+}
+
+/// Takes the offer: the bytes to send, or nothing when the line is not empty.
+pub fn Job.take(mut j: Job, mut t: vt.Terminal) -> Option<str> {
+    if !j.offers(t) { return .None }
+    t.scroll(vt.ScrollTarget.Bottom)
+    if !j.clear_line(t) { return .None }
+    // The button stays until the shell starts a command. In vi command mode `fg` only brings back
+    // insert mode, and the next try works. Until the shell answers, a second try sends nothing.
+    j.touch()
+    .Some(RESUME.clone())
+}
+
+/// Where the button lies in its pane: bottom right, or top right when the prompt is down there.
+pub fn spot(w: f32, h: f32, prompt_bottom: f32) -> ui.Rect {
+    let low = h - H - EDGE
+    ui.Rect.new(std.num.max(w - W - EDGE, 0.0), if prompt_bottom > low { EDGE } else { std.num.max(low, 0.0) }, W, H)
+}
+
+/// The button's place in the pane, when it shows.
+pub fn button(j: Job, pane: ui.terminal.PaneState, w: f32, h: f32) -> Option<ui.Rect> {
+    if !j.offers(pane.term) { return .None }
+    let m = pane.metrics
+    let row = pane.term.cursor().row + pane.term.viewport_offset()
+    .Some(spot(w, h, m.pad_y + (row + 1).to_f32() * m.cell_h))
+}
+
+/// The button. It is dim while the command line has text in it.
+pub fn draw<Msg>(j: Job, pane: ui.terminal.PaneState, w: f32, h: f32, key: str, turkish: bool, mut v: ui.View<Msg>) {
+    let .Some(at) = button(j, pane, w, h) else { return }
+    // Scrolled back, the prompt is out of sight and taking the offer scrolls down first.
+    let ready = pane.term.viewport_offset() != 0 || j.clear_line(pane.term)
+    let sheet = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(if ready && j.hot { 0x2A0509 } else { 0x0A0A0A }, 1.0)), radius: 6.0, border_w: 1.0
+        border: .Some(ui.Color.from_rgb(pulse.theme.BLOOD, if !ready { 0.3 } else if j.hot { 1.0 } else { 0.75 }))
+    })
+    let name = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM), color: .Some(ui.Color.from_rgb(if ready { 0xFFFFFF } else { 0x6A6A6A }, 1.0)) })
+    let keys = v.style(ui.Style { font: ui.Font.sized(11.5, ui.FACE_MEDIUM), color: .Some(ui.Color.from_rgb(if ready { 0x8A8A8A } else { 0x4A4A4A }, 1.0)) })
+    v.col("back_at", ui.Box { h: .Fill, pad: ui.Insets { left: at.x, top: at.y, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.row("back", ui.Box { style: sheet, w: .Fixed { pt: at.w }, h: .Fixed { pt: at.h }, align: .Center, gap: 11.0, pad: ui.Insets { left: 12.0, top: 0.0, right: 12.0, bottom: 0.0 } }) { mut v =>
+            v.text("name", if turkish { "Geri getir" } else { "Bring back" }, name)
+            v.space()
+            v.text("keys", key, keys)
+        }
+    }
+}
+
+priv fn fed(mut t: vt.Terminal, text: str) { t.feed(std.bytes.of_str(text)) }
+
+const PROMPT: str = "\u{1b}]133;A\u{7}$ \u{1b}]133;B\u{7}"
+const RUN: str = "\r\n\u{1b}]133;C\u{7}"
+const SUSPENDED: str = "^Z\r\nsuspended\r\n\u{1b}]133;D;148\u{7}"
+
+priv fn stopped_job(mut t: vt.Terminal) -> Job {
+    let j = Job {}
+    fed(mut t, "${PROMPT}sleep 100$RUN")
+    j.observe(t, 1000)
+    j.press(2000)
+    fed(mut t, "$SUSPENDED$PROMPT")
+    j.observe(t, 3000)
+    j
+}
+
+test "Ctrl+Z undoes only at a shell prompt" {
+    let t = vt.Terminal.new(10, 40)
+    assert !undoes(t)
+    fed(mut t, "plain output")
+    assert !undoes(t)
+    fed(mut t, "\r\n$PROMPT")
+    assert undoes(t)
+    fed(mut t, "sleep 100$RUN")
+    assert !undoes(t)
+    fed(mut t, "\r\n\u{1b}]133;D;0\u{7}")
+    assert !undoes(t)
+    fed(mut t, PROMPT)
+    assert undoes(t)
+    // The kitty keyboard protocol and the alternate screen.
+    fed(mut t, "\u{1b}[>1u")
+    assert !undoes(t)
+    fed(mut t, "\u{1b}[<u")
+    assert undoes(t)
+    fed(mut t, "\u{1b}[?1049h")
+    assert !undoes(t)
+}
+
+test "a suspended program is offered back and fg is typed once per answer" {
+    let t = vt.Terminal.new(10, 40)
+    let j = stopped_job(mut t)
+    assert j.offers(t)
+    assert j.take(mut t) == .Some(RESUME.clone())
+    assert j.take(mut t) is .None
+    // An empty line accepted instead of `fg`: the offer stays.
+    fed(mut t, "\r\n$PROMPT")
+    j.observe(t, 4000)
+    assert j.take(mut t) is .Some(_)
+    fed(mut t, "fg$RUN")
+    j.observe(t, 5000)
+    assert !j.offers(t)
+}
+
+test "nothing is offered unless Ctrl+Z was pressed and the shell says stopped" {
+    for (pressed, code, at) in [(0u64, "148", 3000u64), (2000, "0", 3000), (2000, "146", 3000), (2000, "148", 2000 + SOON_NS + 1)] {
+        let t = vt.Terminal.new(10, 40)
+        let j = Job {}
+        fed(mut t, "${PROMPT}sleep 100$RUN")
+        j.observe(t, 1000)
+        if pressed != 0 { j.press(pressed) }
+        fed(mut t, "\r\n\u{1b}]133;D;$code\u{7}$PROMPT")
+        j.observe(t, at)
+        assert !j.offers(t)
+    }
+}
+
+test "another command takes the offer away" {
+    let t = vt.Terminal.new(10, 40)
+    let j = stopped_job(mut t)
+    fed(mut t, "ls$RUN")
+    j.observe(t, 4000)
+    assert !j.offers(t)
+    fed(mut t, "a\r\n\u{1b}]133;D;0\u{7}$PROMPT")
+    j.observe(t, 5000)
+    assert !j.offers(t)
+}
+
+test "a line with text in it is left alone" {
+    let t = vt.Terminal.new(10, 40)
+    let j = stopped_job(mut t)
+    j.touch()
+    assert j.take(mut t) is .None
+    fed(mut t, "rm x")
+    j.observe(t, 4000)
+    assert j.offers(t)
+    assert j.take(mut t) is .None
+    // The cursor back at the start of the line, the text still after it.
+    fed(mut t, "\u{1b}[4D")
+    assert j.take(mut t) is .None
+    fed(mut t, "\u{1b}[K")
+    assert j.take(mut t) is .Some(_)
+}
+
+test "a prompt on the right does not count as typed text" {
+    let t = vt.Terminal.new(10, 40)
+    let j = Job {}
+    fed(mut t, "${PROMPT}sleep 100$RUN")
+    j.observe(t, 1000)
+    j.press(2000)
+    fed(mut t, "$SUSPENDED\u{1b}]133;A\u{7}$ \u{1b}7          ~/yol\u{1b}8\u{1b}]133;B\u{7}")
+    j.observe(t, 3000)
+    // A key such as Ctrl+L, answered by the shell, leaves the line empty.
+    j.touch()
+    j.observe(t, 4000)
+    assert j.take(mut t) is .Some(_)
+}
+
+test "the button keeps clear of the prompt" {
+    assert spot(800.0, 600.0, 40.0).y == 600.0 - H - EDGE
+    assert spot(800.0, 600.0, 599.0).y == EDGE
+    assert spot(100.0, 600.0, 40.0).x == 0.0
+}
