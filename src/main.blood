@@ -78,7 +78,10 @@ priv fn hear(mut app: App, i: u64, said: [ui.terminal.PaneAction], sh: ui.Window
     for a in said {
         if a is .OscExt(.ProgramStatus { status: .Report { state, fields }, .. }) {
             let text = ""
-            for f in fields { if f.key == "msg" || (f.key == "title" && text.len() == 0) { text = pulse.api.unpack(f.value) } }
+            let kind = ""
+            for f in fields { if f.key == "app" { app.panes[i].app = f.value.clone() } }
+            for f in fields { if f.key == "kind" { kind = f.value.clone() }; if f.key == "msg" || (f.key == "title" && text.len() == 0) { text = pulse.api.unpack(f.value) } }
+            if text.len() == 0 && state == .Waiting { text = pulse.news.need(kind, app.menu.turkish) }
             let s: pulse.api.State = match state { .Working => .Working, .Waiting => .Waiting, .Done => .Done, .Failed => .Failed, .Idle => .Clear, .Clear => .Clear }
             report(mut app, i, s, text, sh, now, mut asked)
             continue
@@ -86,7 +89,8 @@ priv fn hear(mut app: App, i: u64, said: [ui.terminal.PaneAction], sh: ui.Window
         if note == .None && pulse.news.asks(a) { note = .Asks }
         if a is .OscExt(.Notification { title, body }) { spoken = if title.len() > 0 && body.len() > 0 { "$title: $body" } else { "$title$body" } }
     }
-    announce(mut app, i, note, spoken, sh, now, mut asked)
+    if note == .Asks && pulse.news.echoes(app.panes[i].reported, now) { return }
+    announce(mut app, i, note, spoken, app.panes[i].effect.ran, sh, now, mut asked)
 }
 
 /// A program's own word about its state.
@@ -94,11 +98,12 @@ priv fn report(mut app: App, i: u64, state: pulse.api.State, text: str, sh: ui.W
     let id = app.panes[i].id
     app.panes[i].works = state == .Working
     app.panes[i].waits = state == .Waiting
+    if state == .Waiting || state == .Done || state == .Failed { app.panes[i].reported = .Some(now) }
     app.dirty = true
     match state {
-        .Waiting => announce(mut app, i, .Asks, text, sh, now, mut asked)
-        .Done => announce(mut app, i, .Done, text, sh, now, mut asked)
-        .Failed => announce(mut app, i, .Failed, text, sh, now, mut asked)
+        .Waiting => announce(mut app, i, .Asks, text, 0, sh, now, mut asked)
+        .Done => announce(mut app, i, .Done, text, 0, sh, now, mut asked)
+        .Failed => announce(mut app, i, .Failed, text, 0, sh, now, mut asked)
         _ => {
             // It no longer asks, so nobody has to look for that.
             if app.panes[i].note == .Asks {
@@ -115,17 +120,18 @@ priv fn report(mut app: App, i: u64, state: pulse.api.State, text: str, sh: ui.W
 
 /// Spreads news about a pane: to listeners, and when it is out of view to its tab and the band.
 /// The bar comes in when the tab has something new to show.
-priv fn announce(mut app: App, i: u64, note: pulse.news.Note, spoken: str, sh: ui.Window, now: u64, mut asked: Vec<Asked>) needs { ui.WindowHost } {
+priv fn announce(mut app: App, i: u64, note: pulse.news.Note, spoken: str, took: u64, sh: ui.Window, now: u64, mut asked: Vec<Asked>) needs { ui.WindowHost } {
     let event = match note { .None => return, .Done => "done", .Failed => "failed", .Asks => "waiting" }
     let id = app.panes[i].id
-    let ran = if note == .Asks || spoken.len() > 0 { 0 } else { app.panes[i].effect.ran }
-    app.tell(event, id, if spoken.len() > 0 { spoken } else { app.panes[i].effect.command.clone() }, ran / 1000000)
+    let ran = if note == .Asks || spoken.len() > 0 { 0 } else { took }
+    let name = if app.panes[i].app.len() > 0 { app.panes[i].app.clone() } else { app.panes[i].effect.command.clone() }
+    app.tell(event, id, if spoken.len() > 0 { spoken } else { name }, ran / 1000000)
     if app.panes[i].shown { return }
     if app.panes[i].tell(note, now) {
         app.frame.flash(now, pulse.frame.NEWS_NS)
         app.dirty = true
     }
-    let text = pulse.digest.words(.Some(app.desk_of(id)), app.panes[i].effect.command, ran, spoken, app.menu.turkish)
+    let text = pulse.digest.words(.Some(app.desk_of(id)), name, ran, spoken, app.menu.turkish)
     let first = !app.digest.any()
     let w = sh.measure_text(text, pulse.digest.PT, ui.FACE_MEDIUM, "")
     app.digest.add(id, note, text, w)
@@ -141,7 +147,7 @@ priv fn answer(c: pulse.api.Call, mut app: App, sh: ui.Window, now: u64, mut ask
     }
     let text = if c.call == "status" && c.text.len() == 0 { c.state.clone() } else { c.text.clone() }
     if (c.call != "notify" && c.call != "status") || text.len() == 0 { return }
-    if c.call == "notify" { if pane is .Some(i) { if !app.panes[i].shown { announce(mut app, i, .Asks, text, sh, now, mut asked); return } } }
+    if c.call == "notify" { if pane is .Some(i) { if !app.panes[i].shown { announce(mut app, i, .Asks, text, 0, sh, now, mut asked); return } } }
     let to = if pane is .Some(_) { c.pane } else { 0 }
     app.tell("message", to, text, 0)
     let line = pulse.digest.words(.None, "", 0, text, app.menu.turkish)

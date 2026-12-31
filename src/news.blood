@@ -4,6 +4,7 @@ namespace pulse.news
 /// In order of weight. A tab with several panes shows the heaviest note.
 @derive(Copy, Eq, Show) pub enum Note { None, Done, Asks, Failed }
 
+const ECHO_NS: u64 = 3000000000
 const SHAKE_MS: u64 = 300
 const BREATH_MS: u64 = 3000
 
@@ -43,6 +44,25 @@ pub fn asks(what: ui.terminal.PaneAction) -> bool {
         .OscExt(.KittyNotification { .. }) => true
         _ => false
     }
+}
+
+/// Programs that report their state often ring as well, for terminals that know nothing else.
+/// Such a ring says nothing new.
+pub fn echoes(reported: Option<u64>, now: u64) -> bool {
+    match reported { .Some(at) => now < at + ECHO_NS, .None => false }
+}
+
+/// What a waiting program needs, in words, when it only gave the kind.
+pub fn need(kind: str, turkish: bool) -> str {
+    if kind == "permission" { return if turkish { "onayını bekliyor" } else { "needs your approval" } }
+    if kind == "question" { return if turkish { "sana bir sorusu var" } else { "has a question" } }
+    if kind == "auth" { return if turkish { "giriş yapmanı bekliyor" } else { "needs you to sign in" } }
+    ""
+}
+
+test "a ring right after a report is its echo, a later one is news" {
+    assert echoes(.Some(5), 1000000000) && !echoes(.Some(5), 5 + ECHO_NS) && !echoes(.None, 0)
+    assert need("permission", true) == "onayını bekliyor" && need("?", false) == ""
 }
 
 test "a finished job beats twice and then stays dim" {

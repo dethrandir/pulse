@@ -74,6 +74,8 @@ pulse watch                  # every event from every window, one line of JSON e
 
 The events are `working`, `waiting`, `done`, `failed`, `clear`, `message` and `seen`. Ordinary commands that end in `done` or `failed` are in there too, with their running time in `ms`.
 
+Codex CLI needs no setup: it reports its own state, so its tab shows when it works, needs your approval or is done.
+
 Over SSH, where the socket is out of reach, the escape code [OSC 7501](docs/SPEC.tr.md) does the same: `printf '\e]7501;state=blocked\a'`.
 
 Each window listens on its own Unix socket in `$XDG_RUNTIME_DIR/pulse-terminal`, which only your user can open. Callers can report. They cannot type into a pane, run a command or read the screen.

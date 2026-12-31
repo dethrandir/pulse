@@ -49,17 +49,19 @@ priv fn newest(t: vt.Terminal, after: u64) -> Marks {
     m
 }
 
+/// Lines, blocks and private symbols that prompts draw around a command.
+priv fn is_ornament(c: u32) -> bool { (c >= 0x2500 && c < 0x25a0) || (c >= 0xe000 && c < 0xf900) }
+
 priv fn command_text(t: vt.Terminal, input: Option<vt.PromptMark>) -> str {
     let .Some(mark) = input else { return "" }
     let top = t.primary.viewport_abs_row(0)
     if mark.abs_row < top || mark.abs_row >= top + t.rows() { return "" }
-    // Command names are ASCII, so anything else can be left out.
     let out = ""
     for c in mark.col..t.size().cols {
         let cp = t.cell(mark.abs_row - top, c).codepoint()
         // A wide gap separates the command from a prompt on the right.
         if out.ends_with("    ") && out.trim().len() > 0 { break }
-        if cp == 0 { std.text.push_byte(mut out, 32) } else if cp < 128 { std.text.push_byte(mut out, cp.to_u8()) }
+        if cp == 0 { std.text.push_byte(mut out, 32) } else if !is_ornament(cp) { std.text.push_scalar(mut out, cp) }
     }
     out.trim().clone()
 }
@@ -238,6 +240,12 @@ test "each word keeps its own column" {
     assert w.len() == 3
     assert w[1].0 == 4 && w[2].0 == 9
     assert w[2].1 == "dosya"
+}
+
+test "a command keeps its letters and loses the prompt's frame" {
+    let e = Effect {}
+    e.observe(fed("${PROMPT}echo planı onaylıyor musun\u{2500}\u{256f}$RUN"), 0)
+    assert e.command == "echo planı onaylıyor musun"
 }
 
 test "a grep that finds nothing stays quiet" {

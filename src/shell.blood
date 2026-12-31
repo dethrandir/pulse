@@ -86,6 +86,15 @@ priv fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError }
     std.sys.Fs.write_atomic(path, std.bytes.of_str(text))?
 }
 
+/// The program a command line starts with.
+pub fn first_word(line: str) -> str {
+    for w in line.split(" ") {
+        if w.len() == 0 || w == "sudo" || w == "command" || w.contains("=") { continue }
+        return name_of(w).replace(";", "")
+    }
+    ""
+}
+
 const QUIET: [str; 10] = ["grep", "egrep", "fgrep", "rg", "ag", "diff", "cmp", "test", "[", "[["]
 
 /// Whether exit code 1 from this command line only means "nothing found". The last command decides.

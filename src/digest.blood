@@ -40,9 +40,9 @@ pub fn new() -> Digest { Digest {} }
 
 pub fn Digest.any(d: Digest) -> bool { d.items.len() > 0 }
 
-/// The text of an item, such as "2  cargo build  1m 40s". What a program said itself comes instead of a time.
+/// The text of an item, such as "2  cargo build  1m 40s". When a program spoke for itself its name and words are enough.
 pub fn words(desk: Option<u64>, command: str, ran_ns: u64, said: str, turkish: bool) -> str {
-    let name = short(command, COMMAND_MAX)
+    let name = short(if said.len() > 0 { pulse.shell.first_word(command) } else { command.clone() }, COMMAND_MAX)
     let tail = if said.len() > 0 { short(said, SAID_MAX) } else { span(ran_ns / 1000000000, turkish) }
     let out = match desk { .Some(n) => "${n + 1}", .None => "" }
     for part in [name, tail] { if part.len() > 0 { out = if out.len() > 0 { "$out  $part" } else { part.clone() } } }
@@ -271,6 +271,7 @@ test "each pane has one item, and its text says where, what and how long" {
     assert words(.Some(1), "cargo build", 100 * 1000 * MS, "", false) == "2  cargo build  1m 40s"
     assert words(.Some(0), "make", 12 * 1000 * MS, "", true) == "1  make  12 sn"
     assert words(.Some(0), "", 0, "cevap?", true) == "1  cevap?"
+    assert words(.Some(1), "A=1 sudo /usr/bin/codex --search; ls", 0, "cevap?", true) == "2  codex  cevap?"
 }
 
 test "a message without a pane leaves after a while in view, not while nobody looks" {
