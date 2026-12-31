@@ -10,6 +10,7 @@ struct App {
     kit: pulse.pane.Kit
     frame: pulse.frame.Frame
     menu: pulse.menu.Menu
+    digest: pulse.digest.Digest
     link: Option<ui.terminal.LinkTarget> = .None
     title: str = ""
     /// Where the focused pane is. A new pane starts there.
@@ -27,7 +28,17 @@ struct App {
 /// The shells and what they asked for, apart from everything that is drawn.
 struct Shells { lines: Vec<pulse.pane.Line> = [], leaving: Vec<std.sys.Thread<bool>> = [] }
 
-fn App.area(app: App) -> ui.Rect { ui.Rect.new(0.0, 0.0, app.frame.w, app.frame.h) }
+/// Where panes may lie. News takes its strip from them, so it never covers a prompt.
+fn App.area(app: App) -> ui.Rect {
+    let strip = if app.digest.any() { pulse.digest.STRIP_H } else { 0.0 }
+    ui.Rect.new(0.0, 0.0, app.frame.w, std.num.max(app.frame.h - strip, 0.0))
+}
+
+/// The workspace a pane is in.
+fn App.desk_of(app: App, id: u64) -> u64 {
+    for n in 0..DESKS { if n != app.desk && app.desks[n].has(id) { return n } }
+    app.desk
+}
 
 fn App.index(app: App, id: u64) -> Option<u64> {
     for i in 0..app.panes.len() { if app.panes[i].id == id { return .Some(i) } }
@@ -45,8 +56,8 @@ fn App.under(app: App, x: f32, y: f32) -> Option<u64> {
 
 /// Puts every pane where the layout wants it and tells the terminals who has the keyboard.
 fn App.settle(mut app: App, now: u64, mut actions: Vec<Asked>) {
-    let area = app.area()
-    let places = app.tiles.places(area)
+    for seen in app.tiles.places(app.area()) { app.digest.drop(seen.id) }
+    let places = app.tiles.places(app.area())
     let focus = app.tiles.focus
     let awake = app.awake
     for p in mut app.panes {
@@ -108,6 +119,7 @@ fn open_pane(mut app: App, mut shells: Shells, sh: ui.Window, now: u64, mut acti
 fn close_pane(mut app: App, mut shells: Shells, mut sh: ui.Window, id: u64, now: u64, mut actions: Vec<Asked>)
     needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Threads }
 {
+    app.digest.drop(id)
     app.tiles.close(id)
     for d in mut app.desks { d.close(id) }
     if app.index(id) is .Some(i) {
@@ -205,6 +217,7 @@ priv fn draw(app: App, mut v: ui.View<u8>) {
                 else if p.id == app.tiles.focus { .Some(ui.Color.from_rgb(pulse.theme.BLOOD, 0.85)) } else { .Some(ui.Color.from_rgb(0x242424, 1.0)) }
             pulse.pane.draw(p, app.kit.pt, edge, mut v)
         }
+        pulse.digest.draw(app.digest, app.frame.w, app.frame.h, mut v)
         pulse.menu.draw(app.menu, mut v)
         pulse.frame.draw(app.frame, app.tabs(), mut v)
     }

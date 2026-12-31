@@ -150,12 +150,46 @@ priv fn go(n: u64, mut app: App, now: u64, mut asked: Vec<Asked>) -> Wish {
     if app.tiles.count() == 0 { .Open } else { .None }
 }
 
+/// Goes to the pane that a piece of news is about.
+priv fn visit(id: u64, mut app: App, now: u64, mut asked: Vec<Asked>) {
+    let n = app.desk_of(id)
+    if n != app.desk { let _ = go(n, mut app, now, mut asked) }
+    // A zoomed pane would keep the news hidden behind it.
+    if app.tiles.focus != id { app.tiles.zoomed = false }
+    app.tiles.focus = id
+    app.settle(now, mut asked)
+}
+
+/// The strip at the bottom: a click on news leads to its pane, and the cross clears everything.
+priv fn digest_took(ev: ui.engine.HostEvent, mut app: App, mut sh: ui.Window, st: Hand, now: u64, mut asked: Vec<Asked>) -> bool
+    needs { ui.WindowHost }
+{
+    let hit = app.digest.at(st.x, st.y, app.frame.w, app.frame.h)
+    if hit != app.digest.hot { app.digest.hot = hit; app.dirty = true }
+    if hit == .None { return false }
+    let _ = sh.set_cursor(if hit == .Strip { .Default } else { .Pointer })
+    if is_down(ev) && ui.engine.button_from_mods(ev.mods) is .Left {
+        if hit is .Item(i) { visit(app.digest.items[i].pane, mut app, now, mut asked) }
+        if hit == .Clear {
+            app.digest.clear()
+            for p in mut app.panes { p.note = .None }
+            app.settle(now, mut asked)
+        }
+    }
+    true
+}
+
 /// Carries out one of Pulse's own keys. False leaves the key to the program.
 priv fn command_took(c: pulse.keys.Command, mut app: App, now: u64, mut asked: Vec<Asked>) -> Option<Wish> {
     let area = app.area()
     match c {
         .Open => return .Some(.Open)
         .Close => return .Some(.Close)
+        .Jump => {
+            if !app.digest.any() { return .None }
+            visit(app.digest.items[0].pane, mut app, now, mut asked)
+            return .Some(.None)
+        }
         .Go(n) => return .Some(go(n, mut app, now, mut asked))
         .Send(n) => {
             app.send(n)
@@ -202,6 +236,7 @@ priv fn route(ev: ui.engine.HostEvent, mut app: App, mut scene: ui.Scene<u8>, mu
         app.frame.sync(sh.host_handle())
         if w > 0.0 && h > 0.0 {
             scene.input_with(mut app, ui.Input.Resize { width: w, height: h }, draw, keep)
+            app.digest.wake()
             app.settle(now, mut asked)
         }
         return .None
@@ -232,6 +267,7 @@ priv fn route(ev: ui.engine.HostEvent, mut app: App, mut scene: ui.Scene<u8>, mu
     }
     if pointer && st.held is .None {
         if st.grip is .None && frame_took(ev, mut app, mut sh, st, now, mut asked) is .Some(wish) { return wish }
+        if st.grip is .None && digest_took(ev, mut app, mut sh, st, now, mut asked) { return .None }
         if layout_took(ev, mut app, mut sh, mut st, now, mut asked) { return .None }
         if is_down(ev) && app.under(st.x, st.y) is .Some(i) {
             let id = app.panes[i].id

@@ -4,7 +4,7 @@ A terminal emulator with a heartbeat, written in [Blood](https://blood-lang.org)
 
 ![A failed command tears the terminal text into red and cyan for a moment](docs/images/glitch.png)
 
-> **Very early.** Pulse runs your shell in panes that tile themselves, in up to nine workspaces. Failed commands glitch and long ones beat, in zsh and bash. The line that brings news to the bottom of the window is not there yet.
+> **Very early.** Pulse runs your shell in panes that tile themselves, in up to nine workspaces. Failed commands glitch and long ones beat, in zsh and bash.
 
 ## The idea
 
@@ -47,6 +47,10 @@ The keys cannot be changed yet. `Alt+B`, `Alt+F`, `Alt+C` and `Alt+Enter` always
 | A command is running | Shows a grey dot |
 
 The bar comes in for a moment to show the news. After that a short red line stays at the top edge. Opening the tab clears it.
+
+![The news strip under a full terminal: make finished, deploy failed, ask has a question](docs/images/digest.png)
+
+The same news slides in along the bottom like a ticker, with the command and how long it ran. Click an item to go to its pane, or press `Alt+J` for the oldest one. The band stops under the pointer, and the cross clears it. The strip takes its room from the panes, so it never covers your prompt, and it is gone when there is no news.
 
 ## The header bar
 

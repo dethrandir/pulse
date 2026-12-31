@@ -15,6 +15,8 @@ pub fn smart(code: i32, mods: vt.KeyMods, has_selection: bool, clipboard_has_tex
     Open
     Close
     Zoom
+    /// To the oldest news.
+    Jump
     Focus(pulse.tiles.Way)
     Move(pulse.tiles.Way)
     /// Workspaces count from 0.
@@ -36,6 +38,7 @@ pub fn command(code: i32, mods: vt.KeyMods, repeat: bool) -> Option<Command> {
         return .Some(if mods.shift { .Send(n) } else { .Go(n) })
     }
     if code == 113 || code == 81 { return .Some(if mods.shift { .Close } else { .Open }) }
+    if (code == 106 || code == 74) && !mods.shift { return .Some(.Jump) }
     if (code == 122 || code == 90) && !mods.shift { return .Some(.Zoom) }
     .None
 }

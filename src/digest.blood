@@ -1,0 +1,239 @@
+/// News from panes out of view, passing by on a thin strip at the bottom like a news ticker.
+/// Each pane has at most one item, its latest. The strip exists only while there is news.
+namespace pulse.digest
+
+pub const STRIP_H: f32 = 22.0
+pub const PT: f32 = 12.0
+const LEAD: f32 = 12.0
+const GAP: f32 = 30.0
+const SIGN_W: f32 = 14.0
+const CLEAR_W: f32 = 30.0
+/// Points in a second, slow enough to read on the way.
+const SPEED: f32 = 140.0
+/// A band wider than the window goes round this often and then rests.
+const ROUNDS: u64 = 3
+const COMMAND_MAX: u64 = 60
+const FRAME_MS: u64 = 16
+
+pub struct Item { pub pane: u64, pub note: pulse.news.Note, pub text: str, priv w: f32, priv x: f32, priv placed: bool = false }
+
+@derive(Copy, Eq, Show) pub enum Hit { None, Strip, Item(u64), Clear }
+
+pub struct Digest {
+    pub items: Vec<Item> = []
+    pub hot: Hit = .None
+    priv last: u64 = 0
+    priv wraps: u64 = 0
+    priv resting: bool = true
+}
+
+pub fn new() -> Digest { Digest {} }
+
+pub fn Digest.any(d: Digest) -> bool { d.items.len() > 0 }
+
+/// The text of an item, such as "2  cargo build  1m 40s". What a program said itself comes instead of a time.
+pub fn words(desk: u64, command: str, ran_ns: u64, said: str, turkish: bool) -> str {
+    let name = short(command)
+    let tail = if said.len() > 0 { short(said) } else { span(ran_ns / 1000000000, turkish) }
+    let out = "${desk + 1}"
+    for part in [name, tail] { if part.len() > 0 { out = "$out  $part" } }
+    out
+}
+
+/// Cuts long text at a character, never inside one.
+priv fn short(s: str) -> str {
+    let out = ""
+    let n = 0u64
+    for c: u32 in s.chars() {
+        if n == COMMAND_MAX { return "$out…" }
+        std.text.push_scalar(mut out, c)
+        n += 1
+    }
+    out
+}
+
+priv fn span(secs: u64, turkish: bool) -> str {
+    let (h, m, s) = if turkish { (" sa", " dk", " sn") } else { ("h", "m", "s") }
+    if secs == 0 { return "" }
+    if secs < 60 { return "$secs$s" }
+    if secs < 3600 { return "${secs / 60}$m ${secs % 60}$s" }
+    "${secs / 3600}$h ${secs / 60 % 60}$m"
+}
+
+/// Adds news at the end of the band. `w` is the width of its text.
+pub fn Digest.add(mut d: Digest, pane: u64, note: pulse.news.Note, move text: str, w: f32) {
+    d.drop(pane)
+    d.items.push(Item { pane, note, text, w: w + SIGN_W, x: 0.0 })
+    d.wraps = 0
+    d.resting = false
+}
+
+/// Forgets a pane, because someone looked at it or it is gone.
+pub fn Digest.drop(mut d: Digest, pane: u64) {
+    for i in 0..d.items.len() {
+        if d.items[i].pane != pane { continue }
+        let _ = d.items.try_remove(i)
+        d.resting = false
+        break
+    }
+    if d.items.len() == 0 { d.resting = true; d.hot = .None }
+}
+
+pub fn Digest.clear(mut d: Digest) {
+    d.items = []
+    d.resting = true
+    d.hot = .None
+}
+
+priv fn room(w: f32) -> f32 { std.num.max(w - CLEAR_W, 0.0) }
+
+/// Moves the band. True means it must be drawn. It holds still under the pointer.
+pub fn Digest.step(mut d: Digest, w: f32, now: u64) -> bool {
+    let ms = std.num.min((now - std.num.min(now, d.last)) / 1000000, 50)
+    if d.resting { d.last = now; return false }
+    let long = LEAD
+    let edge = room(w)
+    // New items queue up beyond the right edge, or behind the last one.
+    for it in mut d.items {
+        if !it.placed { it.x = std.num.max(edge, long); it.placed = true }
+        long = std.num.max(long, it.x + it.w + GAP)
+    }
+    if d.hot != .None { d.last = now; return true }
+    if ms == 0 { return false }
+    d.last = now
+    let by = SPEED * ms.to_f32() / 1000.0
+    let whole = LEAD
+    for it in d.items { whole += it.w + GAP }
+    if whole - GAP <= edge {
+        let slot = LEAD
+        let still = true
+        for it in mut d.items {
+            it.x = if it.x > slot { std.num.max(slot, it.x - by) } else { slot }
+            if it.x != slot { still = false }
+            slot += it.w + GAP
+        }
+        d.resting = still
+        return true
+    }
+    let end: f32 = edge
+    let home = false
+    for it in mut d.items {
+        let before = it.x
+        it.x -= by
+        if before > LEAD && it.x <= LEAD { home = true }
+        if it.x + it.w >= 0.0 { end = std.num.max(end, it.x + it.w + GAP) }
+    }
+    for it in mut d.items {
+        if it.x + it.w >= 0.0 { continue }
+        it.x = end
+        end += it.w + GAP
+        d.wraps += 1
+    }
+    if home && d.wraps >= ROUNDS * d.items.len() { d.resting = true }
+    true
+}
+
+pub fn Digest.due(d: Digest) -> Option<u64> { if d.resting || d.hot != .None { .None } else { .Some(FRAME_MS) } }
+
+/// A wider or narrower window needs the band to find its places again.
+pub fn Digest.wake(mut d: Digest) { if d.any() { d.resting = false; d.wraps = 0 } }
+
+/// What is under the pointer.
+pub fn Digest.at(d: Digest, x: f32, y: f32, w: f32, h: f32) -> Hit {
+    if !d.any() || y < h - STRIP_H || y >= h || x < 0.0 || x >= w { return .None }
+    if x >= room(w) { return .Clear }
+    for i in 0..d.items.len() { if x >= d.items[i].x - GAP / 2.0 && x < d.items[i].x + d.items[i].w + GAP / 2.0 { return .Item(i) } }
+    .Strip
+}
+
+pub fn draw<Msg>(d: Digest, w: f32, h: f32, mut v: ui.View<Msg>) {
+    if !d.any() { return }
+    let font = ui.Font.sized(PT, ui.FACE_MEDIUM)
+    let strip = v.style(ui.Style { clip_children: true, bg: .Some(ui.Color.from_rgb(0x000000, 1.0)) })
+    let line = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(pulse.theme.BLOOD, 0.4)) })
+    v.col("digest", ui.Box { h: .Fill, pad: ui.Insets { left: 0.0, top: h - STRIP_H, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.rect("line", ui.Box { style: line, h: .Fixed { pt: 1.0 } })
+        v.row("strip", ui.Box { style: strip, h: .Fixed { pt: STRIP_H - 1.0 } }) { mut v =>
+            v.stack("band", ui.Box { style: strip, w: .Fixed { pt: room(w) }, h: .Fill }) { mut v =>
+                for i in 0..d.items.len() {
+                    let it = d.items[i]
+                    if it.x >= room(w) || it.x + it.w < 0.0 { continue }
+                    let ink: u32 = if d.hot == .Item(i) { 0xFFFFFF } else { 0xB8B8B8 }
+                    let (sign, hex): (str, u32) = match it.note { .Failed => ("!", 0xFF3347), .Asks => ("?", 0xFFFFFF), _ => ("✓", 0xFF5A68) }
+                    let _ = v.paint_text(sign, ui.PaintText { at: ui.Rect.new(it.x, 2.0, SIGN_W, 16.0), color: ui.Color.from_rgb(hex, 1.0), font })
+                    let _ = v.paint_text(it.text, ui.PaintText { at: ui.Rect.new(it.x + SIGN_W, 2.0, it.w + 20.0, 16.0), color: ui.Color.from_rgb(ink, 1.0), font })
+                }
+            }
+            v.canvas("clear", ui.Size { w: CLEAR_W, h: STRIP_H - 1.0 }, |mut c, _| {
+                let ink = ui.canvas.StrokeStyle { width: 1.2, ink: ui.Color.from_rgb(if d.hot == .Clear { 0xFFFFFF } else { 0x8A8A8A }, 1.0) }
+                let (x, y) = (CLEAR_W / 2.0, STRIP_H / 2.0 - 1.0)
+                c.line(ui.canvas.Pt.new(x - 3.5, y - 3.5), ui.canvas.Pt.new(x + 3.5, y + 3.5), ink)
+                c.line(ui.canvas.Pt.new(x - 3.5, y + 3.5), ui.canvas.Pt.new(x + 3.5, y - 3.5), ink)
+            })
+        }
+    }
+}
+
+const MS: u64 = 1000000
+
+priv fn run(mut d: Digest, w: f32, from: u64, ms: u64) -> u64 {
+    let t = from
+    while t < from + ms * MS { t += 16 * MS; let _ = d.step(w, t) }
+    t
+}
+
+test "a short band slides in from the right, stops and then draws nothing" {
+    let d = new()
+    d.add(1, .Done, "1  make  12s", 80.0)
+    let _ = d.step(600.0, MS)
+    assert d.items[0].x > 569.0 && d.items[0].x <= 570.0
+    let t = run(mut d, 600.0, MS, 1000)
+    assert d.items[0].x < 450.0 && d.items[0].x > 400.0
+    t = run(mut d, 600.0, t, 6000)
+    assert d.items[0].x == LEAD && d.due() is .None && !d.step(600.0, t + MS)
+}
+
+test "later news waits behind the band and moves up when the first is seen" {
+    let d = new()
+    d.add(1, .Done, "a", 80.0)
+    d.add(2, .Failed, "b", 50.0)
+    let t = run(mut d, 600.0, 0, 9000)
+    assert d.items[1].x == LEAD + 80.0 + SIGN_W + GAP
+    d.drop(1)
+    let _ = run(mut d, 600.0, t, 3000)
+    assert d.items[0].pane == 2 && d.items[0].x == LEAD
+    d.drop(2)
+    assert !d.any() && d.due() is .None
+}
+
+test "a long band goes round and comes to rest" {
+    let d = new()
+    for i in 0u64..5 { d.add(i, .Done, "x", 200.0) }
+    let t = run(mut d, 600.0, 0, 10000)
+    assert d.due() is .Some(_)
+    let _ = run(mut d, 600.0, t, 60000)
+    assert d.due() is .None
+}
+
+test "the band holds still under the pointer, and an item can be hit" {
+    let d = new()
+    d.add(7, .Asks, "a", 80.0)
+    let t = run(mut d, 600.0, 0, 1000)
+    let x = d.items[0].x
+    d.hot = d.at(x + 5.0, 590.0, 600.0, 600.0)
+    assert d.hot == .Item(0) && d.due() is .None
+    let _ = run(mut d, 600.0, t, 500)
+    assert d.items[0].x == x
+    assert d.at(595.0, 590.0, 600.0, 600.0) == .Clear
+    assert d.at(x, 500.0, 600.0, 600.0) == .None
+}
+
+test "each pane has one item, and its text says where, what and how long" {
+    let d = new()
+    d.add(1, .Done, "a", 10.0)
+    d.add(1, .Failed, "b", 10.0)
+    assert d.items.len() == 1 && d.items[0].note == .Failed
+    assert words(1, "cargo build", 100 * 1000 * MS, "", false) == "2  cargo build  1m 40s"
+    assert words(0, "make", 12 * 1000 * MS, "", true) == "1  make  12 sn"
+    assert words(0, "", 0, "cevap?", true) == "1  cevap?"
+}

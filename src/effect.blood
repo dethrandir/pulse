@@ -6,12 +6,15 @@ const GAP_NS: u64 = 1000000000
 
 @derive(Copy, Eq, Show) pub enum Kind { None, Glitch, Beat }
 
-@derive(Copy) pub struct Effect {
+pub struct Effect {
     pub kind: Kind = .None
     pub ms: u64 = 0
     /// The command's block, from its prompt line up to the line after its output.
     pub first: u64 = 0
     pub last: u64 = 0
+    /// The last command and how long it ran.
+    pub command: str = ""
+    pub ran: u64 = 0
     priv since: u64 = 0
     priv running: Option<u64> = .None
     priv seen: u64 = 0
@@ -52,9 +55,11 @@ priv fn command_text(t: vt.Terminal, input: Option<vt.PromptMark>) -> str {
     let out = ""
     for c in mark.col..t.size().cols {
         let cp = t.cell(mark.abs_row - top, c).codepoint()
+        // A wide gap separates the command from a prompt on the right.
+        if out.ends_with("    ") && out.trim().len() > 0 { break }
         if cp == 0 { std.text.push_byte(mut out, 32) } else if cp < 128 { std.text.push_byte(mut out, cp.to_u8()) }
     }
-    out
+    out.trim().clone()
 }
 
 /// Reads the marks after new output. A command that ended may start an effect.
@@ -66,11 +71,18 @@ pub fn Effect.observe(mut e: Effect, t: vt.Terminal, now: u64) {
         e.seen = seq
         e.running = .None
         let from = match m.input { .Some(i) => i.abs_row, .None => match m.start { .Some((_, r)) => r, .None => row } }
-        e.finish(code, pulse.shell.is_quiet(command_text(t, m.input)), ran, now)
+        // Its first line may have left the screen by now. Then the text from its start counts.
+        let text = command_text(t, m.input)
+        if text.len() > 0 { e.command = text }
+        e.ran = ran
+        e.finish(code, pulse.shell.is_quiet(e.command), ran, now)
         e.first = from
         e.last = if row > from { row } else { from + 1 }
     }
-    if m.start is .Some((seq, _)) && seq > e.seen && e.running is .None { e.running = .Some(now) }
+    if m.start is .Some((seq, _)) && seq > e.seen && e.running is .None {
+        e.running = .Some(now)
+        e.command = command_text(t, m.input)
+    }
 }
 
 /// A failure glitches at most once a second. A long success beats.

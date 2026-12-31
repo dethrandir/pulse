@@ -47,9 +47,11 @@ Her hareketin tek anlamı var; süs için kullanılmaz. [Ö]
 ## 4. Digest
 - Bakılmayan olaylar tek listede toplanır: sekme, komut, süre, sonuç. [K: kanal; Ö: içerik]
 - Pencerenin altında ince bir şeritte haber bandı gibi kayarak geçer. [K]
-- Olay yokken şerit görünmez. Kısa metin kaymaz, fare üstüne gelince bant durur, "hareketi azalt" açıkken kaymadan sırayla gösterilir. [Ö]
-- Pencereye dönünce şeritte önce özet geçer: "3 iş bitti, 1'i hata verdi". Tıklayınca liste açılır, satır ilgili panele götürür. [Ö]
+- Olay yokken şerit görünmez. Olay gelince paneller 22 puan kısalır, böylece şerit prompt'u örtmez. [Ö]
+- Her panelin en fazla bir haberi olur, en yenisi. Haber sağdan kayarak girer ve soldaki yerinde durur. Sığmayan bant üç tur döner, sonra durur. Fare üstüne gelince bekler. [Ö]
+- Habere tıklamak veya Alt+J (en eski haber) o panele götürür. Sağdaki çarpı hepsini siler. [Ö]
 - Bakılan olay kendiliğinden düşer. [Ö]
+- Sonra: pencereye dönünce kısa özet, "hareketi azalt" seçeneği. [Ö]
 - Pencere odakta değilken isteğe bağlı masaüstü bildirimi. [Ö]
 
 ## 5. Klavye ve fare
@@ -84,6 +86,7 @@ Aşağıdaki tuşlar öneridir ve hepsi değiştirilebilir: [Ö]
 | Alt+1-9 | Çalışma alanına geç |
 | Alt+Shift+1-9 | Paneli o alana gönder |
 | Alt+Z | Paneli büyüt veya geri al |
+| Alt+J | En eski habere git |
 | Alt+sol/sağ sürükle | Paneli taşı / boyutlandır |
 
 Şu an böyle çalışır: [Ö]
