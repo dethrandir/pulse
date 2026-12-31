@@ -9,6 +9,8 @@ const POLL: u64 = 1
 
 extern service GpuSys {
     fn gpu(host: u64, op: u64) -> u64 = "blood_linux_gpu"
+    fn refresh(host: u64) -> u64 = "blood_linux_refresh"
+    fn pending(host: u64) -> u64 = "blood_linux_pending"
 }
 
 @derive(Copy)
@@ -18,6 +20,12 @@ pub enum State { Wait, Ready, Failed }
 pub fn defer() needs { GpuSys } { let _ = GpuSys.gpu(0, DEFER) }
 
 pub fn poll(host: u64) -> State needs { GpuSys } { state(GpuSys.gpu(host, POLL)) }
+
+/// The refresh rate in mHz of the display the window is on, 0 when the compositor does not say.
+pub fn refresh(host: u64) -> u64 needs { GpuSys } { GpuSys.refresh(host) }
+
+/// Whether the compositor has yet to take the last frame, so that presenting now would wait for it.
+pub fn busy(host: u64) -> bool needs { GpuSys } { GpuSys.pending(host) != 0 }
 
 priv fn state(code: u64) -> State {
     match code {

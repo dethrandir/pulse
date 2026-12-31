@@ -14,7 +14,6 @@ const SPEED: f32 = 140.0
 const ROUNDS: u64 = 3
 const COMMAND_MAX: u64 = 60
 const SAID_MAX: u64 = 140
-const FRAME_MS: u64 = 16
 const TURN_NS: u64 = 5000000000
 /// Where an item waits for its turn.
 const AWAY: f32 = -100000.0
@@ -163,7 +162,8 @@ priv fn Digest.turn(mut d: Digest, w: f32, now: u64) -> bool {
 /// Moves the band. True means it must be drawn. It holds still under the pointer.
 pub fn Digest.step(mut d: Digest, w: f32, now: u64) -> bool {
     if d.calm { return d.turn(w, now) }
-    let ms = std.num.min((now - std.num.min(now, d.last)) / 1000000, 50)
+    // In nanoseconds: whole milliseconds would slow the band down at a high refresh rate.
+    let ns = std.num.min(now - std.num.min(now, d.last), 50000000)
     if d.resting { d.last = now; return false }
     let long = LEAD
     let edge = room(w)
@@ -173,9 +173,9 @@ pub fn Digest.step(mut d: Digest, w: f32, now: u64) -> bool {
         long = std.num.max(long, it.x + it.w + GAP)
     }
     if d.hot != .None { d.last = now; return true }
-    if ms == 0 { return false }
+    if ns < 1000000 { return false }
     d.last = now
-    let by = SPEED * ms.to_f32() / 1000.0
+    let by = SPEED * ns.to_f32() / 1000000000.0
     let whole = LEAD
     for it in d.items { whole += it.w + GAP }
     if whole - GAP <= edge {
@@ -207,7 +207,7 @@ pub fn Digest.step(mut d: Digest, w: f32, now: u64) -> bool {
     true
 }
 
-pub fn Digest.due(d: Digest) -> Option<u64> { if d.resting || d.calm || d.hot != .None { .None } else { .Some(FRAME_MS) } }
+pub fn Digest.due(d: Digest, step_ms: u64) -> Option<u64> { if d.resting || d.calm || d.hot != .None { .None } else { .Some(step_ms) } }
 
 /// A wider or narrower window needs the band to find its places again.
 pub fn Digest.wake(mut d: Digest) { if d.any() { d.resting = false
@@ -265,7 +265,7 @@ test "a short band slides in from the right, stops and then draws nothing" {
     let t = run(mut d, 600.0, MS, 1000)
     assert d.items[0].x < 450.0 && d.items[0].x > 400.0
     t = run(mut d, 600.0, t, 6000)
-    assert d.items[0].x == LEAD && d.due() is .None && !d.step(600.0, t + MS)
+    assert d.items[0].x == LEAD && d.due(16) is .None && !d.step(600.0, t + MS)
 }
 
 test "later news waits behind the band and moves up when the first is seen" {
@@ -278,16 +278,16 @@ test "later news waits behind the band and moves up when the first is seen" {
     let _ = run(mut d, 600.0, t, 3000)
     assert d.items[0].pane == 2 && d.items[0].x == LEAD
     d.drop(2)
-    assert !d.any() && d.due() is .None
+    assert !d.any() && d.due(16) is .None
 }
 
 test "a long band goes round and comes to rest" {
     let d = new()
     for i in 0u64..5 { d.add(i, .Done, "x", 200.0) }
     let t = run(mut d, 600.0, 0, 10000)
-    assert d.due() is .Some(_)
+    assert d.due(16) is .Some(_)
     let _ = run(mut d, 600.0, t, 60000)
-    assert d.due() is .None
+    assert d.due(16) is .None
 }
 
 test "the band holds still under the pointer, and an item can be hit" {
@@ -296,7 +296,7 @@ test "the band holds still under the pointer, and an item can be hit" {
     let t = run(mut d, 600.0, 0, 1000)
     let x = d.items[0].x
     d.hot = d.at(x + 5.0, 590.0, 600.0, 600.0)
-    assert d.hot == .Item(0) && d.due() is .None
+    assert d.hot == .Item(0) && d.due(16) is .None
     let _ = run(mut d, 600.0, t, 500)
     assert d.items[0].x == x
     assert d.at(595.0, 590.0, 600.0, 600.0) == .Clear
@@ -341,4 +341,21 @@ test "without motion news is in place at once, and what does not fit takes turns
     assert d.items[2].x == LEAD && d.items[0].x == AWAY
     for i in 2..12 { let _ = d.step(400.0, 5 + TURN_NS * i) }
     assert d.resting && d.items[0].x == LEAD
+}
+
+test "the band moves as far in a second at any refresh rate" {
+    let spots: Vec<f32> = []
+    for span in [16666666u64, 5000000, 4166666] {
+        let d = new()
+        let _ = d.add_loose(0, "one", 500.0)
+        let _ = d.add_loose(0, "two", 500.0)
+        let t = 1000000000u64
+        let _ = d.step(600.0, t)
+        while t < 2000000000 {
+            t = std.num.min(t + span, 2000000000)
+            let _ = d.step(600.0, t)
+        }
+        spots.push(d.items[1].x)
+    }
+    assert std.f32.abs(spots[0] - spots[1]) < 1.0 && std.f32.abs(spots[0] - spots[2]) < 1.0
 }

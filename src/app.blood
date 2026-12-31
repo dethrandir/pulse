@@ -43,6 +43,8 @@ struct App {
     /// The user's own effects, and what is wrong with the settings file.
     book: pulse.book.Book = pulse.book.Book {}
     said: Vec<str> = []
+    /// Frames are counted and told on standard error.
+    meter: bool = false
     /// Tests run effects slower than real.
     slow: f32 = 1.0
 }

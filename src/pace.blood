@@ -1,11 +1,14 @@
-/// How often the window is drawn while output pours in.
+/// How often the window is drawn: as often as its display refreshes, or as `max_fps` allows.
 ///
 /// Presenting waits for the display's next refresh. Doing that after every read left the program
 /// inside the terminal waiting too, so during much output the reading goes on between frames.
 namespace pulse.pace
 
-/// Just under a refresh at 60 Hz, so the wait that is left when a frame is presented is short.
-const FRAME_NS: u64 = 15000000
+/// For a compositor that does not say how fast its display is.
+const UNSAID_MHZ: u64 = 60000
+/// The next frame may be drawn this long before a refresh is over, so the wait that is left when
+/// it is presented is short and the frame is not late for the refresh.
+const SLACK_NS: u64 = 2000000
 /// Less output than this per frame, such as typing and its echo, is drawn at once.
 const BULK: u64 = 8192
 
@@ -15,49 +18,130 @@ pub struct Pace {
     /// Bytes read since the last frame, and between the two before it.
     priv since: u64 = 0
     priv before: u64 = 0
+    /// A key, a click or a turn of the wheel since the last frame.
+    priv touched: bool = false
+    /// Nanoseconds from one frame to the next.
+    priv span: u64 = 16666666
+    /// `max_fps` holds the window below its display.
+    priv capped: bool = false
 }
+
+/// Takes the display's refresh rate in mHz and the most frames a second the user wants, 0 for no limit.
+pub fn Pace.follow(mut p: Pace, display_mhz: u64, max_fps: u64) {
+    let mhz = if display_mhz == 0 { UNSAID_MHZ } else { display_mhz }
+    let most = max_fps * 1000
+    p.capped = max_fps > 0 && most < mhz
+    p.span = 1000000000000 / (if p.capped { most } else { mhz })
+}
+
+/// Whole milliseconds from one frame to the next, for the waits of things that move.
+pub fn Pace.step_ms(p: Pace) -> u64 { std.num.max(p.span / 1000000, 1) }
 
 pub fn Pace.took(mut p: Pace, bytes: u64) { p.since += bytes }
 
+pub fn Pace.touched(mut p: Pace) { p.touched = true }
+
 /// Milliseconds the next frame still has to wait, or nothing when it may be drawn now.
 pub fn Pace.hold(p: Pace, now: u64) -> Option<u64> {
-    if p.since + p.before < BULK { return .None }
-    let due = p.at + FRAME_NS
+    let flood = p.since + p.before >= BULK
+    // Under `max_fps` only an answer to the user is drawn early, not what moves by itself.
+    let answer = p.touched || (p.since > 0 && p.since < BULK)
+    if !flood && (!p.capped || answer) { return .None }
+    // A cap is kept in full: there is no refresh to be late for.
+    let slack = if p.capped { 0 } else { std.num.min(p.span, std.num.max(p.span / 10, SLACK_NS)) }
+    let due = p.at + p.span - slack
     if now >= due { .None } else { .Some((due - now + 999999) / 1000000) }
 }
 
 pub fn Pace.shown(mut p: Pace, now: u64) {
-    p.at = now
+    // Under a cap a frame counts from when it was due, so that waking late does not slow the rate.
+    let due = p.at + p.span
+    p.at = if p.capped && now >= due && now - due < p.span { due } else { now }
     p.before = p.since
     p.since = 0
+    p.touched = false
 }
+
+priv fn at(display_mhz: u64, max_fps: u64) -> Pace {
+    let p = Pace {}
+    p.follow(display_mhz, max_fps)
+    p
+}
+
+priv const T: u64 = 1000000000
 
 test "typing is never held back" {
-    let p = Pace {}
-    p.shown(1000000000)
-    p.took(40)
-    assert p.hold(1000000001) == .None
+    for p in [at(60000, 0), at(200060, 0), at(200060, 30)] {
+        let p = p
+        p.shown(T)
+        p.took(40)
+        assert p.hold(T + 1) == .None
+    }
 }
 
-test "much output is drawn once per refresh" {
-    let p = Pace {}
+test "much output is drawn once per refresh of the display" {
+    let p = at(60000, 0)
     p.took(100000)
-    assert p.hold(1000000000) == .None
-    p.shown(1000000000)
+    assert p.hold(T) == .None
+    p.shown(T)
     p.took(100)
-    assert p.hold(1001000000) == .Some(14)
-    assert p.hold(1014999999) == .Some(1)
-    assert p.hold(1015000000) == .None
+    assert p.hold(T + 1000000) == .Some(14)
+    assert p.hold(T + 14666666) == .None
+    let fast = at(200000, 0)
+    fast.took(100000)
+    fast.shown(T)
+    assert fast.hold(T + 100000) == .Some(3)
+    assert fast.hold(T + 3000000) == .None
 }
 
 test "after the flood the next echo waits no longer than a frame, then nothing does" {
-    let p = Pace {}
+    let p = at(60000, 0)
     p.took(100000)
-    p.shown(1000000000)
-    assert p.hold(1001000000) is .Some(_)
-    p.shown(1015000000)
+    p.shown(T)
+    assert p.hold(T + 1000000) is .Some(_)
+    p.shown(T + 15000000)
     p.took(10)
-    assert p.hold(1016000000) == .None
+    assert p.hold(T + 16000000) == .None
 }
 
-pub fn new() -> Pace { Pace {} }
+test "max_fps holds what moves by itself, and not what answers a key" {
+    let p = at(200000, 50)
+    assert p.step_ms() == 20
+    p.shown(T)
+    assert p.hold(T + 5000000) == .Some(15)
+    assert p.hold(T + 20000000) == .None
+    p.touched()
+    assert p.hold(T + 5000000) == .None
+    p.shown(T + 5000000)
+    assert p.hold(T + 6000000) is .Some(_)
+    assert p.hold(T + 25000000) == .None
+}
+
+test "frames drawn a little late still come at the capped rate" {
+    let p = at(200000, 50)
+    p.shown(T)
+    let now = T
+    for _ in 0..50 {
+        while p.hold(now) is .Some(ms) { now += ms * 1000000 }
+        now += 700000
+        p.shown(now)
+    }
+    assert now - T >= 1000000000 && now - T <= 1002000000
+}
+
+test "max_fps above the display, or none, follows the display" {
+    for p in [at(60000, 0), at(60000, 144), at(60000, 60), at(0, 0)] {
+        assert p.step_ms() == 16 && !p.capped
+        let p = p
+        p.shown(T)
+        assert p.hold(T + 1) == .None
+    }
+    assert at(200060, 0).step_ms() == 4
+    assert at(200060, 144).step_ms() == 6
+}
+
+pub fn new() -> Pace {
+    let p = Pace {}
+    p.follow(0, 0)
+    p
+}

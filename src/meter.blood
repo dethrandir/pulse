@@ -1,0 +1,42 @@
+/// A counter of the frames drawn, for `PULSE_FRAMES=1`. It never wakes the window: a line comes with
+/// the first frame after each second.
+namespace pulse.meter
+
+const SPAN_NS: u64 = 1000000000
+
+@derive(Copy)
+pub struct Meter {
+    pub on: bool = false
+    priv from: u64 = 0
+    priv drawn: u64 = 0
+}
+
+/// Counts a frame. Gives the line to print when a second has passed since the count began.
+pub fn Meter.frame(mut m: Meter, now: u64, hz: u64) -> Option<str> {
+    if !m.on { return .None }
+    if m.from == 0 { m.from = now }
+    let span = now - std.num.min(now, m.from)
+    if span < SPAN_NS {
+        m.drawn += 1
+        return .None
+    }
+    let ms = span / 1000000
+    let line = "frames ${m.drawn} in $ms ms, display ${hz / 1000} Hz"
+    m.from = now
+    m.drawn = 1
+    .Some(line)
+}
+
+test "a line per second tells how many frames were drawn" {
+    let m = Meter { on: true }
+    for i in 0..200u64 { assert m.frame(5000000 * (i + 1), 200000) == .None }
+    assert m.frame(1005000000, 200000) == .Some("frames 200 in 1000 ms, display 200 Hz")
+}
+
+test "off, it counts nothing" {
+    let m = Meter {}
+    assert m.frame(1, 0) == .None
+    assert m.frame(3000000000, 0) == .None
+}
+
+pub fn new(on: bool) -> Meter { Meter { on } }

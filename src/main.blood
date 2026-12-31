@@ -7,7 +7,7 @@ const EVENTS: u64 = 256
 const FALLBACK_MS: u64 = 250
 /// The longest sleep of a window that has nothing to do.
 const REST_MS: u64 = 60000
-const FLOOD: u64 = 1048576
+const FLOOD: u64 = 262144
 
 /// `--shot FILE` renders without a window and exits. `--bar` keeps the header bar in view. `--type TEXT` runs a line in the shell first.
 struct Options { shot: Option<str> = .None, typed: Option<str> = .None, bar: bool = false }
@@ -37,6 +37,8 @@ priv fn slow_of(text: str) -> f32 {
     }
     std.num.min(std.num.max(n, 1), 100).to_f32()
 }
+
+priv fn tell_frames(line: str) needs { std.os.Libc } { try { std.os.print("$line\n")?; true } catch { std.os.Errno { .. } => false }; () }
 
 priv fn keep(mut _app: App, move _msg: u8, move cmds: ui.Cmds<u8>) -> ui.Cmds<u8> { cmds }
 
@@ -320,6 +322,7 @@ priv fn run(opts: Options) -> u8
     app.book.dir = "${file.path[0..file.path.len() - "/pulse.toml".len()]}/effects"
     open_book(pulse.settings.Settings {}, mut app)
     app.settle_motion()
+    app.meter = std.sys.Env.var("PULSE_FRAMES") is .Some(_)
     app.slow = slow_of(std.sys.Env.var("PULSE_EFFECT_SLOW") ?? "")
     // Asked for while hidden, so the compositor's own title bar never appears.
     app.frame.claim(sh.host_handle())
@@ -362,6 +365,7 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
     let pace = pulse.pace.new()
     let eye = pulse.watch.open(sh, started)
     let typed = false
+    let meter = pulse.meter.new(app.meter)
     let open = true
     // A picture without a window has its GPU from the start.
     let drawable = opts.shot is .Some(_)
@@ -436,7 +440,12 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
         if app.digest.step(app.frame.w, now) { app.dirty = true }
         if app.menu.step(now) { app.dirty = true }
         // While output pours in, reading goes on until the next frame is due.
+        let mhz = pulse.gpu.refresh(sh.host_handle())
+        pace.follow(mhz, app.set.max_fps)
         let hold = if opts.shot is .None { pace.hold(std.sys.Clock.now()) } else { Option<u64>.None }
+        // In a flood, a frame the display cannot take yet would only stop the reading. Its turn
+        // wakes the window.
+        if hold is .None && flooded && pulse.gpu.busy(sh.host_handle()) { hold = .Some(1) }
         let moving = app.menu.unrolling()
         let shot_now = false
         if pulse.ghost.advance(mut app.gone, now) {
@@ -465,6 +474,7 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
             let _ = if opts.shot is .Some(_) { sh.present_offscreen(mut scene, kind, false) } else { sh.present(mut scene, kind, scene.wants_frame()) }
             // Counted from here, after the wait for the display.
             pace.shown(std.sys.Clock.now())
+            if meter.frame(std.sys.Clock.now(), mhz) is .Some(line) { tell_frames(line) }
             for p in mut app.panes { if p.shown { p.state.mark_presented() } }
             if std.mem.replace(mut app.ask, .None) is .Some(q) {
                 q.seen = true
@@ -478,7 +488,8 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
         }
         // With nothing that goes by the clock, only news wakes the window.
         let idle = if restless || opts.typed is .Some(_) || opts.shot is .Some(_) || sh.has_pending_submit() || app.timed() || shells.leaving.len() > 0 || api.waiting() { FALLBACK_MS } else { REST_MS }
-        let wait = if flooded { 0 } else if moving { 8 } else { std.num.min(app.digest.due() ?? idle, app.frame.due(now) ?? idle) }
+        let step = pace.step_ms()
+        let wait = if flooded { 0 } else if moving { step } else { std.num.min(app.digest.due(step) ?? idle, app.frame.due(now, step) ?? idle) }
         if hold is .Some(ms) { wait = std.num.min(wait, ms) }
         if !drawable { wait = std.num.min(wait, 2) }
         for i in 0..app.panes.len() {
@@ -493,6 +504,7 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
         for i in 0..n {
             let ev = evs.get(i)
             if ev.kind == pulse.pane.event_kind() || ev.kind == pulse.api.event_kind() { continue }
+            if ev.kind != ui.engine.EV_MOVE { pace.touched() }
             let wish = handle(ev, mut app, mut scene, mut sh, mut tracker, mut st, at, mut asked)
             perform(mut asked, mut app, mut shells, sh, at)
             match wish {
