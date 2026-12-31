@@ -16,6 +16,9 @@ pub struct Pane {
     /// What happened here while nobody was looking.
     pub note: pulse.news.Note = .None
     pub noted: u64 = 0
+    /// What the program itself reported: at work, or waiting for an answer.
+    pub works: bool = false
+    pub waits: bool = false
     /// Whether the terminal was told that it has the keyboard.
     pub lit: Option<bool> = .None
 }
@@ -31,6 +34,8 @@ pub fn Pane.tell(mut p: Pane, note: pulse.news.Note, now: u64) -> bool {
     true
 }
 
+pub fn Pane.play(mut p: Pane, failed: bool, now: u64) { p.effect.play(p.state.term, failed, now) }
+
 pub fn event_kind() -> u32 { WAKE }
 
 /// How every pane looks and what it runs.
@@ -41,6 +46,8 @@ pub struct Kit {
     pub program: str
     pub home: str
     pub start: pulse.shell.Launch
+    /// The window's socket, or nothing.
+    pub socket: str = ""
 }
 
 pub fn blank(id: u64, kit: Kit, at: ui.Rect) -> Pane {
@@ -61,16 +68,21 @@ pub fn connect(id: u64, kit: Kit, at: ui.Rect, cwd: str, sh: ui.Window) -> Line
     needs { ui.WindowHost, pty.PtySys, std.os.Libc } fails { std.sys.IoError }
 {
     let size = kit.cell.grid_for(at.w, at.h)
-    let first: Option<ui.terminal.LocalSession> = try { Option<ui.terminal.LocalSession>.Some(spawn(kit, cwd, size)?) } catch { std.sys.IoError { .. } => .None }
-    let shell = match move first { .Some(s) => s, .None => spawn(kit, kit.home, size)? }
+    let first: Option<ui.terminal.LocalSession> = try { Option<ui.terminal.LocalSession>.Some(spawn(id, kit, cwd, size)?) } catch { std.sys.IoError { .. } => .None }
+    let shell = match move first { .Some(s) => s, .None => spawn(id, kit, kit.home, size)? }
     let wake: Option<ui.FdWake> = match shell.wait_handle().as_raw_fd() { .Some(fd) => sh.watch_fd(fd, WAKE), .None => .None }
     Line { id, shell, wake }
 }
 
-priv fn spawn(kit: Kit, cwd: str, size: vt.GridSize) -> ui.terminal.LocalSession
+priv fn spawn(id: u64, kit: Kit, cwd: str, size: vt.GridSize) -> ui.terminal.LocalSession
     needs { pty.PtySys, std.os.Libc } fails { std.sys.IoError }
 {
-    ui.terminal.LocalSession.spawn_with_env(kit.program, kit.start.args.view_of(), cwd, size, kit.start.env.view_of())?
+    let env = kit.start.env.clone()
+    if kit.socket.len() > 0 {
+        env.push(("PULSE_SOCKET", kit.socket.clone()))
+        env.push(("PULSE_PANE", "$id"))
+    }
+    ui.terminal.LocalSession.spawn_with_env(kit.program, kit.start.args.view_of(), cwd, size, env.view_of())?
 }
 
 /// Closes a shell without holding up the window: one that ignores the hangup can take two seconds.
@@ -109,7 +121,12 @@ pub fn read(mut p: Pane, mut line: Line, mut rx: std.bytes.Bytes, most: u64, now
         got += n
     }
     if line.wake is .Some(w) { let _ = w.rearm() }
-    if got > 0 { p.effect.observe(p.state.term, now) }
+    if got > 0 {
+        let busy = p.effect.busy()
+        p.effect.observe(p.state.term, now)
+        // The program that reported it has ended.
+        if busy && !p.effect.busy() { p.works = false; p.waits = false }
+    }
     got
 }
 

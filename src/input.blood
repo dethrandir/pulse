@@ -160,6 +160,13 @@ priv fn visit(id: u64, mut app: App, now: u64, mut asked: Vec<Asked>) {
     app.settle(now, mut asked)
 }
 
+/// Follows a piece of news to its pane and takes it off the band.
+priv fn follow(i: u64, mut app: App, now: u64, mut asked: Vec<Asked>) {
+    let (id, pane) = (app.digest.items[i].id, app.digest.items[i].pane)
+    app.digest.drop(id)
+    if app.index(pane) is .Some(_) { visit(pane, mut app, now, mut asked) } else { app.settle(now, mut asked) }
+}
+
 /// The strip at the bottom: a click on news leads to its pane, and the cross clears everything.
 priv fn digest_took(ev: ui.engine.HostEvent, mut app: App, mut sh: ui.Window, st: Hand, now: u64, mut asked: Vec<Asked>) -> bool
     needs { ui.WindowHost }
@@ -169,7 +176,7 @@ priv fn digest_took(ev: ui.engine.HostEvent, mut app: App, mut sh: ui.Window, st
     if hit == .None { return false }
     let _ = sh.set_cursor(if hit == .Strip { .Default } else { .Pointer })
     if is_down(ev) && ui.engine.button_from_mods(ev.mods) is .Left {
-        if hit is .Item(i) { visit(app.digest.items[i].pane, mut app, now, mut asked) }
+        if hit is .Item(i) { follow(i, mut app, now, mut asked) }
         if hit == .Clear {
             app.digest.clear()
             for p in mut app.panes { p.note = .None }
@@ -187,7 +194,7 @@ priv fn command_took(c: pulse.keys.Command, mut app: App, now: u64, mut asked: V
         .Close => return .Some(.Close)
         .Jump => {
             if !app.digest.any() { return .None }
-            visit(app.digest.items[0].pane, mut app, now, mut asked)
+            follow(0, mut app, now, mut asked)
             return .Some(.None)
         }
         .Go(n) => return .Some(go(n, mut app, now, mut asked))

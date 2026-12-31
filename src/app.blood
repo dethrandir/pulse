@@ -18,6 +18,9 @@ struct App {
     next: u64 = 1
     /// Whether the window itself has the keyboard.
     awake: bool = true
+    /// What listeners have not heard yet.
+    events: Vec<pulse.api.Event> = []
+    window: u64 = 0
     /// The pane that an Alt+drag would trade places with.
     target: Option<u64> = .None
     dirty: bool = true
@@ -54,10 +57,18 @@ fn App.under(app: App, x: f32, y: f32) -> Option<u64> {
     .None
 }
 
+/// Puts an event in the outbox for whoever listens on the socket.
+fn App.tell(mut app: App, event: str, pane: u64, text: str, ms: u64) {
+    if app.events.len() >= 256 { return }
+    let workspace = if pane == 0 { 0 } else { app.desk_of(pane) + 1 }
+    app.events.push(pulse.api.Event { event: event.clone(), window: app.window, pane, workspace, text: text.clone(), ms })
+}
+
 /// Puts every pane where the layout wants it and tells the terminals who has the keyboard.
 fn App.settle(mut app: App, now: u64, mut actions: Vec<Asked>) {
     for seen in app.tiles.places(app.area()) { app.digest.drop(seen.id) }
     let places = app.tiles.places(app.area())
+    let seen: Vec<u64> = []
     let focus = app.tiles.focus
     let awake = app.awake
     for p in mut app.panes {
@@ -72,9 +83,13 @@ fn App.settle(mut app: App, now: u64, mut actions: Vec<Asked>) {
             p.at = place.at
         }
         // An effect that has already been seen must not come back as news.
-        if p.shown && !shown { let _ = p.effect.divert() }
+        if p.shown && !shown {
+            let _ = p.effect.divert()
+            // Nobody answered before leaving, so the tab keeps asking.
+            if p.waits { p.note = .Asks; p.noted = now }
+        }
         p.shown = shown
-        if shown { p.note = .None }
+        if shown && p.note != .None { p.note = .None; seen.push(p.id) }
         let lit = awake && p.id == focus
         if p.lit != .Some(lit) {
             p.lit = .Some(lit)
@@ -82,6 +97,7 @@ fn App.settle(mut app: App, now: u64, mut actions: Vec<Asked>) {
         }
         for a in move out { actions.push(Asked { id: p.id, what: move a }) }
     }
+    for id in seen { app.tell("seen", id, "", 0) }
     app.dirty = true
 }
 
@@ -196,7 +212,7 @@ fn App.tabs(app: App) -> Vec<pulse.frame.Tab> {
         let t = pulse.frame.Tab { desk: n, name, here: n == app.desk }
         for p in app.panes {
             if p.shown || !(if n == app.desk { app.tiles.has(p.id) } else { app.desks[n].has(p.id) }) { continue }
-            if p.effect.busy() { t.busy = true }
+            if p.effect.busy() || p.works { t.busy = true }
             if pulse.news.weight(p.note) > pulse.news.weight(t.note) {
                 t.note = p.note
                 t.ms = (app.now - std.num.min(app.now, p.noted)) / 1000000

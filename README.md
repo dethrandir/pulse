@@ -52,6 +52,32 @@ The bar comes in for a moment to show the news. After that a short red line stay
 
 The same news slides in along the bottom like a ticker, with the command and how long it ran. Click an item to go to its pane, or press `Alt+J` for the oldest one. The band stops under the pointer, and the cross clears it. The strip takes its room from the panes, so it never covers your prompt, and it is gone when there is no news.
 
+### Telling Pulse something
+
+Programs and scripts can use the same tabs and band. `pulse` is on the path in every Pulse pane:
+
+```sh
+pulse notify "Backup finished"
+pulse status working
+pulse status waiting "Approve the plan?"
+pulse status done            # or: failed, clear
+pulse watch                  # every event from every window, one line of JSON each
+```
+
+`working` keeps the tab's running mark on, `waiting` makes a hidden tab breathe until you look, and `done` and `failed` beat or shake like a finished command. `notify` also works from outside Pulse and then shows in every window.
+
+`pulse watch` is for bars, scripts and window managers:
+
+```json
+{"event":"waiting","window":4242,"pane":1,"workspace":2,"text":"Approve the plan?","ms":0}
+```
+
+The events are `working`, `waiting`, `done`, `failed`, `clear`, `message` and `seen`. Ordinary commands that end in `done` or `failed` are in there too, with their running time in `ms`.
+
+Over SSH, where the socket is out of reach, the escape code [OSC 7501](docs/SPEC.tr.md) does the same: `printf '\e]7501;state=blocked\a'`.
+
+Each window listens on its own Unix socket in `$XDG_RUNTIME_DIR/pulse`, which only your user can open. Callers can report. They cannot type into a pane, run a command or read the screen.
+
 ## The header bar
 
 The header bar is Pulse's own. It stays hidden until the pointer comes near the top edge, then slides over the terminal without moving a row. The line under it is a live heartbeat. This works on Wayland. On X11 you get the desktop's title bar.

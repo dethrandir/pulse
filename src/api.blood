@@ -1,0 +1,283 @@
+/// Lets programs tell Pulse what they are doing, and lets others listen.
+/// Every window has a socket that only its user can open. One line of JSON goes in or out at a time.
+/// A caller can report, never type into a pane, run a command or read the screen.
+namespace pulse.api
+
+const WAKE: u32 = 0x5056
+const LINE_MAX: u64 = 4096
+const CLIENTS_MAX: u64 = 32
+/// A caller that says nothing for this long is let go.
+const PATIENCE_NS: u64 = 2000000000
+
+/// What a program asks for. `pane` is 0 when the caller is not in a pane.
+@derive(std.Json) pub struct Call {
+    pub call: str
+    @std.Json(default: true) pub pane: u64
+    @std.Json(default: true) pub state: str
+    @std.Json(default: true) pub text: str
+}
+
+/// What listeners hear.
+@derive(std.Json) pub struct Event { pub event: str, pub window: u64, pub pane: u64, pub workspace: u64, pub text: str, pub ms: u64 }
+
+@derive(Copy, Eq, Show) pub enum State { Working, Waiting, Done, Failed, Clear }
+
+/// States by name, in English or Turkish.
+pub fn state_of(word: str) -> Option<State> {
+    if word == "working" || word == "çalışıyor" || word == "calisiyor" { return .Some(.Working) }
+    if word == "waiting" || word == "bekliyor" { return .Some(.Waiting) }
+    if word == "done" || word == "bitti" { return .Some(.Done) }
+    if word == "failed" || word == "hata" { return .Some(.Failed) }
+    if word == "clear" || word == "temizle" { return .Some(.Clear) }
+    .None
+}
+
+pub extern service SelfSys { fn getpid() -> i32 = "getpid" }
+
+pub struct Client { fd: std.os.Fd, wake: Option<ui.FdWake>, got: std.bytes.Bytes, since: u64, listens: bool = false }
+
+pub struct Api { door: Vec<std.os.Fd> = [], wake: Option<ui.FdWake> = .None, clients: Vec<Client> = [], pub path: str = "", pub window: u64 = 0 }
+
+pub fn event_kind() -> u32 { WAKE }
+
+priv fn home() -> Option<str> needs { std.sys.Env } {
+    match std.sys.Env.var("XDG_RUNTIME_DIR") { .Some(d) => if d.starts_with("/") { .Some("$d/pulse") } else { .None }, .None => .None }
+}
+
+priv fn sockets(dir: str) -> Vec<str> needs { std.os.Libc } {
+    let out: Vec<str> = []
+    let found: Vec<std.sys.DirEntry> = try { std.os.list_dir(dir)? } catch { std.os.Errno { .. } => [] }
+    for e in found { if e.name.ends_with(".sock") { out.push("$dir/${e.name}") } }
+    out
+}
+
+priv fn dial(path: str) -> Vec<std.os.Fd> needs { std.os.Libc } {
+    let out: Vec<std.os.Fd> = []
+    let fd = try std.os.unix_connect(path)
+    match move fd {
+        .Ok(f) => out.push(move f)
+        // A window that crashed leaves its socket behind.
+        .Err(e) => if e.code == std.os.ECONNREFUSED { std.os.unlink_quiet(path) }
+    }
+    out
+}
+
+/// Opens this window's socket. Without one Pulse works as before, only silent to callers.
+pub fn open(sh: ui.Window) -> Api needs { ui.WindowHost, std.os.Libc, std.sys.Env, std.sys.Fs, SelfSys } {
+    let a = Api { window: SelfSys.getpid().to_u64() }
+    let .Some(dir) = home() else { return a }
+    if !(try { std.sys.Fs.make_dir_all(dir)?; true } catch { std.sys.IoError { .. } => false }) { return a }
+    for old in sockets(dir) { for f in move dial(old) { std.os.close_quiet(move f) } }
+    let path = "$dir/${a.window}.sock"
+    match move try std.os.unix_listen_with_mode(path, 16, 0o600) {
+        .Ok(fd) => {
+            let _ = try { std.os.set_nonblocking(fd)?; true } catch { std.os.Errno { .. } => false }
+            a.wake = sh.watch_fd(fd.borrow().raw_fd(), WAKE)
+            a.door.push(move fd)
+            a.path = path
+        }
+        .Err(_) => {}
+    }
+    a
+}
+
+pub fn none() -> Api { Api {} }
+
+pub fn close(move a: Api) needs { ui.WindowHost, std.os.Libc } {
+    let Api { door, wake, clients, path, .. } = move a
+    if wake is .Some(w) { w.close() }
+    for c in move clients { hang_up(move c) }
+    for d in move door { std.os.close_quiet(move d); std.os.unlink_quiet(path) }
+}
+
+priv fn hang_up(move c: Client) needs { ui.WindowHost, std.os.Libc } {
+    let Client { fd, wake, .. } = move c
+    if wake is .Some(w) { w.close() }
+    std.os.close_quiet(move fd)
+}
+
+/// Takes in callers and what they said. Nothing here waits for anyone.
+pub fn Api.hear(mut a: Api, sh: ui.Window, now: u64) -> Vec<Call> needs { ui.WindowHost, std.os.Libc } {
+    let calls: Vec<Call> = []
+    for d in a.door {
+        while a.clients.len() < CLIENTS_MAX {
+            match move try std.os.unix_accept(d) {
+                .Ok(fd) => {
+                    if !(try { std.os.set_nonblocking(fd)?; true } catch { std.os.Errno { .. } => false }) { std.os.close_quiet(move fd); continue }
+                    let wake = sh.watch_fd(fd.borrow().raw_fd(), WAKE)
+                    a.clients.push(Client { fd, wake, got: std.bytes.Bytes.with_capacity(256), since: now })
+                }
+                .Err(_) => break
+            }
+        }
+    }
+    if a.wake is .Some(w) { let _ = w.rearm() }
+    let i = 0u64
+    while i < a.clients.len() {
+        let gone = false
+        let chunk = std.buf.filled<u8>(1024, 0)
+        while !gone {
+            match try { let into = std.buf.slice_mut<u8>(mut chunk, 0, 1024); a.clients[i].fd.read(mut into)? } {
+                .Ok(n) => {
+                    if n == 0 || a.clients[i].listens { gone = n == 0; if gone { break }; continue }
+                    a.clients[i].got.push_bytes(chunk.view_of()[0..n])
+                    if a.clients[i].got.len() > LINE_MAX { gone = true }
+                }
+                .Err(e) => { if e.code != std.os.EAGAIN && e.code != std.os.EINTR { gone = true }; break }
+            }
+        }
+        if !a.clients[i].listens {
+            let said = read_line(a.clients[i].got.view_of(), gone)
+            if said is .Some(c) {
+                if c.call == "watch" && !gone { a.clients[i].listens = true } else { calls.push(c.clone()); gone = true }
+            } else if now - std.num.min(now, a.clients[i].since) > PATIENCE_NS { gone = true }
+        }
+        if gone {
+            if move a.clients.try_remove(i) is .Some(c) { hang_up(move c) }
+            continue
+        }
+        if a.clients[i].wake is .Some(w) { let _ = w.rearm() }
+        i += 1
+    }
+    calls
+}
+
+/// The first line of what a caller sent. The end of the connection ends the line too.
+priv fn read_line(got: [u8], ended: bool) -> Option<Call> {
+    let n = 0u64
+    while n < got.len() && got[n] != 10 { n += 1 }
+    if n == 0 || n > LINE_MAX || (n == got.len() && !ended) { return .None }
+    // Bad JSON is an empty call, so its caller is let go at once.
+    .Some(try { std.json.decode_bytes<Call>(got[0..n])? } catch { std.json.Bad { .. } => Call { call: "", pane: 0, state: "", text: "" } })
+}
+
+/// Tells every listener. One that does not keep up is let go, so it cannot slow the window down.
+pub fn Api.tell(mut a: Api, events: [Event]) needs { ui.WindowHost, std.os.Libc } {
+    for e in events {
+        let line = "${std.json.encode(e)}\n"
+        let i = 0u64
+        while i < a.clients.len() {
+            if !a.clients[i].listens { i += 1; continue }
+            let bytes = std.bytes.of_str(line)
+            let sent = try { std.os.send(a.clients[i].fd, bytes)? } catch { std.os.Errno { .. } => 0 }
+            if sent == bytes.len() { i += 1; continue }
+            if move a.clients.try_remove(i) is .Some(c) { hang_up(move c) }
+        }
+    }
+}
+
+const HELP: str = r##"pulse                      open a terminal
+pulse notify TEXT          show a message
+pulse status STATE [TEXT]  report working, waiting, done, failed or clear
+pulse watch                print events from every window as lines of JSON
+"##
+
+/// Runs a subcommand, or `.None` when the arguments ask for a window.
+pub fn command(args: [str]) -> Option<u8> needs { std.os.Libc, std.sys.Env, std.sys.Clock } {
+    if args.len() == 0 { return .None }
+    let word = args[0]
+    if word == "help" || word == "--help" || word == "-h" { say(HELP); return .Some(0) }
+    if word == "watch" { return .Some(watch()) }
+    if word != "notify" && word != "status" { return .None }
+    let from = if word == "status" { 2u64 } else { 1u64 }
+    let text = ""
+    for i in from..args.len() { text = if text.len() == 0 { args[i].clone() } else { "$text ${args[i]}" } }
+    let state = if word == "status" && args.len() > 1 { args[1].clone() } else { "" }
+    if (word == "notify" && text.len() == 0) || (word == "status" && state_of(state) is .None) { complain(HELP); return .Some(2) }
+    let pane = (try std.num.parse_u64(std.sys.Env.var("PULSE_PANE") ?? "")).ok() ?? 0
+    // Inside a pane its own window is meant. From elsewhere every open window hears it.
+    let to: Vec<str> = match std.sys.Env.var("PULSE_SOCKET") {
+        .Some(p) => [p]
+        .None => match home() { .Some(d) => sockets(d), .None => [] }
+    }
+    let said = std.json.encode(Call { call: word.clone(), pane, state, text })
+    let line = "$said\n"
+    if line.len() > LINE_MAX { complain("pulse: the text is too long\n"); return .Some(2) }
+    let told = false
+    for path in to {
+        for f in move dial(path) {
+            if try { std.os.send_all(f, std.bytes.of_str(line))?; true } catch { std.os.Errno { .. } => false } { told = true }
+            std.os.close_quiet(move f)
+        }
+    }
+    if told { return .Some(0) }
+    complain("pulse: no open window\n")
+    .Some(1)
+}
+
+priv fn say(text: str) -> bool needs { std.os.Libc } { try { std.os.print(text)?; true } catch { std.os.Errno { .. } => false } }
+priv fn complain(text: str) needs { std.os.Libc } { std.os.write_stderr(std.bytes.of_str(text)) }
+
+struct Ear { path: str, fd: std.os.Fd, got: Vec<u8> = [] }
+
+/// Follows all windows, also ones that open later. Ends when nobody reads the output.
+priv fn watch() -> u8 needs { std.os.Libc, std.sys.Env } {
+    let .Some(dir) = home() else { complain("pulse: XDG_RUNTIME_DIR is not set\n"); return 1 }
+    let ears: Vec<Ear> = []
+    let good = true
+    while good {
+        for path in sockets(dir) {
+            let known = ears.len() >= 16
+            for e in ears { if e.path == path { known = true } }
+            if known { continue }
+            for f in move dial(path) {
+                if try { std.os.send_all(f, std.bytes.of_str("{\"call\":\"watch\"}\n"))?; true } catch { std.os.Errno { .. } => false } {
+                    ears.push(Ear { path: path.clone(), fd: move f })
+                } else { std.os.close_quiet(move f) }
+            }
+        }
+        let set = std.os.poll_batch(-1, std.os.POLLIN)
+        for i in 0..ears.len() { set.items[i] = std.os.PollFd { fd: ears[i].fd.borrow().raw_fd(), events: std.os.POLLIN, revents: 0 } }
+        // New windows are looked for once a second.
+        let _ = try { std.os.Libc.poll(mut set, std.ffi.CNfds.from_u64(std.num.max(ears.len(), 1)), 1000)? } catch { std.os.Errno { .. } => 0 }
+        let i = ears.len()
+        while i > 0 {
+            i -= 1
+            if set.items[i].revents == 0 { continue }
+            let chunk = std.buf.filled<u8>(LINE_MAX, 0)
+            let n = try { let into = std.buf.slice_mut<u8>(mut chunk, 0, LINE_MAX); ears[i].fd.read(mut into)? } catch { std.os.Errno { .. } => 0 }
+            if n == 0 {
+                if move ears.try_remove(i) is .Some(e) { let Ear { fd, .. } = move e; std.os.close_quiet(move fd) }
+            } else {
+                // Only whole lines go out, so two windows never mix and no letter is cut in half.
+                for b in chunk.view_of()[0..n] {
+                    ears[i].got.push(b)
+                    if b != 10 { continue }
+                    if !say(std.text.from_utf8_lossy(ears[i].got.view_of())) { good = false }
+                    ears[i].got.clear()
+                }
+            }
+        }
+    }
+    for e in move ears { let Ear { fd, .. } = move e; std.os.close_quiet(move fd) }
+    0
+}
+
+/// Status texts of OSC 7501 are base64, with or without padding. Anything else says nothing.
+pub fn unpack(value: str) -> str {
+    let bare = value.replace("=", "")
+    match try std.enc.base64_decode_vec(std.bytes.of_str(bare), .StandardNoPad) {
+        .Ok(b) => std.text.from_utf8_lossy(b.view_of())
+        .Err(_) => ""
+    }
+}
+
+test "status texts are unpacked" {
+    assert unpack("UGxhbg==") == "Plan" && unpack("UGxhbg") == "Plan" && unpack("ZMO8bnlh") == "dünya"
+    assert unpack("not base64!") == "" && unpack("") == ""
+}
+
+test "a call needs a whole line, and a broken one is answered by hanging up" {
+    let line = "{\"call\":\"status\",\"pane\":3,\"state\":\"done\"}"
+    assert read_line(std.bytes.of_str(line), false) is .None
+    let .Some(c) = read_line(std.bytes.of_str("$line\nmore"), false) else { assert false; return }
+    assert c.call == "status" && c.pane == 3 && c.state == "done" && c.text == ""
+    assert read_line(std.bytes.of_str(line), true) is .Some(_)
+    let .Some(bad) = read_line(std.bytes.of_str("rm -rf\n"), false) else { assert false; return }
+    assert bad.call == ""
+}
+
+test "states have English and Turkish names" {
+    assert state_of("waiting") == .Some(.Waiting) && state_of("bekliyor") == .Some(.Waiting)
+    assert state_of("hata") == .Some(.Failed) && state_of("nope") is .None
+}

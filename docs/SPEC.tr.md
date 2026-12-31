@@ -112,11 +112,17 @@ Başka sekmeden haber gelince: [Ö]
 Çakışmalar: Alt+B, Alt+F, Alt+C ve Alt+Enter kabuk, fzf ve TUI'lerde kullanıldığı için alınmaz. Alt+oklar ve Alt+rakam da bazı programlarda kullanılır; denenip kesinleşecek. [D]
 
 ## 6. Bildirim API'si
-- OSC 9, 777 ve 99 bildirimleri desteklenir. [Ö]
-- `pulse notify "metin"` ve `pulse status çalışıyor|bekliyor|bitti|hata`. [Ö]
-- Yerel Unix soketi, yalnız aynı kullanıcı erişir. API yalnız olay bildirir; komut çalıştıramaz, panele yazı yazamaz, ekran okuyamaz. [Ö]
-- Gelen metin uzunlukla sınırlanır ve kontrol karakterleri atılır. [Ö]
-- T3 ve ajanlar bu kanala yazabilir. Ajan yan paneli sonra bunun üstüne kurulur. [Ö]
+Çalışıyor (2026-12-31).
+
+- **Komutlar:** `pulse notify METİN`, `pulse status DURUM [METİN]`, `pulse watch`. Durumlar: `working`, `waiting`, `done`, `failed`, `clear`; Türkçeleri de geçer: `çalışıyor`, `bekliyor`, `bitti`, `hata`, `temizle`.
+- **Bulunması:** Pulse kendi panellerinde `pulse` komutunu PATH'in sonuna ekler. Kurulu bir `pulse` varsa o kullanılır.
+- **Adres:** panelin içinde `PULSE_SOCKET` ve `PULSE_PANE` çağıranı kendi paneline bağlar. Dışarıdan gelen `notify` bütün pencerelere gider.
+- **Soket:** her pencerenin `$XDG_RUNTIME_DIR/pulse/<pid>.sock` dosyası vardır, izni 0600'dır, pencere kapanınca silinir. Çöken pencereden kalan dosyayı sıradaki pencere temizler.
+- **Biçim:** satır başına bir JSON. Giren: `{"call":"notify|status|watch","pane":1,"state":"waiting","text":"…"}`. Çıkan: `{"event":"…","window":pid,"pane":1,"workspace":2,"text":"…","ms":0}`.
+- **Olaylar:** `working`, `waiting`, `done`, `failed`, `clear`, `message`, `seen`. Biten normal komutlar da `done` veya `failed` olarak çıkar. `seen`, haberi olan panele bakıldığını söyler.
+- **SSH üstünden:** OSC 7501 aynı işi görür (`state=working|blocked|done|error|idle|clear`, `msg` ve `title` base64). OSC 9, 777 ve 99 bildirimleri de haber sayılır.
+- **Sınırlar:** API yalnız olay bildirir; komut çalıştıramaz, panele yazı yazamaz, ekran okuyamaz. Satır en çok 4096 bayt, aynı anda en çok 32 bağlantı, sessiz bağlantı 2 saniyede kapanır. Kontrol karakterleri bantta gösterilmez.
+- Olay akışı ileride Hyprland üstünde bir pencere yöneticisi katmanına da kaynak olabilir. T3 ve ajan yan paneli bunun üstüne kurulur. [Ö]
 
 ## 7. Animasyon, hız ve bellek
 - Animasyon tuş girişini ve çıktıyı bekletmez. Ekranda değişen bir şey yokken kare çizilmez. [K]

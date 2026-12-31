@@ -13,9 +13,17 @@ const SPEED: f32 = 140.0
 /// A band wider than the window goes round this often and then rests.
 const ROUNDS: u64 = 3
 const COMMAND_MAX: u64 = 60
+const SAID_MAX: u64 = 140
 const FRAME_MS: u64 = 16
 
-pub struct Item { pub pane: u64, pub note: pulse.news.Note, pub text: str, priv w: f32, priv x: f32, priv placed: bool = false }
+/// Ids from here on belong to messages without a pane of their own.
+const LOOSE: u64 = 1099511627776
+const LOOSE_MAX: u64 = 8
+/// Such a message leaves after this long in front of someone.
+const STAY_NS: u64 = 20000000000
+
+/// `pane` is where a click leads.
+pub struct Item { pub id: u64, pub pane: u64, priv seen: u64 = 0, pub note: pulse.news.Note, pub text: str, priv w: f32, priv x: f32, priv placed: bool = false }
 
 @derive(Copy, Eq, Show) pub enum Hit { None, Strip, Item(u64), Clear }
 
@@ -25,6 +33,7 @@ pub struct Digest {
     priv last: u64 = 0
     priv wraps: u64 = 0
     priv resting: bool = true
+    priv loose: u64 = 0
 }
 
 pub fn new() -> Digest { Digest {} }
@@ -32,20 +41,21 @@ pub fn new() -> Digest { Digest {} }
 pub fn Digest.any(d: Digest) -> bool { d.items.len() > 0 }
 
 /// The text of an item, such as "2  cargo build  1m 40s". What a program said itself comes instead of a time.
-pub fn words(desk: u64, command: str, ran_ns: u64, said: str, turkish: bool) -> str {
-    let name = short(command)
-    let tail = if said.len() > 0 { short(said) } else { span(ran_ns / 1000000000, turkish) }
-    let out = "${desk + 1}"
-    for part in [name, tail] { if part.len() > 0 { out = "$out  $part" } }
+pub fn words(desk: Option<u64>, command: str, ran_ns: u64, said: str, turkish: bool) -> str {
+    let name = short(command, COMMAND_MAX)
+    let tail = if said.len() > 0 { short(said, SAID_MAX) } else { span(ran_ns / 1000000000, turkish) }
+    let out = match desk { .Some(n) => "${n + 1}", .None => "" }
+    for part in [name, tail] { if part.len() > 0 { out = if out.len() > 0 { "$out  $part" } else { part.clone() } } }
     out
 }
 
-/// Cuts long text at a character, never inside one.
-priv fn short(s: str) -> str {
+/// Cuts long text at a character, never inside one, and leaves out control characters.
+priv fn short(s: str, most: u64) -> str {
     let out = ""
     let n = 0u64
     for c: u32 in s.chars() {
-        if n == COMMAND_MAX { return "$out…" }
+        if c < 32 || (c >= 127 && c < 160) { continue }
+        if n == most { return "$out…" }
         std.text.push_scalar(mut out, c)
         n += 1
     }
@@ -63,15 +73,40 @@ priv fn span(secs: u64, turkish: bool) -> str {
 /// Adds news at the end of the band. `w` is the width of its text.
 pub fn Digest.add(mut d: Digest, pane: u64, note: pulse.news.Note, move text: str, w: f32) {
     d.drop(pane)
-    d.items.push(Item { pane, note, text, w: w + SIGN_W, x: 0.0 })
+    d.items.push(Item { id: pane, pane, note, text, w: w + SIGN_W, x: 0.0 })
     d.wraps = 0
     d.resting = false
 }
 
+/// Adds a message that belongs to nobody in particular. A click leads to `pane`, if there is one.
+pub fn Digest.add_loose(mut d: Digest, pane: u64, move text: str, w: f32) {
+    let n = 0u64
+    for it in d.items { if it.id >= LOOSE { n += 1 } }
+    if n >= LOOSE_MAX {
+        for it in d.items { if it.id >= LOOSE { n = it.id; break } }
+        d.drop(n)
+    }
+    d.loose += 1
+    d.items.push(Item { id: LOOSE + d.loose, pane, note: .None, text, w: w + SIGN_W, x: 0.0 })
+    d.wraps = 0
+    d.resting = false
+}
+
+/// Lets go of messages that have been in view long enough. True means the band changed.
+pub fn Digest.age(mut d: Digest, awake: bool, now: u64) -> bool {
+    let old: Option<u64> = .None
+    for it in mut d.items {
+        if it.id < LOOSE { continue }
+        if !awake { it.seen = 0 } else if it.seen == 0 { it.seen = now } else if now - std.num.min(now, it.seen) > STAY_NS { old = .Some(it.id) }
+    }
+    if old is .Some(id) { d.drop(id); return true }
+    false
+}
+
 /// Forgets a pane, because someone looked at it or it is gone.
-pub fn Digest.drop(mut d: Digest, pane: u64) {
+pub fn Digest.drop(mut d: Digest, id: u64) {
     for i in 0..d.items.len() {
-        if d.items[i].pane != pane { continue }
+        if d.items[i].id != id { continue }
         let _ = d.items.try_remove(i)
         d.resting = false
         break
@@ -159,7 +194,7 @@ pub fn draw<Msg>(d: Digest, w: f32, h: f32, mut v: ui.View<Msg>) {
                     let it = d.items[i]
                     if it.x >= room(w) || it.x + it.w < 0.0 { continue }
                     let ink: u32 = if d.hot == .Item(i) { 0xFFFFFF } else { 0xB8B8B8 }
-                    let (sign, hex): (str, u32) = match it.note { .Failed => ("!", 0xFF3347), .Asks => ("?", 0xFFFFFF), _ => ("✓", 0xFF5A68) }
+                    let (sign, hex): (str, u32) = match it.note { .Failed => ("!", 0xFF3347), .Asks => ("?", 0xFFFFFF), .None => ("•", 0xFF5A68), .Done => ("✓", 0xFF5A68) }
                     let _ = v.paint_text(sign, ui.PaintText { at: ui.Rect.new(it.x, 2.0, SIGN_W, 16.0), color: ui.Color.from_rgb(hex, 1.0), font })
                     let _ = v.paint_text(it.text, ui.PaintText { at: ui.Rect.new(it.x + SIGN_W, 2.0, it.w + 20.0, 16.0), color: ui.Color.from_rgb(ink, 1.0), font })
                 }
@@ -233,7 +268,19 @@ test "each pane has one item, and its text says where, what and how long" {
     d.add(1, .Done, "a", 10.0)
     d.add(1, .Failed, "b", 10.0)
     assert d.items.len() == 1 && d.items[0].note == .Failed
-    assert words(1, "cargo build", 100 * 1000 * MS, "", false) == "2  cargo build  1m 40s"
-    assert words(0, "make", 12 * 1000 * MS, "", true) == "1  make  12 sn"
-    assert words(0, "", 0, "cevap?", true) == "1  cevap?"
+    assert words(.Some(1), "cargo build", 100 * 1000 * MS, "", false) == "2  cargo build  1m 40s"
+    assert words(.Some(0), "make", 12 * 1000 * MS, "", true) == "1  make  12 sn"
+    assert words(.Some(0), "", 0, "cevap?", true) == "1  cevap?"
+}
+
+test "a message without a pane leaves after a while in view, not while nobody looks" {
+    let d = new()
+    d.add_loose(0, "deploy finished", 90.0)
+    assert !d.age(false, STAY_NS * 3)
+    assert !d.age(true, STAY_NS * 4)
+    assert !d.age(true, STAY_NS * 5)
+    assert d.age(true, STAY_NS * 5 + 1) && !d.any()
+    for _ in 0..20 { d.add_loose(0, "x", 10.0) }
+    assert d.items.len() == LOOSE_MAX
+    assert words(.None, "", 0, "a\u{1b}[31mb", false) == "a[31mb"
 }
