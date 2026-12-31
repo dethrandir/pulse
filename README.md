@@ -87,7 +87,7 @@ Each window listens on its own Unix socket in `$XDG_RUNTIME_DIR/pulse-terminal`,
 - **At the shell prompt** it undoes your last edit of the command line.
 - **While a program runs** it goes to the program as usual. If that suspends it, a **Bring back** button appears in the pane. Click it, or press `Ctrl+Shift+Z`, and Pulse types `fg` for you.
 
-The button only types into an empty command line. With text there it is dimmed and does nothing. It goes away when any command runs. This needs zsh or bash, and in other shells `Ctrl+Z` is passed on untouched. In zsh's vi mode Pulse also binds undo to `Ctrl+_` when nothing else uses that key.
+The button only types into an empty command line. With text there it is dimmed and does nothing. It also stays dimmed after a key the shell does not answer, until the shell writes again. It goes away when a command runs. In vi command mode the first try may only return to insert mode, and the second brings the program back. This needs zsh or bash, and in other shells `Ctrl+Z` is passed on untouched. In zsh's vi mode Pulse also binds undo to `Ctrl+_` when nothing else uses that key.
 
 ## Pasting several lines
 
