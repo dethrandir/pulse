@@ -1,0 +1,279 @@
+/// Decides who gets each key and each movement of the pointer: the menu, the frame, the layout or a pane.
+namespace pulse
+
+/// What the pointer is doing between two events.
+struct Hand {
+    x: f32 = 0.0
+    y: f32 = 0.0
+    /// The pane a press began in. It gets the pointer until the release.
+    held: Option<u64> = .None
+    grip: Grip = .None
+}
+
+/// A drag that changes the layout. A seam is held at a distance from its middle.
+@derive(Copy) enum Grip { None, Carry(u64), Pull { across: Option<Hold>, down: Option<Hold> } }
+
+@derive(Copy) struct Hold { node: u64, dx: f32, dy: f32 }
+
+/// What the loop has to do after an event.
+@derive(Copy, Eq) enum Wish { None, Quit, Open, Close }
+
+priv fn hold(s: pulse.tiles.Seam, st: Hand) -> Hold {
+    Hold { node: s.node, dx: st.x - (s.at.x + s.at.w / 2.0), dy: st.y - (s.at.y + s.at.h / 2.0) }
+}
+
+/// Carries out a menu item on the focused pane.
+priv fn choose(item: pulse.menu.Item, mut app: App, sh: ui.Window, now: u64, mut out: Vec<ui.terminal.PaneAction>) -> Wish
+    needs { ui.WindowHost }
+{
+    let .Some(i) = app.here() else { return .None }
+    app.dirty = true
+    match item {
+        .Copy => {
+            app.panes[i].state.handle_input(.Copy, now, mut out)
+            app.panes[i].state.selection = .None
+        }
+        .Paste => out.push(.RequestPaste)
+        .Find => app.panes[i].state.handle_input(.OpenFind, now, mut out)
+        .OpenLink => if app.link is .Some(target) { out.push(.OpenLink(target.clone())) }
+        .CopyOutput => { let _ = sh.clipboard_write(pulse.effect.last_output(mut app.panes[i].state.term)) }
+        .Open => return .Open
+        .Close => return .Close
+    }
+    .None
+}
+
+priv fn is_down(ev: ui.engine.HostEvent) -> bool { ev.kind == ui.engine.EV_DOWN }
+priv fn is_up(ev: ui.engine.HostEvent) -> bool { ev.kind == ui.engine.EV_UP }
+
+/// Opens the menu on a right click. A program that tracks the mouse keeps its right click, and Shift
+/// opens the menu there.
+priv fn menu_opens(ev: ui.engine.HostEvent, mut app: App, sh: ui.Window, st: Hand, now: u64) -> bool needs { ui.WindowHost } {
+    if !is_down(ev) || !(ui.engine.button_from_mods(ev.mods) is .Right) { return false }
+    let .Some(i) = app.here() else { return false }
+    let mods = ui.terminal.mods_from_host(ev.mods)
+    if !(app.panes[i].state.term.modes.mouse_tracking is .None) && !mods.shift { return false }
+    app.link = match app.panes[i].state.hover { .Some(h) => .Some(h.target.clone()), .None => .None }
+    let can = pulse.menu.Can {
+        copy: app.panes[i].state.selection is .Some(_), paste: sh.clipboard_read() is .Some(_)
+        open_link: app.link is .Some(_), copy_output: pulse.effect.last_output(mut app.panes[i].state.term).len() > 0
+    }
+    app.menu.show(st.x, st.y, app.frame.w, app.frame.h, can, now)
+    app.dirty = true
+    true
+}
+
+/// Gives the pointer to the header bar and the edges.
+priv fn frame_took(ev: ui.engine.HostEvent, mut app: App, mut sh: ui.Window, st: Hand, now: u64) -> Option<Wish>
+    needs { ui.WindowHost, pulse.frame.FrameSys }
+{
+    let left = ui.engine.button_from_mods(ev.mods) is .Left
+    let act = app.frame.drag(st.x, st.y)
+    if app.frame.point(st.x, st.y, now) { app.dirty = true }
+    let _ = sh.set_cursor(pulse.frame.cursor(app.frame.hot))
+    if is_down(ev) && left { act = app.frame.press(st.x, st.y, now) }
+    if is_up(ev) && left { act = app.frame.release() }
+    pulse.frame.send(sh.host_handle(), act)
+    if act == .Close { return .Some(.Quit) }
+    if act != .None || app.frame.hot != .Pane { .Some(.None) } else { .None }
+}
+
+/// Moves and resizes panes: a drag on a gap, or Alt with a drag anywhere in a pane.
+priv fn layout_took(ev: ui.engine.HostEvent, mut app: App, mut sh: ui.Window, mut st: Hand, now: u64, mut asked: Vec<Asked>) -> bool
+    needs { ui.WindowHost }
+{
+    let area = app.area()
+    match st.grip {
+        .Carry(id) => {
+            let over = match app.under(st.x, st.y) { .Some(i) => app.panes[i].id, .None => id }
+            let target: Option<u64> = if over == id { .None } else { .Some(over) }
+            if target != app.target { app.target = target; app.dirty = true }
+            let _ = sh.set_cursor(.Pointer)
+            if is_up(ev) {
+                st.grip = .None
+                app.target = .None
+                if target is .Some(other) { app.tiles.swap(id, other) }
+                app.settle(now, mut asked)
+            }
+            return true
+        }
+        .Pull { across, down } => {
+            for h in [across, down] {
+                if h is .Some(g) { app.tiles.pull(g.node, st.x - g.dx, st.y - g.dy, area) }
+            }
+            if is_up(ev) { st.grip = .None }
+            app.settle(now, mut asked)
+            return true
+        }
+        .None => {}
+    }
+    if app.tiles.zoomed || app.tiles.count() < 2 { return false }
+    let button = ui.engine.button_from_mods(ev.mods)
+    if app.tiles.seam_at(st.x, st.y, area) is .Some(s) {
+        let _ = sh.set_cursor(if s.across { .ResizeEW } else { .ResizeNS })
+        if is_down(ev) && button is .Left {
+            let h: Option<Hold> = .Some(hold(s, st))
+            st.grip = if s.across { .Pull { across: h, down: .None } } else { .Pull { across: .None, down: h } }
+        }
+        return true
+    }
+    let mods = ui.terminal.mods_from_host(ev.mods)
+    if !is_down(ev) || !mods.alt || mods.ctrl { return false }
+    let .Some(i) = app.under(st.x, st.y) else { return false }
+    let id = app.panes[i].id
+    if button is .Left {
+        app.tiles.focus = id
+        st.grip = .Carry(id)
+        app.settle(now, mut asked)
+        return true
+    }
+    if button is .Right {
+        let across: Option<Hold> = match app.tiles.grab(id, true, st.x, st.y, area) { .Some(s) => .Some(hold(s, st)), .None => .None }
+        let down: Option<Hold> = match app.tiles.grab(id, false, st.x, st.y, area) { .Some(s) => .Some(hold(s, st)), .None => .None }
+        st.grip = .Pull { across, down }
+        return true
+    }
+    false
+}
+
+/// Carries out one of Pulse's own keys. False leaves the key to the program.
+priv fn command_took(c: pulse.keys.Command, mut app: App, now: u64, mut asked: Vec<Asked>) -> Option<Wish> {
+    let area = app.area()
+    match c {
+        .Open => return .Some(.Open)
+        .Close => return .Some(.Close)
+        _ => {}
+    }
+    // A pane that is alone has nowhere to go, so its program gets the arrows.
+    if app.tiles.count() < 2 { return .None }
+    match c {
+        .Zoom => app.tiles.zoomed = !app.tiles.zoomed
+        .Focus(way) => if app.tiles.toward(way, area) is .Some(id) { app.tiles.focus = id }
+        .Move(way) => if app.tiles.toward(way, area) is .Some(id) {
+            let mine = app.tiles.focus
+            app.tiles.swap(mine, id)
+        }
+        _ => {}
+    }
+    app.settle(now, mut asked)
+    .Some(.None)
+}
+
+priv fn handle(ev: ui.engine.HostEvent, mut app: App, mut scene: ui.Scene<u8>, mut sh: ui.Window, mut tracker: ui.terminal.InputTracker, mut st: Hand, now: u64, mut asked: Vec<Asked>) -> Wish
+    needs { ui.WindowHost, pulse.frame.FrameSys }
+{
+    if ev.kind == ui.engine.EV_QUIT { return .Quit }
+    let out: Vec<ui.terminal.PaneAction> = []
+    let wish = route(ev, mut app, mut scene, mut sh, mut tracker, mut st, now, mut out, mut asked)
+    let id = match st.held { .Some(h) => h, .None => app.tiles.focus }
+    for a in move out { asked.push(Asked { id, what: move a }) }
+    if is_up(ev) { st.held = .None }
+    wish
+}
+
+priv fn route(ev: ui.engine.HostEvent, mut app: App, mut scene: ui.Scene<u8>, mut sh: ui.Window, mut tracker: ui.terminal.InputTracker, mut st: Hand, now: u64, mut out: Vec<ui.terminal.PaneAction>, mut asked: Vec<Asked>) -> Wish
+    needs { ui.WindowHost, pulse.frame.FrameSys }
+{
+    if ev.kind == ui.engine.EV_RESIZE {
+        let (w, h) = (ev.a.to_f32() / 16.0, ev.b.to_f32() / 16.0)
+        app.frame.w = w
+        app.frame.h = h
+        app.frame.sync(sh.host_handle())
+        if w > 0.0 && h > 0.0 {
+            scene.input_with(mut app, ui.Input.Resize { width: w, height: h }, draw, keep)
+            app.settle(now, mut asked)
+        }
+        return .None
+    }
+    if ev.kind == ui.engine.EV_FOCUS || ev.kind == ui.engine.EV_BLUR {
+        app.awake = ev.kind == ui.engine.EV_FOCUS
+        app.settle(now, mut asked)
+    }
+    let pointer = ev.kind == ui.engine.EV_MOVE || is_down(ev) || is_up(ev)
+    if pointer {
+        st.x = ev.a.to_f32() / 16.0
+        st.y = ev.b.to_f32() / 16.0
+    }
+    if app.menu.open {
+        if pointer {
+            if app.menu.point(st.x, st.y) { app.dirty = true }
+            let _ = sh.set_cursor(.Default)
+            if is_down(ev) { app.menu.press(st.x, st.y); app.dirty = true }
+            if is_up(ev) && app.menu.release(st.x, st.y) is .Some(item) { return choose(item, mut app, sh, now, mut out) }
+            return .None
+        }
+        if ev.kind == ui.engine.EV_KEY || ev.kind == ui.engine.EV_TEXT {
+            let picked = app.menu.key(ev.a)
+            app.dirty = true
+            return match picked { .Some(item) => choose(item, mut app, sh, now, mut out), .None => .None }
+        }
+        if ev.kind == ui.engine.EV_SCROLL { return .None }
+    }
+    if pointer && st.held is .None {
+        if st.grip is .None && frame_took(ev, mut app, mut sh, st, now) is .Some(wish) { return wish }
+        if layout_took(ev, mut app, mut sh, mut st, now, mut asked) { return .None }
+        if is_down(ev) && app.under(st.x, st.y) is .Some(i) {
+            let id = app.panes[i].id
+            if id != app.tiles.focus { app.tiles.focus = id; app.settle(now, mut asked) }
+            if menu_opens(ev, mut app, sh, st, now) { return .None }
+            st.held = .Some(id)
+        }
+    }
+    if ev.kind == ui.engine.EV_KEY || ev.kind == ui.engine.EV_TEXT {
+        let mods = ui.terminal.mods_from_host(ev.mods)
+        let code = if ev.a != 0 { ev.a } else { ev.b }
+        if pulse.keys.command(code, mods, ev.mods & ui.engine.MOD_REPEAT != 0) is .Some(c) {
+            if command_took(c, mut app, now, mut asked) is .Some(wish) { return wish }
+        }
+    }
+    // The wheel and the pointer belong to the pane under them, everything else to the focused one.
+    let over: Option<u64> = if pointer || ev.kind == ui.engine.EV_SCROLL { app.under(st.x, st.y) } else { .None }
+    let to = match st.held { .Some(id) => app.index(id), .None => if over is .Some(_) { over } else { app.here() } }
+    let .Some(i) = to else { return .None }
+    if pointer {
+        for k in 0..app.panes.len() {
+            if k != i && app.panes[k].state.hover is .Some(_) { app.panes[k].state.hover = .None; app.dirty = true }
+        }
+    }
+    to_pane(ev, mut app.panes[i], sh, mut tracker, now, mut out)
+    // The wheel can move a pane that is not focused, so what it asks for is filed under that pane.
+    let id = app.panes[i].id
+    for a in move std.mem.replace(mut out, Vec.new<ui.terminal.PaneAction>()) { asked.push(Asked { id, what: move a }) }
+    .None
+}
+
+/// Hands an event to one pane, in that pane's own coordinates.
+priv fn to_pane(ev: ui.engine.HostEvent, mut p: pulse.pane.Pane, sh: ui.Window, mut tracker: ui.terminal.InputTracker, now: u64, mut out: Vec<ui.terminal.PaneAction>)
+    needs { ui.WindowHost }
+{
+    if p.state.has_pending_snapshot() { p.state.flush_snapshot() }
+    if ev.kind == ui.engine.EV_KEY {
+        let mods = ui.terminal.mods_from_host(ev.mods)
+        let has_text = mods.ctrl && (ev.a == 118 || ev.a == 86) && sh.clipboard_read() is .Some(_)
+        match pulse.keys.smart(ev.a, mods, p.state.selection is .Some(_), has_text) {
+            .Copy => {
+                p.state.handle_input(.Copy, now, mut out)
+                p.state.selection = .None
+                p.state.dirty = true
+                return
+            }
+            .Paste => { out.push(.RequestPaste); return }
+            .Pass => {}
+        }
+    }
+    let ime = if (ev.kind == ui.engine.EV_PREEDIT || ev.kind == ui.engine.EV_COMMIT) && sh.has_cap(ui.CAP_IME) {
+        ui.field_ime_text(sh.host_handle(), ev)
+    } else { "" }
+    let ctx = ui.terminal.InputContext {
+        overlay_open: !(p.state.overlay is ui.terminal.Overlay.None)
+        has_selection: p.state.selection is .Some(_)
+    }
+    let (a, b) = if ev.kind == ui.engine.EV_MOVE || is_down(ev) || is_up(ev) {
+        (ev.a - (p.at.x * 16.0).to_i32(), ev.b - (p.at.y * 16.0).to_i32())
+    } else { (ev.a, ev.b) }
+    let here = ui.engine.HostEvent { t_ns: now, a, b, ..ev }
+    let (x, y) = (a.to_f32() / 16.0, b.to_f32() / 16.0)
+    if ui.terminal.translate_host_event(here, p.state.metrics, p.state.term.size(), x, y, ctx, ime, mut tracker) is .Some(input) {
+        p.state.handle_input(input, now, mut out)
+    }
+}

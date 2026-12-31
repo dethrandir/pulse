@@ -1,4 +1,4 @@
-/// Keys that depend on context: Ctrl+C copies only when something is selected.
+/// Pulse's own keys, and keys that depend on context: Ctrl+C copies only when something is selected.
 namespace pulse.keys
 
 @derive(Copy, Eq, Show) pub enum Smart { Pass, Copy, Paste }
@@ -9,6 +9,28 @@ pub fn smart(code: i32, mods: vt.KeyMods, has_selection: bool, clipboard_has_tex
     if (code == 99 || code == 67) && has_selection { return .Copy }
     if (code == 118 || code == 86) && clipboard_has_text { return .Paste }
     .Pass
+}
+
+@derive(Copy, Eq, Show) pub enum Command {
+    Open
+    Close
+    Zoom
+    Focus(pulse.tiles.Way)
+    Move(pulse.tiles.Way)
+}
+
+/// What an Alt key does to the panes. `code` is the key's character without Shift.
+/// Alt+B, F, C and Enter belong to shells and editors and are never taken.
+pub fn command(code: i32, mods: vt.KeyMods, repeat: bool) -> Option<Command> {
+    if !mods.alt || mods.ctrl || mods.super_key { return .None }
+    let way: Option<pulse.tiles.Way> = if code == ui.engine.HOST_KEY_LEFT { .Some(.Left) } else if code == ui.engine.HOST_KEY_RIGHT { .Some(.Right) }
+        else if code == ui.engine.HOST_KEY_UP { .Some(.Up) } else if code == ui.engine.HOST_KEY_DOWN { .Some(.Down) } else { .None }
+    if way is .Some(w) { return .Some(if mods.shift { .Move(w) } else { .Focus(w) }) }
+    // A held key must not open or close one pane after another.
+    if repeat { return .None }
+    if code == 113 || code == 81 { return .Some(if mods.shift { .Close } else { .Open }) }
+    if (code == 122 || code == 90) && !mods.shift { return .Some(.Zoom) }
+    .None
 }
 
 test "Ctrl+C interrupts unless text is selected" {
@@ -22,4 +44,15 @@ test "Ctrl+V reaches the program when the clipboard has no text" {
     let ctrl = vt.KeyMods { ctrl: true }
     assert smart(118, ctrl, false, true) == .Paste
     assert smart(118, ctrl, false, false) == .Pass
+}
+
+test "Alt keys act on panes, and the shell keeps its own" {
+    let alt = vt.KeyMods { alt: true }
+    let both = vt.KeyMods { alt: true, shift: true }
+    assert command(113, alt, false) == .Some(.Open)
+    assert command(113, both, false) == .Some(.Close)
+    assert command(ui.engine.HOST_KEY_LEFT, both, true) == .Some(.Move(.Left))
+    assert command(113, alt, true) is .None
+    assert command(113, vt.KeyMods { ctrl: true, alt: true }, false) is .None
+    for code in [98i32, 102, 99, 13] { assert command(code, alt, false) is .None }
 }

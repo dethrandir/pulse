@@ -1,0 +1,136 @@
+/// One pane: a terminal with its effect, and the shell behind it.
+namespace pulse.pane
+
+const WAKE: u32 = 0x5055
+
+pub struct Pane {
+    pub id: u64
+    pub state: ui.terminal.PaneState
+    pub effect: pulse.effect.Effect
+    pub title: str = ""
+    /// Where the shell last said it was. A new pane starts there.
+    pub cwd: str = ""
+    /// Its place in the window. A pane out of view keeps its last one.
+    pub at: ui.Rect
+    pub shown: bool = false
+    /// Whether the terminal was told that it has the keyboard.
+    pub lit: Option<bool> = .None
+}
+
+/// The shell is apart from what is drawn, because it must be closed and cannot just be dropped.
+pub struct Line { pub id: u64, pub shell: ui.terminal.LocalSession, pub wake: Option<ui.FdWake>, pub ended: bool = false }
+
+pub fn event_kind() -> u32 { WAKE }
+
+/// How every pane looks and what it runs.
+pub struct Kit {
+    pub cell: ui.terminal.CellMetrics
+    pub pt: f32
+    pub face: u8
+    pub program: str
+    pub home: str
+    pub start: pulse.shell.Launch
+}
+
+pub fn blank(id: u64, kit: Kit, at: ui.Rect) -> Pane {
+    let size = kit.cell.grid_for(at.w, at.h)
+    let state = ui.terminal.PaneState.new(size.rows, size.cols, .Dark)
+    state.bg_alpha = 0.0
+    state.mono_face = kit.face
+    state.bold_face = kit.face
+    state.set_custom_theme(pulse.theme.terminal(), .Dark)
+    state.set_metrics(kit.cell, kit.pt)
+    // Our fork of `ui` paints them, though it does not claim every kind of icon.
+    state.color_emoji_icons = true
+    Pane { id, state, effect: pulse.effect.new(), at }
+}
+
+/// Starts the shell in `cwd`, or at home when that directory is gone.
+pub fn connect(id: u64, kit: Kit, at: ui.Rect, cwd: str, sh: ui.Window) -> Line
+    needs { ui.WindowHost, pty.PtySys, std.os.Libc } fails { std.sys.IoError }
+{
+    let size = kit.cell.grid_for(at.w, at.h)
+    let first: Option<ui.terminal.LocalSession> = try { Option<ui.terminal.LocalSession>.Some(spawn(kit, cwd, size)?) } catch { std.sys.IoError { .. } => .None }
+    let shell = match move first { .Some(s) => s, .None => spawn(kit, kit.home, size)? }
+    let wake: Option<ui.FdWake> = match shell.wait_handle().as_raw_fd() { .Some(fd) => sh.watch_fd(fd, WAKE), .None => .None }
+    Line { id, shell, wake }
+}
+
+priv fn spawn(kit: Kit, cwd: str, size: vt.GridSize) -> ui.terminal.LocalSession
+    needs { pty.PtySys, std.os.Libc } fails { std.sys.IoError }
+{
+    ui.terminal.LocalSession.spawn_with_env(kit.program, kit.start.args.view_of(), cwd, size, kit.start.env.view_of())?
+}
+
+/// Closes a shell without holding up the window: one that ignores the hangup can take two seconds.
+pub fn leave(move line: Line, mut leaving: Vec<std.sys.Thread<bool>>) needs { std.sys.Threads, ui.WindowHost, pty.PtySys, std.os.Libc } {
+    let Line { shell, wake, .. } = move line
+    if wake is .Some(w) { w.close() }
+    match move std.sys.Thread.spawn(move shell, { move s => let _ = s.close(); true }) {
+        .Ok(t) => leaving.push(move t)
+        .Err(e) => {
+            let std.sys.Thread.SpawnError { arg, .. } = move e
+            let _ = arg.close()
+        }
+    }
+}
+
+/// Lets go of the threads that are done.
+pub fn sweep(mut leaving: Vec<std.sys.Thread<bool>>) {
+    let i = 0u64
+    while i < leaving.len() {
+        if !leaving[i].is_finished() { i += 1; continue }
+        if move leaving.try_remove(i) is .Some(t) { let _ = std.sys.Thread.join(move t) }
+    }
+}
+
+/// Takes in the shell's output, at most `most` bytes, so a flood cannot freeze the window.
+/// A shell that ended or cannot be read is marked as ended.
+pub fn read(mut p: Pane, mut line: Line, mut rx: std.bytes.Bytes, most: u64, now: u64, mut actions: Vec<ui.terminal.PaneAction>) -> u64
+    needs { ui.WindowHost, pty.PtySys, std.os.Libc }
+{
+    let got: u64 = 0
+    while got < most && !line.ended {
+        rx.clear()
+        let n = try { take(mut line, mut rx)? } catch { std.sys.IoError { .. } => { line.ended = true; 0 } }
+        if n == 0 { break }
+        p.state.feed_deferred(rx.view_of(), now, mut actions)
+        got += n
+    }
+    if line.wake is .Some(w) { let _ = w.rearm() }
+    if got > 0 { p.effect.observe(p.state.term, now) }
+    got
+}
+
+priv fn take(mut line: Line, mut rx: std.bytes.Bytes) -> u64 needs { pty.PtySys, std.os.Libc } fails { std.sys.IoError } {
+    let _ = line.shell.flush_tx()?
+    match line.shell.poll_read(mut rx)? {
+        .Ready(n) => n
+        .Pending => 0
+        .Eof => { line.ended = true; 0 }
+    }
+}
+
+pub fn Line.send(mut line: Line, bytes: [u8]) needs { pty.PtySys, std.os.Libc } {
+    if try { let _ = line.shell.send(bytes)?; false } catch { std.sys.IoError { .. } => true } { line.ended = true }
+}
+
+pub fn Line.resize(mut line: Line, size: vt.GridSize, pixels: Option<vt.PixelSize>) needs { pty.PtySys, std.os.Libc } {
+    if try { line.shell.resize(size, pixels)?; false } catch { std.sys.IoError { .. } => true } { line.ended = true }
+}
+
+/// Draws the pane at its place, with a thin line around it when it is not alone.
+pub fn draw<Msg>(p: Pane, pt: f32, edge: Option<ui.Color>, mut v: ui.View<Msg>) {
+    let clip = v.style(ui.Style { clip_children: true })
+    v.col_ix(p.id, ui.Box { h: .Fill, pad: ui.Insets { left: p.at.x, top: p.at.y, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.stack("pane", ui.Box { style: clip, w: .Fixed { pt: p.at.w }, h: .Fixed { pt: p.at.h } }) { mut v =>
+            // The pane is see-through, so an effect can sit behind its text.
+            pulse.effect.draw_under(p.effect, p.state, pt, mut v)
+            ui.terminal.view_pane(p.state, mut v)
+            pulse.effect.draw_over(p.effect, mut v)
+            if edge is .Some(color) {
+                v.rect("edge", ui.Box.fill().with_style(v.style(ui.Style { border_w: 1.0, border: .Some(color) })))
+            }
+        }
+    }
+}

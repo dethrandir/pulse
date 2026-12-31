@@ -1,0 +1,225 @@
+/// How panes share one workspace. A new pane takes half of the focused one, along its longer side.
+/// The tree holds pane ids only, so it can be tested without shells or a window.
+namespace pulse.tiles
+
+/// The space between two panes, which is also the handle that resizes them.
+pub const GAP: f32 = 6.0
+const MIN_W: f32 = 80.0
+const MIN_H: f32 = 48.0
+
+@derive(Copy, Eq, Show) pub enum Way { Left, Right, Up, Down }
+
+@derive(Copy) enum Node {
+    Free
+    Leaf(u64)
+    /// `across` puts the children side by side. `share` is the first child's part.
+    Split { across: bool, share: f32, first: u64, second: u64 }
+}
+
+@derive(Copy) pub struct Place { pub id: u64, pub at: ui.Rect }
+
+/// A split as it lies in the window. `at` is the gap and `whole` the area it divides.
+@derive(Copy) pub struct Seam { pub node: u64, pub across: bool, pub at: ui.Rect, pub whole: ui.Rect }
+
+pub struct Tiles {
+    /// The root is the first node. Freed nodes are used again.
+    priv nodes: Vec<Node> = []
+    pub focus: u64 = 0
+    /// Shows the focused pane alone. The others keep their places.
+    pub zoomed: bool = false
+}
+
+pub fn new() -> Tiles { Tiles {} }
+
+pub fn Tiles.count(t: Tiles) -> u64 {
+    let n = 0u64
+    for i in 0..t.nodes.len() { if t.nodes[i] is .Leaf(_) { n += 1 } }
+    n
+}
+
+priv fn leaf_of(t: Tiles, id: u64) -> Option<u64> {
+    for i in 0..t.nodes.len() { if t.nodes[i] is .Leaf(p) && p == id { return .Some(i) } }
+    .None
+}
+
+pub fn Tiles.has(t: Tiles, id: u64) -> bool { leaf_of(t, id) is .Some(_) }
+
+priv fn parent_of(t: Tiles, node: u64) -> Option<u64> {
+    for i in 0..t.nodes.len() {
+        if t.nodes[i] is .Split { first, second, .. } && (first == node || second == node) { return .Some(i) }
+    }
+    .None
+}
+
+priv fn claim(mut t: Tiles, node: Node) -> u64 {
+    for i in 0..t.nodes.len() { if t.nodes[i] is .Free { t.nodes[i] = node; return i } }
+    t.nodes.push(node)
+    t.nodes.len() - 1
+}
+
+/// Both parts of an area and the gap between them.
+priv fn cut(r: ui.Rect, across: bool, share: f32) -> (ui.Rect, ui.Rect, ui.Rect) {
+    let room = std.num.max((if across { r.w } else { r.h }) - GAP, 0.0)
+    let a = std.f32.round(room * share)
+    if across {
+        (ui.Rect.new(r.x, r.y, a, r.h), ui.Rect.new(r.x + a, r.y, GAP, r.h), ui.Rect.new(r.x + a + GAP, r.y, room - a, r.h))
+    } else {
+        (ui.Rect.new(r.x, r.y, r.w, a), ui.Rect.new(r.x, r.y + a, r.w, GAP), ui.Rect.new(r.x, r.y + a + GAP, r.w, room - a))
+    }
+}
+
+priv fn walk(t: Tiles, node: u64, r: ui.Rect, mut places: Vec<Place>, mut seams: Vec<Seam>) {
+    if node >= t.nodes.len() { return }
+    match t.nodes[node] {
+        .Free => {}
+        .Leaf(id) => places.push(Place { id, at: r })
+        .Split { across, share, first, second } => {
+            let (a, gap, b) = cut(r, across, share)
+            seams.push(Seam { node, across, at: gap, whole: r })
+            walk(t, first, a, mut places, mut seams)
+            walk(t, second, b, mut places, mut seams)
+        }
+    }
+}
+
+/// Every pane's place, as if none were zoomed.
+priv fn all(t: Tiles, area: ui.Rect) -> Vec<Place> {
+    let (places, seams): (Vec<Place>, Vec<Seam>) = ([], [])
+    walk(t, 0, area, mut places, mut seams)
+    places
+}
+
+/// The panes to draw.
+pub fn Tiles.places(t: Tiles, area: ui.Rect) -> Vec<Place> {
+    if t.zoomed && t.has(t.focus) { return [Place { id: t.focus, at: area }] }
+    all(t, area)
+}
+
+pub fn Tiles.seams(t: Tiles, area: ui.Rect) -> Vec<Seam> {
+    let (places, seams): (Vec<Place>, Vec<Seam>) = ([], [])
+    if !t.zoomed { walk(t, 0, area, mut places, mut seams) }
+    seams
+}
+
+priv fn place_of(t: Tiles, id: u64, area: ui.Rect) -> Option<ui.Rect> {
+    for p in all(t, area) { if p.id == id { return .Some(p.at) } }
+    .None
+}
+
+/// Whether the focused pane is large enough to be split.
+pub fn Tiles.fits(t: Tiles, area: ui.Rect) -> bool {
+    let .Some(r) = place_of(t, t.focus, area) else { return true }
+    if r.w >= r.h { r.w >= MIN_W * 2.0 + GAP } else { r.h >= MIN_H * 2.0 + GAP }
+}
+
+/// Adds a pane beside or below the focused one and focuses it.
+pub fn Tiles.open(mut t: Tiles, id: u64, area: ui.Rect) {
+    t.zoomed = false
+    let at = place_of(t, t.focus, area)
+    let spot = leaf_of(t, t.focus)
+    t.focus = id
+    let .Some(node) = spot else {
+        t.nodes = [.Leaf(id)]
+        return
+    }
+    let r = at ?? area
+    let old = t.nodes[node]
+    let first = claim(mut t, old)
+    let second = claim(mut t, .Leaf(id))
+    t.nodes[node] = .Split { across: r.w >= r.h, share: 0.5, first, second }
+}
+
+/// Removes a pane. Its neighbour takes the space, and the focus if the pane had it.
+pub fn Tiles.close(mut t: Tiles, id: u64) {
+    let .Some(node) = leaf_of(t, id) else { return }
+    if t.focus == id { t.zoomed = false }
+    let .Some(up) = parent_of(t, node) else {
+        t.nodes = []
+        return
+    }
+    let .Split { first, second, .. } = t.nodes[up] else { return }
+    let other = if first == node { second } else { first }
+    if t.focus == id { t.focus = nearest(t, other, first == node) }
+    t.nodes[up] = t.nodes[other]
+    t.nodes[other] = .Free
+    t.nodes[node] = .Free
+}
+
+/// The pane in a subtree that touched the closed one.
+priv fn nearest(t: Tiles, node: u64, from_start: bool) -> u64 {
+    let at = node
+    while t.nodes[at] is .Split { first, second, .. } { at = if from_start { first } else { second } }
+    if t.nodes[at] is .Leaf(id) { id } else { 0 }
+}
+
+/// The pane next to the focused one. Among several, the one that shares the longest edge.
+pub fn Tiles.toward(t: Tiles, way: Way, area: ui.Rect) -> Option<u64> {
+    let .Some(r) = place_of(t, t.focus, area) else { return .None }
+    let best: Option<u64> = .None
+    let most: f32 = 0.0
+    for p in all(t, area) {
+        let o = p.at
+        let apart = match way {
+            .Left => r.x - (o.x + o.w), .Right => o.x - (r.x + r.w)
+            .Up => r.y - (o.y + o.h), .Down => o.y - (r.y + r.h)
+        }
+        if p.id == t.focus || apart < 0.0 || apart > GAP + 1.0 { continue }
+        let shared = if way == .Left || way == .Right {
+            std.num.min(r.y + r.h, o.y + o.h) - std.num.max(r.y, o.y)
+        } else {
+            std.num.min(r.x + r.w, o.x + o.w) - std.num.max(r.x, o.x)
+        }
+        if shared > most { most = shared; best = .Some(p.id) }
+    }
+    best
+}
+
+/// Two panes trade places.
+pub fn Tiles.swap(mut t: Tiles, a: u64, b: u64) {
+    let (.Some(x), .Some(y)) = (leaf_of(t, a), leaf_of(t, b)) else { return }
+    t.nodes[x] = .Leaf(b)
+    t.nodes[y] = .Leaf(a)
+}
+
+/// Moves a split so that its gap is centred on the pointer.
+pub fn Tiles.pull(mut t: Tiles, node: u64, x: f32, y: f32, area: ui.Rect) {
+    for s in t.seams(area) {
+        if s.node != node { continue }
+        let .Split { across, first, second, .. } = t.nodes[node] else { return }
+        let (from, long, least) = if across { (x - s.whole.x, s.whole.w, MIN_W) } else { (y - s.whole.y, s.whole.h, MIN_H) }
+        let room = long - GAP
+        if room < least * 2.0 { return }
+        let share = std.num.clamp(from - GAP / 2.0, least, room - least) / room
+        t.nodes[node] = .Split { across, share, first, second }
+        return
+    }
+}
+
+/// The split whose gap is under the pointer.
+pub fn Tiles.seam_at(t: Tiles, x: f32, y: f32, area: ui.Rect) -> Option<Seam> {
+    for s in t.seams(area) { if inside(s.at, x, y) { return .Some(s) } }
+    .None
+}
+
+/// The split that a drag inside a pane resizes: the one on the side the pointer is nearer to,
+/// or the opposite one when that side is the window's own edge.
+pub fn Tiles.grab(t: Tiles, id: u64, across: bool, x: f32, y: f32, area: ui.Rect) -> Option<Seam> {
+    let .Some(r) = place_of(t, id, area) else { return .None }
+    let late = if across { x > r.x + r.w / 2.0 } else { y > r.y + r.h / 2.0 }
+    let spare: Option<Seam> = .None
+    for s in t.seams(area) {
+        if s.across != across { continue }
+        let (beside, before) = if across {
+            (s.at.y <= r.y + 1.0 && s.at.y + s.at.h >= r.y + r.h - 1.0, std.f32.abs(s.at.x + GAP - r.x) < 1.0)
+        } else {
+            (s.at.x <= r.x + 1.0 && s.at.x + s.at.w >= r.x + r.w - 1.0, std.f32.abs(s.at.y + GAP - r.y) < 1.0)
+        }
+        let after = if across { std.f32.abs(s.at.x - (r.x + r.w)) < 1.0 } else { std.f32.abs(s.at.y - (r.y + r.h)) < 1.0 }
+        if !beside || (!before && !after) { continue }
+        if after == late { return .Some(s) }
+        spare = .Some(s)
+    }
+    spare
+}
+
+pub fn inside(r: ui.Rect, x: f32, y: f32) -> bool { x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h }

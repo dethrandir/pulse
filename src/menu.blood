@@ -8,9 +8,9 @@ const OPEN_NS: u64 = 90000000
 /// A right button released this far from where it went down picks the item under it.
 const TRAVEL: f32 = 6.0
 
-@derive(Copy, Eq, Show) pub enum Item { Copy, Paste, Find, OpenLink, CopyOutput }
+@derive(Copy, Eq, Show) pub enum Item { Copy, Paste, Find, OpenLink, CopyOutput, Open, Close }
 
-const ITEMS: [Item; 5] = [.Copy, .Paste, .Find, .OpenLink, .CopyOutput]
+const ITEMS: [Item; 7] = [.Copy, .Paste, .Find, .OpenLink, .CopyOutput, .Open, .Close]
 
 /// What each item needs to be usable at the moment the menu opens.
 @derive(Copy) pub struct Can { pub copy: bool = false, pub paste: bool = false, pub open_link: bool = false, pub copy_output: bool = false }
@@ -33,7 +33,7 @@ pub fn new(turkish: bool) -> Menu { Menu { turkish } }
 priv fn height() -> f32 { ITEMS.len().to_f32() * ROW + PAD * 2.0 }
 
 priv fn allows(c: Can, item: Item) -> bool {
-    match item { .Copy => c.copy, .Paste => c.paste, .Find => true, .OpenLink => c.open_link, .CopyOutput => c.copy_output }
+    match item { .Copy => c.copy, .Paste => c.paste, .Find => true, .OpenLink => c.open_link, .CopyOutput => c.copy_output, .Open => true, .Close => true }
 }
 
 /// Opens beside the pointer, on the side where the menu fits.
@@ -111,11 +111,13 @@ priv fn label(item: Item, turkish: bool) -> str {
         .Find => if turkish { "Bul" } else { "Find" }
         .OpenLink => if turkish { "Bağlantıyı aç" } else { "Open link" }
         .CopyOutput => if turkish { "Son çıktıyı kopyala" } else { "Copy last output" }
+        .Open => if turkish { "Yeni panel" } else { "New pane" }
+        .Close => if turkish { "Paneli kapat" } else { "Close pane" }
     }
 }
 
 priv fn keys_for(item: Item) -> str {
-    match item { .Copy => "Ctrl+C", .Paste => "Ctrl+V", .Find => "Ctrl+Shift+F", .OpenLink => "Ctrl+Click", .CopyOutput => "" }
+    match item { .Copy => "Ctrl+C", .Paste => "Ctrl+V", .Find => "Ctrl+Shift+F", .OpenLink => "Ctrl+Click", .CopyOutput => "", .Open => "Alt+Q", .Close => "Alt+Shift+Q" }
 }
 
 pub fn draw<Msg>(m: Menu, mut v: ui.View<Msg>) {

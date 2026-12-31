@@ -1,0 +1,128 @@
+/// The panes of the window: which there are, where they lie and which one has the keyboard.
+namespace pulse
+
+struct App {
+    panes: Vec<pulse.pane.Pane> = []
+    tiles: pulse.tiles.Tiles
+    kit: pulse.pane.Kit
+    frame: pulse.frame.Frame
+    menu: pulse.menu.Menu
+    link: Option<ui.terminal.LinkTarget> = .None
+    title: str = ""
+    next: u64 = 1
+    /// Whether the window itself has the keyboard.
+    awake: bool = true
+    /// The pane that an Alt+drag would trade places with.
+    target: Option<u64> = .None
+    dirty: bool = true
+}
+
+/// The shells and what they asked for, apart from everything that is drawn.
+struct Shells { lines: Vec<pulse.pane.Line> = [], leaving: Vec<std.sys.Thread<bool>> = [] }
+
+fn App.area(app: App) -> ui.Rect { ui.Rect.new(0.0, 0.0, app.frame.w, app.frame.h) }
+
+fn App.index(app: App, id: u64) -> Option<u64> {
+    for i in 0..app.panes.len() { if app.panes[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// The pane with the keyboard.
+fn App.here(app: App) -> Option<u64> { app.index(app.tiles.focus) }
+
+/// The visible pane under a point.
+fn App.under(app: App, x: f32, y: f32) -> Option<u64> {
+    for i in 0..app.panes.len() { if app.panes[i].shown && pulse.tiles.inside(app.panes[i].at, x, y) { return .Some(i) } }
+    .None
+}
+
+/// Puts every pane where the layout wants it and tells the terminals who has the keyboard.
+fn App.settle(mut app: App, now: u64, mut actions: Vec<Asked>) {
+    let area = app.area()
+    let places = app.tiles.places(area)
+    let focus = app.tiles.focus
+    let awake = app.awake
+    for p in mut app.panes {
+        let out: Vec<ui.terminal.PaneAction> = []
+        let shown = false
+        for place in places {
+            if place.id != p.id { continue }
+            shown = true
+            if !p.shown || p.at.w != place.at.w || p.at.h != place.at.h {
+                p.state.handle_input(.Resize { width_pt: place.at.w, height_pt: place.at.h }, now, mut out)
+            }
+            p.at = place.at
+        }
+        p.shown = shown
+        let lit = awake && p.id == focus
+        if p.lit != .Some(lit) {
+            p.lit = .Some(lit)
+            p.state.handle_input(.Focus(lit), now, mut out)
+        }
+        for a in move out { actions.push(Asked { id: p.id, what: move a }) }
+    }
+    app.dirty = true
+}
+
+/// Something a pane asked the window to do.
+struct Asked { id: u64, what: ui.terminal.PaneAction }
+
+/// Opens a pane beside the focused one, in the same directory. A pane too small to split stays whole.
+/// False means the shell could not be started, and nothing changed.
+fn open_pane(mut app: App, mut shells: Shells, sh: ui.Window, now: u64, mut actions: Vec<Asked>) -> bool
+    needs { ui.WindowHost, pty.PtySys, std.os.Libc }
+{
+    let area = app.area()
+    if !app.tiles.fits(area) { return true }
+    let id = app.next
+    let before = app.tiles.focus
+    let cwd = match app.here() { .Some(i) => app.panes[i].cwd.clone(), .None => "" }
+    app.tiles.open(id, area)
+    let at = area
+    for p in app.tiles.places(area) { if p.id == id { at = p.at } }
+    let started = try pulse.pane.connect(id, app.kit, at, if cwd.len() == 0 { app.kit.home } else { cwd }, sh)
+    match move started {
+        .Ok(line) => shells.lines.push(move line)
+        .Err(_) => {
+            app.tiles.close(id)
+            app.tiles.focus = before
+            return false
+        }
+    }
+    app.panes.push(pulse.pane.blank(id, app.kit, at))
+    app.next = id + 1
+    app.settle(now, mut actions)
+    true
+}
+
+/// Removes a pane at once. Its shell ends in the background.
+fn close_pane(mut app: App, mut shells: Shells, mut sh: ui.Window, id: u64, now: u64, mut actions: Vec<Asked>)
+    needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Threads }
+{
+    app.tiles.close(id)
+    if app.index(id) is .Some(i) {
+        app.panes[i].state.release_gpu_media(mut sh)
+        let _ = app.panes.try_remove(i)
+    }
+    for i in 0..shells.lines.len() {
+        if shells.lines[i].id != id { continue }
+        if move shells.lines.try_remove(i) is .Some(line) { pulse.pane.leave(move line, mut shells.leaving) }
+        break
+    }
+    app.settle(now, mut actions)
+}
+
+priv fn draw(app: App, mut v: ui.View<u8>) {
+    let black = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0, 1.0)), clip_children: true })
+    let many = app.tiles.count() > 1
+    v.stack("root", ui.Box.fill().with_style(black)) { mut v =>
+        for p in app.panes {
+            if !p.shown { continue }
+            let edge: Option<ui.Color> = if !many { .None } else if app.target == .Some(p.id) { .Some(ui.Color.from_rgb(0xFF5A68, 1.0)) }
+                else if p.id == app.tiles.focus { .Some(ui.Color.from_rgb(pulse.theme.BLOOD, 0.85)) } else { .Some(ui.Color.from_rgb(0x242424, 1.0)) }
+            pulse.pane.draw(p, app.kit.pt, edge, mut v)
+        }
+        pulse.menu.draw(app.menu, mut v)
+        pulse.frame.draw(app.frame, app.title, mut v)
+    }
+}
