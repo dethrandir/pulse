@@ -18,11 +18,27 @@ unset _pulse_dir
 # Ctrl+Z at the prompt sends Ctrl+_. In vi mode zsh leaves that key unused, so it undoes there too.
 [[ "$(bindkey -M viins '^_')" == *self-insert ]] && bindkey -M viins '^_' undo
 [[ "$(bindkey -M vicmd '^_')" == *undefined-key ]] && bindkey -M vicmd '^_' undo
+# Themes such as powerlevel10k write the prompt again after the hooks, which loses the mark where typing
+# starts. It is put back once the line editor is up.
+_pulse_line_init() {
+    [[ "$CONTEXT" != start || "$PROMPT" == *'133;B'* ]] && return
+    PROMPT="${PROMPT}%{"$'\033]133;B\007'"%}"
+    zle reset-prompt
+}
+autoload -Uz add-zle-hook-widget && add-zle-hook-widget line-init _pulse_line_init
 "##
 
 const BASHRC: str = r##"[ -r "$HOME/.bashrc" ] && . "$HOME/.bashrc"
 . "$PULSE_BASH_HOOK"
 unset PULSE_BASH_HOOK
+# A prompt that another hook writes anew loses the mark where typing starts. This hook runs last.
+__blood_term_arm() {
+    local __pulse_st=$?
+    case "${PS1:-}" in *'133;B'*) ;; *) PS1="${PS1:-}\[\033]133;B\007\]" ;; esac
+    __blood_term_in_preexec=0
+    __blood_term_ready=1
+    return "$__pulse_st"
+}
 "##
 
 priv fn name_of(program: str) -> str {

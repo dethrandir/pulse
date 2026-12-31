@@ -4,6 +4,8 @@ namespace pulse.job
 
 /// What Ctrl+_ sends. zsh and bash bind it to undo.
 pub const UNDO: str = "\u{1f}"
+/// Typed text starts at the cursor. A right prompt stands further off than this.
+const GAP: u64 = 8
 /// What the button types at an empty prompt.
 pub const RESUME: str = "fg\r"
 /// How a shell reports a command stopped by Ctrl+Z: 128 and SIGTSTP.
@@ -20,8 +22,6 @@ const EDGE: f32 = 10.0
     pub stopped: bool = false
     /// The pointer is over the button.
     pub hot: bool = false
-    /// The user sent something since the last command ended.
-    pub typed: bool = false
     /// Sent, but the shell has not answered yet.
     pub unechoed: bool = false
     priv pressed: u64 = 0
@@ -59,7 +59,6 @@ pub fn Job.press(mut j: Job, now: u64) { j.pressed = now }
 
 /// Something the user typed or pasted is on its way.
 pub fn Job.touch(mut j: Job) {
-    j.typed = true
     j.unechoed = true
 }
 
@@ -70,7 +69,6 @@ pub fn Job.observe(mut j: Job, t: vt.Terminal, now: u64) {
     let .Some((seq, mark)) = newest(t, is_end) else { return }
     if seq <= j.ended { return }
     j.ended = seq
-    j.typed = false
     j.stopped = mark.phase is .Output { exit_code: .Some(code) } && code == STOPPED && j.pressed != 0 && now - std.num.min(now, j.pressed) <= SOON_NS
     j.pressed = 0
 }
@@ -84,10 +82,12 @@ pub fn Job.clear_line(j: Job, t: vt.Terminal) -> bool {
     let .Some(mark) = prompt(t) else { return false }
     let at = t.cursor()
     if j.unechoed || t.viewport_offset() != 0 || at.col != mark.col || t.primary.viewport_abs_row(at.row) != mark.abs_row { return false }
-    // Untouched, whatever stands to the right belongs to the prompt. Otherwise it may be typed text.
-    if !j.typed { return true }
+    // At the start of an empty line nothing is near the cursor and nothing is below it.
+    let cols = t.size().cols
     for row in at.row..t.rows() {
-        for col in (if row == at.row { at.col } else { 0 })..t.size().cols {
+        let from: u64 = if row == at.row { at.col } else { 0 }
+        let to: u64 = if row == at.row { std.num.min(at.col + GAP, cols) } else { cols }
+        for col in from..to {
             let c = t.cell(row, col).codepoint()
             if c != 0 && c != 32 { return false }
         }
@@ -100,7 +100,8 @@ pub fn Job.take(mut j: Job, mut t: vt.Terminal) -> Option<str> {
     if !j.offers(t) { return .None }
     t.scroll(vt.ScrollTarget.Bottom)
     if !j.clear_line(t) { return .None }
-    j.stopped = false
+    // The button stays until the shell starts a command. In vi command mode `fg` only brings back
+    // insert mode, and the next try works. Until the shell answers, a second try sends nothing.
     j.touch()
     .Some(RESUME.clone())
 }
@@ -177,13 +178,19 @@ test "Ctrl+Z undoes only at a shell prompt" {
     assert !undoes(t)
 }
 
-test "a suspended program is offered back and fg is typed once" {
+test "a suspended program is offered back and fg is typed once per answer" {
     let t = vt.Terminal.new(10, 40)
     let j = stopped_job(mut t)
     assert j.offers(t)
     assert j.take(mut t) == .Some(RESUME.clone())
-    assert !j.offers(t)
     assert j.take(mut t) is .None
+    // An empty line accepted instead of `fg`: the offer stays.
+    fed(mut t, "\r\n$PROMPT")
+    j.observe(t, 4000)
+    assert j.take(mut t) is .Some(_)
+    fed(mut t, "fg$RUN")
+    j.observe(t, 5000)
+    assert !j.offers(t)
 }
 
 test "nothing is offered unless Ctrl+Z was pressed and the shell says stopped" {
@@ -232,8 +239,11 @@ test "a prompt on the right does not count as typed text" {
     fed(mut t, "${PROMPT}sleep 100$RUN")
     j.observe(t, 1000)
     j.press(2000)
-    fed(mut t, "$SUSPENDED\u{1b}]133;A\u{7}$ \u{1b}7     ~/yol\u{1b}8\u{1b}]133;B\u{7}")
+    fed(mut t, "$SUSPENDED\u{1b}]133;A\u{7}$ \u{1b}7          ~/yol\u{1b}8\u{1b}]133;B\u{7}")
     j.observe(t, 3000)
+    // A key such as Ctrl+L, answered by the shell, leaves the line empty.
+    j.touch()
+    j.observe(t, 4000)
     assert j.take(mut t) is .Some(_)
 }
 
