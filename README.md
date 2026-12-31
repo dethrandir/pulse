@@ -82,6 +82,13 @@ Over SSH, where the socket is out of reach, the escape code [OSC 7501](docs/SPEC
 
 Each window listens on its own Unix socket in `$XDG_RUNTIME_DIR/pulse-terminal`, which only your user can open. Callers can report. They cannot type into a pane, run a command or read the screen.
 
+## Ctrl+Z
+
+- **At the shell prompt** it undoes your last edit of the command line.
+- **While a program runs** it goes to the program as usual. If that suspends it, a **Bring back** button appears in the pane. Click it, or press `Ctrl+Shift+Z`, and Pulse types `fg` for you.
+
+The button only types into an empty command line. With text there it is dimmed and does nothing. It goes away when any command runs. This needs zsh or bash, and in other shells `Ctrl+Z` is passed on untouched. In zsh's vi mode Pulse also binds undo to `Ctrl+_` when nothing else uses that key.
+
 ## Settings
 
 Right-click and choose Settings. Pulse writes `~/.config/pulse-terminal/pulse.toml` with every setting explained, and opens it in your editor. Changes apply as soon as you save.
@@ -98,7 +105,7 @@ zoom = ""                    # turned off
 workspace = "super"          # held together with 1 to 9
 ```
 
-The other keys are `close_pane`, `latest_news`, `focus` and `move` (with the arrows) and `send` (with 1 to 9). A mistake shows up on the strip at the bottom with its line number, and the old value stays in use.
+The other keys are `close_pane`, `latest_news`, `bring_back`, `focus` and `move` (with the arrows) and `send` (with 1 to 9). A mistake shows up on the strip at the bottom with its line number, and the old value stays in use.
 
 With `reduced_motion` a failed command gets a red bar beside it, a finished one a still red edge, and news stands in place instead of sliding.
 

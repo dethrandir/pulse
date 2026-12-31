@@ -15,6 +15,9 @@ unset PULSE_ZDOTDIR
 [[ -r "${ZDOTDIR:-$HOME}/.zshrc" ]] && source "${ZDOTDIR:-$HOME}/.zshrc"
 source "$_pulse_dir/integration.zsh"
 unset _pulse_dir
+# Ctrl+Z at the prompt sends Ctrl+_. In vi mode zsh leaves that key unused, so it undoes there too.
+[[ "$(bindkey -M viins '^_')" == *self-insert ]] && bindkey -M viins '^_' undo
+[[ "$(bindkey -M vicmd '^_')" == *undefined-key ]] && bindkey -M vicmd '^_' undo
 "##
 
 const BASHRC: str = r##"[ -r "$HOME/.bashrc" ] && . "$HOME/.bashrc"
