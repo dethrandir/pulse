@@ -96,6 +96,14 @@ Lock {
       caps: [.Fs, .Net]
     }
     LockedDep {
+      name: "toml"
+      url: "https://github.com/dethrandir/blood.git"
+      version: "0.1.0"
+      commit: "0b8368450995330762b1c46e037621b53e4095bc"
+      hash: "blake3:8b3f303c8b4fbc3ea24d7c42f94b2920a6966a402181104258ab8a4759dbf10f"
+      path: "pkg/toml"
+    }
+    LockedDep {
       name: "ui"
       url: "https://github.com/dethrandir/blood.git"
       version: "0.1.0"
