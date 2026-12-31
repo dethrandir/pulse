@@ -15,6 +15,7 @@ const MASK: u32 = 0x2 | 0x4 | 0x8 | 0x40 | 0x80 | 0x100 | 0x200 | 0x400 | 0x800
 /// How long the files are looked at after news. A file is read once two looks agree.
 const LOOK_NS: u64 = 1500000000
 
+@derive(Copy)
 pub struct Eye {
     priv fd: i32 = -1
     priv until: u64 = 0
