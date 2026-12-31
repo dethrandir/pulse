@@ -150,6 +150,13 @@ Başka sekmeden haber gelince: [Ö]
 - Blood sürümü sabitlenir (şu an 0.0.28), yükseltme ayrı iş olarak yapılır. [Ö]
 - Pulse oturana kadar kitty ve Konsole kurulu kalır. [Ö]
 
+### Kurulum
+- `./install.sh` derler ve yalnız geçerli kullanıcıya kurar; root istemez. `./install.sh --uninstall` kaldırır, ayarlar kalır.
+- Program `~/.local/bin/pulse` olur. Menü girdisi ve simge `$XDG_DATA_HOME` (yoksa `~/.local/share`) altına gider.
+- Pencerenin uygulama kimliği `pulse`'tır; KDE pencereyi bu girdiyle eşler.
+- Yeni dosya yanına yazılıp adı değiştirilir; açık Pulse bozulmaz.
+- Betiğin kurmadığı bir `pulse` dosyasının üstüne yazılmaz.
+
 ## 10. Aşamalar [Ö]
 1. **Ölçüm ve deneme:** dört terminali ölç, boş kutu sorununun sebebini bul, glitch efektini tek başına dene.
 2. **Günlük kullanılabilir çekirdek:** siyah tema, akıllı tuşlar, sağ tık, gizli çubuk, resim. Bir gün Konsole yerine kullanılır.
