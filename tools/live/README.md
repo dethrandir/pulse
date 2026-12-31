@@ -55,7 +55,8 @@ are listed at the top of `fake.c`, for example
 
 The whole run is killed after `PT_TIMEOUT` seconds (45).
 Other settings: `PT_ARGS` (Pulse arguments, split on spaces), `PT_LANG`
-(`C.UTF-8`), `PT_WIDTH`/`PT_HEIGHT` (1280x800), `PT_PATH` (appended to the
+(`C.UTF-8`), `PT_WIDTH`/`PT_HEIGHT` (1280x800),
+`PT_OUTPUTS` (displays side by side, 1), `PT_PATH` (appended to the
 session's `PATH`), `PT_CC`, `PULSE_LIVE_OUT` (other output root).
 
 ## Key codes
@@ -73,3 +74,7 @@ chords take evdev codes, which name a physical key, not a letter:
 | Ctrl, left Shift, left Alt | 29, 42, 56 |
 | Up, Left, Right, Down | 103, 105, 106, 108 |
 | F11 | 87 |
+
+A display's refresh rate is set from a scenario with
+`QT_QPA_PLATFORM=wayland kscreen-doctor output.N.addCustomMode.W.H.200000.reduced` and then
+`output.N.mode.WxH@200`. `PULSE_FRAMES=1` makes Pulse print how many frames it drew each second.

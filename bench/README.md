@@ -14,17 +14,19 @@ It needs `kwin_wayland`, `dbus-run-session`, `kdotool`, `wayland-scanner`, a C c
 
 KWin 6.7.4 virtual output (1600x900), RTX 5070 Ti with driver 620.70, 24 threads. kitty 0.43.1, foot 1.25.0, Konsole 26.04.3, bterm, Pulse 0.0.1 (`blood build`, which is a release build). Every window 960x600, cursor blinking off, otherwise default settings and fonts.
 
-Two full runs, one after the other, at load averages of 1.0 to 2.9. Where they differ, both numbers are given (first / second).
+Pulse, kitty and foot: two full runs at load averages of 0.3 to 3, both numbers given (first / second). Konsole and bterm: one shorter run at load 0.6.
 
 | | Pulse | kitty | foot | Konsole | bterm |
 |---|---|---|---|---|---|
-| key to screen, median (ms) | **1.9 / 1.8** | 4.3 | 2.0 / 2.1 | 11.5 | 10.2 / 10.0 |
-| key to screen, p95 (ms) | **2.5 / 2.4** | 4.7 / 5.2 | 2.5 / 2.9 | 12.7 / 12.5 | 14.2 / 14.8 |
-| launch to first output on screen (ms) | 278 / 281 | 176 / 177 | **33 / 34** | 133 / 137 | 289 |
-| launch to shell running (ms) | 197 / 200 | 153 / 158 | **15 / 14** | 117 / 119 | 197 / 203 |
-| `cat` of 20 MB (ms) | **130 / 135** | 168 / 159 | 151 / 144 | 368 / 385 | 131 / 132 |
-| memory, PSS (MB) | 67 / 71 | 53 | **6** | 23 | 70 / 74 |
-| idle CPU (% of one core) | 0.05 / 0.0 | 0.0 | 0.0 | 0.0 | 0.25 / 0.15 |
+| key to screen, median (ms) | **1.9 / 1.9** | 4.5 / 4.4 | 2.1 / 2.1 | 11.6 | 10.0 |
+| key to screen, p95 (ms) | **2.4 / 2.6** | 5.2 / 4.8 | 2.6 / 2.5 | 12.3 | 15.5 |
+| launch to first output on screen (ms) | 222 / 222 | 184 / 184 | **36 / 37** | 144 | 285 |
+| launch to shell running (ms) | 33 / 33 | 171 / 167 | **16 / 16** | 133 | 202 |
+| `cat` of 20 MB (ms) | 156 / 159 | 173 / 181 | 164 / 165 | 424 | **139** |
+| memory, PSS (MB) | 62 / 62 | 53 / 53 | **6** | 23 | 74 |
+| idle CPU (% of one core) | 0.0 | 0.0 | 0.0 | 0.0 | 0.2 |
+
+The build before 31 December, run in turn with this one, gave 277 / 284 ms to first output, 198 / 202 ms to a running shell and 147 / 160 ms for `cat`.
 
 Key latency has 48 samples per terminal over 8 launches, first output 8 launches, the startup rows 7 launches after one cold one, idle two windows of 10 s. Terminals take turns in a random order.
 
@@ -47,12 +49,40 @@ The virtual output repaints at 60 Hz. These are one machine's numbers.
 
 ## Where Pulse is slower
 
-**Start: the window comes before the shell.** In a build with timestamps, opening the window and its GPU device took about 0.39 s with an empty shader cache (less once the driver has cached); the font, the socket and starting the shell together took about 20 ms. The shell starts only after the window, because its size is not known before, and because nothing could answer the questions a shell's startup files may ask the terminal while the window is still opening.
+**Start: the GPU.** The shell starts as soon as the window has its size and the font is read; the GPU is set up on a thread meanwhile, and what the shell asks the terminal is answered before the first frame. What is left before first text is NVIDIA's Vulkan driver. A warm start on this machine, from a build with timestamps (ms from launch):
+
+| step | done at |
+|---|---|
+| Wayland connected, window configured | 7 |
+| fonts (Fontconfig, FreeType) | 17 |
+| shell forked | 27 |
+| `sh` or `zsh` with an empty rc running (beside the rest) | 80 |
+| Vulkan instance, NVIDIA driver only | 87 |
+| Vulkan device | 147 |
+| pipelines and buffers | 157 |
+| first frame presented | 173 |
+
+kitty, which draws with OpenGL, shows its first text about 40 ms earlier. With an empty shader and font cache, which is the first start after installing or after a driver update, the pipelines took about 180 ms more.
+
+Only the driver of the compositor's GPU is opened: linux-dmabuf names the device, and without it the driver every GPU in the machine shares is taken. If that driver fails, every driver is tried in the same launch. Nothing is chosen when `VK_DRIVER_FILES`, `VK_ICD_FILENAMES`, `VK_ADD_DRIVER_FILES`, `VK_LOADER_DRIVERS_SELECT`, `VK_LOADER_DRIVERS_DISABLE`, `VK_LOADER_DEVICE_SELECT`, `MESA_VK_DEVICE_SELECT`, `DRI_PRIME`, `__NV_PRIME_RENDER_OFFLOAD` or `__VK_LAYER_NV_optimus` is set. The variable Pulse sets for the loader is taken back once the driver is open and never reaches the shell.
+
+On this hybrid machine the AMD driver alone cannot be used: the compositor draws on the NVIDIA card and refuses the other GPU's buffers (`importing the supplied dmabufs failed`), which ends the connection.
 
 **Memory:** in a separate look at the mappings, NVIDIA's libraries were the largest part (about 60 MB of 136 MB in a session where nothing else shared them), then the heap (27 MB).
 
 ## Output and idle
 
-Until 31 December Pulse drew a frame after every batch it read and waited for the display each time, which held back the program inside: `cat` of 20 MB took 1.8 s. It now keeps reading between frames and draws once per refresh while output pours in. The timer is set for 60 Hz, so on a faster display a flood is still drawn about 66 times a second.
+Until 31 December Pulse drew a frame after every batch it read and waited for the display each time, which held back the program inside: `cat` of 20 MB took 1.8 s. It now keeps reading between frames while output pours in, and draws when the display can take a frame.
+
+Drawing follows the refresh rate the compositor reports for the display the window is on. Frames a second in a hidden KWin session whose virtual output was given a 199.6 Hz mode, counted with timestamps:
+
+| | 60 Hz | 200 Hz before | 200 Hz now |
+|---|---|---|---|
+| heartbeat, news strip, `clear` effect, glitch | 60 | 200 | 200 |
+| wheel scrolling (median interval) | | 60 | 170 |
+| `yes` | 60 | 51 | 110 to 160 |
+| `cat` of 20 MB (ms, timed in the shell, medians of three runs) | | 131 to 143 | 150 to 160 |
+
+The effects already kept up at 200 Hz, because the display's turn wakes the window; the news strip moved slower there, as it counted in whole milliseconds. `yes` is limited by reading its many short lines. `max_fps` at 144, 90 and 30 gave 144, 90 and 30 frames a second. At 200 Hz `cat` is 10 to 20 % slower than before, the price of the extra frames; at 60 Hz it is unchanged, as are key latency, start and idle CPU.
 
 A flood that never ends, such as `yes`, now takes about three quarters of one core, where it took less than a tenth before, because the program is no longer held back. An idle window wakes only for the graphics driver's own thread; the settings and effect files are watched with inotify, and the cursor timer runs only for a program that asks for a blinking cursor.

@@ -104,7 +104,7 @@ env -i \
     KWIN_WAYLAND_NO_PERMISSION_CHECKS=1 KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1 \
     PULSE_EFFECT_SLOW="${PULSE_EFFECT_SLOW:-}" \
     PULSE_LIVE_RUN="$marker" PT_OUT="$out" PT_BIN="$bin" PT_SCENARIO="$scenario" PT_HERE="$here" \
-    F="$build/fake" PT_WIDTH="${PT_WIDTH:-1280}" PT_HEIGHT="${PT_HEIGHT:-800}" PT_ARGS="${PT_ARGS:-}" \
+    F="$build/fake" PT_WIDTH="${PT_WIDTH:-1280}" PT_HEIGHT="${PT_HEIGHT:-800}" PT_ARGS="${PT_ARGS:-}" PT_OUTPUTS="${PT_OUTPUTS:-1}" \
     timeout -k 3 "$timeout_s" dbus-run-session --config-file="$rt/bus.conf" -- \
     bash "$here/session.sh" </dev/null 2>"$out/session.log" &
 wait $!

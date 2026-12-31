@@ -2,7 +2,7 @@
 /// The user's own startup files still run, in the same order, and are never changed.
 namespace pulse.shell
 
-pub struct Launch { pub args: Vec<str>, pub env: Vec<(str, str)> }
+pub struct Launch { pub args: Vec<str>, pub env: Vec<(str, str)>, pub unset: Vec<str> = [] }
 
 const ZSHENV: str = r##"_pulse_user="${PULSE_ZDOTDIR:-$HOME}"
 [[ -r "$_pulse_user/.zshenv" ]] && source "$_pulse_user/.zshenv"

@@ -21,7 +21,6 @@ pub const FLASH_NS: u64 = 900000000
 pub const NEWS_NS: u64 = 1800000000
 /// 50 beats a minute: a heart at rest.
 const BEAT_EVERY_MS: u64 = 1200
-const FRAME_MS: u64 = 16
 /// Between two beats the line lies flat. A still bar keeps that shape.
 const FLAT_MS: u64 = 1100
 /// A still bar is drawn this often, for what changes on its tabs.
@@ -154,11 +153,11 @@ pub fn Frame.step(mut f: Frame, now: u64) -> bool {
 pub fn Frame.moving(f: Frame) -> bool { f.shown != (if f.want || f.pinned { 1.0 } else { 0.0 }) }
 
 /// Milliseconds until the bar needs another step, or `.None` while it is hidden.
-pub fn Frame.due(f: Frame, now: u64) -> Option<u64> {
+pub fn Frame.due(f: Frame, now: u64, step_ms: u64) -> Option<u64> {
     if !f.own { return .None }
-    if f.moving() { return .Some(4) }
+    if f.moving() { return .Some(std.num.min(4, step_ms)) }
     if f.calm { return if f.hide_at > now { .Some((f.hide_at - now) / 1000000 + 1) } else { .None } }
-    if f.shown > 0.0 { return .Some(FRAME_MS) }
+    if f.shown > 0.0 { return .Some(step_ms) }
     .None
 }
 
@@ -376,10 +375,10 @@ priv fn paint(f: Frame, tabs: u64, mut c: ui.canvas.Ctx) {
 test "the bar comes near the top, waits a little below it and then leaves" {
     let f = Frame { own: true, w: 900.0, h: 600.0 }
     let _ = f.point(400.0, 300.0, 1)
-    assert f.due(1) is .None
+    assert f.due(1, 16) is .None
     let _ = f.point(400.0, 12.0, 1000)
     let _ = f.step(1000 + SLIDE_NS)
-    assert f.shown == 1.0 && f.due(1000 + SLIDE_NS) is .Some(_)
+    assert f.shown == 1.0 && f.due(1000 + SLIDE_NS, 16) is .Some(_)
     let below = 2000 + SLIDE_NS
     let _ = f.point(400.0, 300.0, below)
     let _ = f.step(below + LINGER_NS - 1)
@@ -387,7 +386,7 @@ test "the bar comes near the top, waits a little below it and then leaves" {
     let _ = f.step(below + LINGER_NS)
     let _ = f.step(below + LINGER_NS + SLIDE_NS)
     assert f.shown == 0.0 && f.hot == .Pane
-    assert f.due(below * 9) is .None
+    assert f.due(below * 9, 16) is .None
 }
 
 test "leaving over the top keeps the bar for a while, leaving elsewhere does not call it" {
@@ -402,7 +401,7 @@ test "leaving over the top keeps the bar for a while, leaving elsewhere does not
     let g = Frame { own: true, w: 900.0, h: 600.0 }
     let _ = g.point(5.0, 50.0, 1000)
     let _ = g.point(-1.0, -1.0, 2000)
-    assert g.due(2000) is .None
+    assert g.due(2000, 16) is .None
 }
 
 test "a hidden bar never takes a click from the first terminal row" {

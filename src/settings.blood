@@ -6,6 +6,8 @@ const MAX_BYTES: u64 = 65536
 const LOOK_NS: u64 = 500000000
 const SIZE_MIN: f64 = 6.0
 const SIZE_MAX: f64 = 72.0
+const FPS_MIN: i64 = 10
+const FPS_MAX: i64 = 1000
 
 pub struct Settings {
     pub notifications: bool = true
@@ -14,6 +16,8 @@ pub struct Settings {
     /// Empty means Pulse's own choice.
     pub font: str = ""
     pub size: f32 = 14.0
+    /// The most frames a second, 0 to follow the display.
+    pub max_fps: u64 = 0
     pub keys: pulse.keys.Keys = pulse.keys.Keys {}
     /// The effect for each event, by name, or "none".
     pub clear: str = "drip"
@@ -123,6 +127,12 @@ pub fn read(text: str, old: Settings, turkish: bool) -> Reading {
             if n >= SIZE_MIN && n <= SIZE_MAX { r.set.size = n.to_f32() } else {
                 r.set.size = old.size
                 r.faults.push(if turkish { "$at: font_size 6 ile 72 arasında bir sayı olmalı" } else { "$at: font_size must be a number from 6 to 72" })
+            }
+        } else if e.key == "max_fps" {
+            let n: i64 = match e.value { .Int { v } => v, _ => -1 }
+            if n == 0 || (n >= FPS_MIN && n <= FPS_MAX) { r.set.max_fps = n.to_u64() } else {
+                r.set.max_fps = old.max_fps
+                r.faults.push(if turkish { "$at: max_fps 0 ya da 10 ile 1000 arasında bir tam sayı olmalı" } else { "$at: max_fps must be 0 or a whole number from 10 to 1000" })
             }
         } else if e.key == "effects" && e.value is .Table { .. } {
             if e.value is .Table { entries: picks } { for c in picks { pick(c, text, old, turkish, mut r) } }
@@ -284,6 +294,10 @@ const TEMPLATE_TR: str = r##"# Pulse ayarları. Kaydedince hemen uygulanır, Pul
 # 6 ile 72 arası.
 #font_size = 14
 
+# Saniyede en çok kare. 0: pencerenin bulunduğu ekranın tazeleme hızı kullanılır.
+# Yazdığın, tıkladığın şey bu sınırı beklemez.
+#max_fps = 0
+
 # Efektler: drip (kan gibi akar), wipe (kırmızı çizgi süpürür), ash (kül gibi dağılır),
 # tv (eski ekran gibi kapanır), flatline (nabız düz çizgi olur). Kapatmak için "none".
 [effects]
@@ -335,6 +349,10 @@ const TEMPLATE: str = r##"# Pulse settings. They apply as soon as you save, no r
 # From 6 to 72.
 #font_size = 14
 
+# The most frames a second. 0 follows the refresh rate of the display the window is on.
+# What you type or click does not wait for the limit.
+#max_fps = 0
+
 # Effects: drip (runs down like blood), wipe (a red line sweeps), ash (scatters like ash),
 # tv (collapses like an old screen), flatline (the heartbeat goes flat). "none" for no effect.
 [effects]
@@ -375,7 +393,7 @@ test "an empty file and the files Pulse writes give the defaults" {
     for text in ["", TEMPLATE, TEMPLATE_TR] {
         let r = read(text, Settings {}, true)
         assert r.faults.len() == 0
-        assert r.set.notifications && !r.set.calm && r.set.size == 14.0 && r.set.font == ""
+        assert r.set.notifications && !r.set.calm && r.set.size == 14.0 && r.set.font == "" && r.set.max_fps == 0
         assert r.set.keys == pulse.keys.Keys {}
         assert r.set.clear == "drip" && r.set.close_pane == "tv" && r.set.close_window == "flatline"
     }
@@ -446,4 +464,14 @@ test "unknown names and shared keys are reported" {
     let r = read("fnot = 1\n[keys]\nzom = \"alt+z\"\nzoom = \"alt+q\"\n", Settings {}, false)
     assert r.faults.len() == 3
     assert r.faults[0].contains("line 1") && r.faults[1].contains("line 3") && r.faults[2].contains("new_pane")
+}
+
+test "max_fps takes 0 or a sensible rate, and keeps the old one otherwise" {
+    assert read("max_fps = 120\n", Settings {}, false).set.max_fps == 120
+    assert read("max_fps = 0\n", Settings { max_fps: 90 }, false).set.max_fps == 0
+    assert read("", Settings { max_fps: 90 }, false).set.max_fps == 0
+    for bad in ["max_fps = 5\n", "max_fps = -1\n", "max_fps = 5000\n", "max_fps = 59.9\n", "max_fps = \"60\"\n"] {
+        let r = read(bad, Settings { max_fps: 90 }, false)
+        assert r.set.max_fps == 90 && r.faults.len() == 1
+    }
 }

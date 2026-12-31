@@ -49,10 +49,10 @@ Move the pointer to the top edge for the header bar. Right-click and choose Sett
 
 | | Pulse | kitty | foot | Konsole |
 |---|---:|---:|---:|---:|
-| Key press to screen | 1.9 ms | 4.3 ms | 2.0 ms | 11.5 ms |
-| Print 20 MB | 130 ms | 168 ms | 151 ms | 368 ms |
-| Launch to first text | 278 ms | 176 ms | 33 ms | 133 ms |
-| Memory | 67 MB | 53 MB | 6 MB | 23 MB |
+| Key press to screen | 1.9 ms | 4.4 ms | 2.1 ms | 11.6 ms |
+| Print 20 MB | 158 ms | 177 ms | 164 ms | 424 ms |
+| Launch to first text | 222 ms | 184 ms | 36 ms | 144 ms |
+| Memory | 62 MB | 53 MB | 6 MB | 23 MB |
 
 Medians from one machine, in a hidden KWin session, with default settings. Launch time and memory are where Pulse is behind. [How we measured](bench/README.md).
 
