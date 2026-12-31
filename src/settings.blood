@@ -19,6 +19,56 @@ pub struct Settings {
     pub clear: str = "drip"
     pub close_pane: str = "tv"
     pub close_window: str = "flatline"
+    /// Effects for commands that succeed.
+    pub commands: Vec<Rule> = []
+}
+
+/// One line of `[effects.commands]`.
+pub struct Rule { pub pattern: str, pub effect: str }
+
+/// Whether one word of a pattern fits a word of a command. `*` stands for any run of letters.
+priv fn fits(pattern: str, word: str) -> bool {
+    let parts: Vec<str> = []
+    for p in pattern.split("*") { parts.push(p.clone()) }
+    if parts.len() == 1 { return pattern == word }
+    let last = parts.len() - 1
+    if !word.starts_with(parts[0]) { return false }
+    let at = parts[0].len()
+    for i in 1..last {
+        if parts[i].len() == 0 { continue }
+        let k = try { std.text.find(word[at..word.len()], parts[i])? } catch { std.NotFound { .. } => return false }
+        at += k + parts[i].len()
+    }
+    word.len() >= at + parts[last].len() && word.ends_with(parts[last])
+}
+
+priv fn words(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in text.replace("\t", " ").split(" ") { if w.len() > 0 { out.push(w.clone()) } }
+    out
+}
+
+/// How specific a rule is for a command: its number of words, then of letters. Nothing when the
+/// command does not start with the pattern's words.
+priv fn weight(pattern: str, command: [str]) -> Option<u64> {
+    let want = words(pattern)
+    if want.len() == 0 || want.len() > command.len() { return .None }
+    let letters = 0u64
+    for i in 0..want.len() {
+        if !fits(want[i], command[i]) { return .None }
+        letters += want[i].replace("*", "").len()
+    }
+    .Some(want.len() * 100000 + letters)
+}
+
+/// The effect of the most specific rule that fits. Between equals the first one wins.
+pub fn effect_for(rules: [Rule], command: str) -> str {
+    let said = words(command)
+    let (best, name) = (0u64, "")
+    for r in rules {
+        if weight(r.pattern, said.view_of()) is .Some(w) && w > best { best = w; name = r.effect.clone() }
+    }
+    name
 }
 
 /// What one reading of the file gave.
@@ -87,6 +137,10 @@ pub fn read(text: str, old: Settings, turkish: bool) -> Reading {
 /// One line of `[effects]`.
 priv fn pick(e: toml.Entry, text: str, old: Settings, turkish: bool, mut r: Reading) {
     let at = place(line_of(text, "effects", e.key), turkish)
+    if e.key == "commands" && e.value is .Table { .. } {
+        if e.value is .Table { entries: rules } { for c in rules { rule(c, text, old, turkish, mut r) } }
+        return
+    }
     if e.key != "clear" && e.key != "close_pane" && e.key != "close_window" {
         r.faults.push(if turkish { "$at: ${e.key} diye bir efekt ayarı yok" } else { "$at: there is no effect setting ${e.key}" })
         return
@@ -94,10 +148,35 @@ priv fn pick(e: toml.Entry, text: str, old: Settings, turkish: bool, mut r: Read
     let name: Option<str> = match e.value { .Str { v } => .Some(v.trim().clone()), _ => .None }
     let good: Option<str> = match name { .Some(n) => if n == "none" || pulse.motion.preset(n) is .Some(_) { .Some(n.clone()) } else { .None }, .None => .None }
     if good is .None {
-        let names = "drip, wipe, ash, tv, flatline"
+        let names = "drip, wipe, ash, tv, flatline, launch, burn"
         r.faults.push(if turkish { "$at: ${e.key} şunlardan biri olmalı: none, $names" } else { "$at: ${e.key} must be one of: none, $names" })
     }
     if e.key == "clear" { r.set.clear = good ?? old.clear.clone() } else if e.key == "close_pane" { r.set.close_pane = good ?? old.close_pane.clone() } else { r.set.close_window = good ?? old.close_window.clone() }
+}
+
+priv fn known(name: str) -> bool { name == "none" || pulse.motion.preset(name) is .Some(_) }
+
+/// The line a command rule stands on. Its key may be in quotes.
+priv fn rule_line(text: str, pattern: str) -> u64 {
+    let (at, inside) = (0u64, "")
+    for raw in text.split("\n") {
+        at += 1
+        let line = raw.trim()
+        if line.starts_with("[") { inside = line.replace("[", "").replace("]", "").trim().clone() }
+        if inside == "effects.commands" && (line.starts_with("\"$pattern\"") || line.starts_with("'$pattern'") || line.starts_with("$pattern ") || line.starts_with("$pattern=")) { return at }
+    }
+    0
+}
+
+priv fn rule(e: toml.Entry, text: str, old: Settings, turkish: bool, mut r: Reading) {
+    let name: str = match e.value { .Str { v } => v.trim().clone(), _ => "" }
+    if words(e.key).len() > 0 && known(name) {
+        r.set.commands.push(Rule { pattern: e.key.clone(), effect: name })
+        return
+    }
+    for o in old.commands { if o.pattern == e.key { r.set.commands.push(Rule { pattern: o.pattern.clone(), effect: o.effect.clone() }) } }
+    let at = place(rule_line(text, e.key), turkish)
+    r.faults.push(if turkish { "$at: \"${e.key}\" için efekt adı şunlardan biri olmalı: none, drip, wipe, ash, tv, flatline, launch, burn" } else { "$at: the effect for \"${e.key}\" must be one of: none, drip, wipe, ash, tv, flatline, launch, burn" })
 }
 
 priv fn slot(k: pulse.keys.Keys, i: u64) -> Option<pulse.keys.Chord> {
@@ -210,6 +289,12 @@ const TEMPLATE_TR: str = r##"# Pulse ayarları. Kaydedince hemen uygulanır, Pul
 # En fazla 0,4 saniye sürer. Kabuk hemen kapanır.
 #close_window = "flatline"
 
+# Bir komut başarıyla bitince oynayan efektler. Kalıp, komutun kelimelerine baştan uyar; * her şeye
+# uyar. Birden fazla kalıp uyarsa en ayrıntılısı kazanır. Başlangıçta hiçbiri yoktur.
+[effects.commands]
+#"git push" = "launch"
+#"rm -rf *" = "burn"
+
 # Tuş adları: ctrl, alt, shift, super, harfler, rakamlar, f1-f12, enter, tab, space, up, down...
 # Bir tuşu kapatmak için "" yaz.
 [keys]
@@ -252,6 +337,12 @@ const TEMPLATE: str = r##"# Pulse settings. They apply as soon as you save, no r
 #close_pane = "tv"
 # At most 0.4 seconds. The shell ends at once.
 #close_window = "flatline"
+
+# Effects for commands that succeed. A pattern matches a command's words from the start, * matches
+# anything, and the most specific pattern wins. There are none until you write one.
+[effects.commands]
+#"git push" = "launch"
+#"rm -rf *" = "burn"
 
 # Key names: ctrl, alt, shift, super, letters, digits, f1-f12, enter, tab, space, up, down...
 # Write "" to turn a key off.
@@ -298,6 +389,26 @@ test "the written examples are settings that work" {
         assert r.faults.len() == 0
         assert r.set.keys == pulse.keys.Keys {}
     }
+}
+
+test "a command rule matches the words from the start, the most specific wins" {
+    let rules: Vec<Rule> = [Rule { pattern: "git *", effect: "ash" }, Rule { pattern: "git push", effect: "launch" }, Rule { pattern: "rm -rf *", effect: "burn" }, Rule { pattern: "git push --force", effect: "none" }, Rule { pattern: "make*", effect: "wipe" }]
+    assert effect_for(rules.view_of(), "git push origin main") == "launch"
+    assert effect_for(rules.view_of(), "git push --force") == "none"
+    assert effect_for(rules.view_of(), "git  pull") == "ash"
+    assert effect_for(rules.view_of(), "git") == ""
+    assert effect_for(rules.view_of(), "echo git push") == ""
+    assert effect_for(rules.view_of(), "rm -rf build") == "burn"
+    assert effect_for(rules.view_of(), "rm -rf") == ""
+    assert effect_for(rules.view_of(), "makepkg -s") == "wipe"
+    assert fits("a*c*e", "abcde") && !fits("a*c*e", "abde") && !fits("ab*ba", "aba")
+}
+
+test "command rules are read, and a wrong one is named with its line" {
+    let r = read("[effects.commands]\n\"git push\" = \"launch\"\n\"rm -rf *\" = \"boom\"\n", Settings {}, false)
+    assert r.set.commands.len() == 1 && r.set.commands[0].pattern == "git push" && r.set.commands[0].effect == "launch"
+    assert r.faults.len() == 1 && r.faults[0].contains("line 3")
+    assert read("", r.set, false).set.commands.len() == 0
 }
 
 test "every setting is read" {

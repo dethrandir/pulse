@@ -114,6 +114,10 @@ workspace = "super"          # held together with 1 to 9
 clear = "ash"                # "drip" (default), "wipe", "ash" or "none"
 close_pane = "tv"
 close_window = "none"        # "flatline" is the default
+
+[effects.commands]           # none until you write one
+"git push" = "launch"
+"rm -rf *" = "burn"
 ```
 
 The other keys are `close_pane`, `latest_news`, `bring_back`, `focus` and `move` (with the arrows) and `send` (with 1 to 9). A mistake shows up on the strip at the bottom with its line number, and the old value stays in use.
@@ -131,6 +135,8 @@ Something that disappears leaves a copy of itself that plays for 0.3 to 0.4 seco
 | `flatline` | the heartbeat line goes flat and the window goes dark | `close_window` |
 
 `clear` plays only when you clear the screen at the shell: the `clear` or `reset` command, or Ctrl+L at the prompt (zsh and bash). Programs that clear to redraw themselves, such as editors, pagers and agents, never set it off. An alias such as `c=clear` is not recognised.
+
+`[effects.commands]` plays an effect when a command **succeeds**. A pattern matches the command's words from the start, and `*` stands for any letters in a word (`*` alone is any one word). If several patterns fit, the one with the most words wins, then the one with the most letters; `"none"` carves out an exception. `launch` lifts a copy of the command and its output off the screen, `burn` burns it away. The real text stays. A failed command keeps the glitch.
 
 With `reduced_motion` no effect plays, a failed command gets a red bar beside it, a finished one a still red edge, and news stands in place instead of sliding.
 

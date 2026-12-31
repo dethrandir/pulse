@@ -131,7 +131,7 @@ pub fn sweep(mut leaving: Vec<std.sys.Thread<bool>>) {
 
 /// Takes in the shell's output, at most `most` bytes, so a flood cannot freeze the window.
 /// A shell that ended or cannot be read is marked as ended.
-pub fn read(mut p: Pane, mut line: Line, media: ui.terminal.KittyTransferLimits, mut rx: std.bytes.Bytes, most: u64, now: u64, wipe: Option<pulse.motion.Spec>, slow: f32, mut actions: Vec<ui.terminal.PaneAction>) -> u64
+pub fn read(mut p: Pane, mut line: Line, media: ui.terminal.KittyTransferLimits, mut rx: std.bytes.Bytes, most: u64, now: u64, wipe: Option<pulse.motion.Spec>, rules: [pulse.settings.Rule], slow: f32, mut actions: Vec<ui.terminal.PaneAction>) -> u64
     needs { ui.WindowHost, pty.PtySys, std.os.Libc, ui.terminal.KittyTransferSys }
 {
     let got: u64 = 0
@@ -159,6 +159,9 @@ pub fn read(mut p: Pane, mut line: Line, media: ui.terminal.KittyTransferLimits,
         p.job.observe(p.state.term, now)
         // The program that reported it has ended.
         if busy && !p.effect.busy() { p.works = false; p.waits = false; p.voice = pulse.news.Voice {} }
+        if std.mem.replace(mut p.effect.landed, false) && p.shown && rules.len() > 0 {
+            if pulse.motion.preset(pulse.settings.effect_for(rules, p.effect.command)) is .Some(spec) { celebrate(mut p, spec, now, slow) }
+        }
     }
     got
 }
@@ -201,9 +204,25 @@ priv fn wiped(mut p: Pane, spec: pulse.motion.Spec, now: u64, slow: f32) {
     if !g.empty() { p.ghost = .Some(move g) }
 }
 
+/// Copies the block of the command that has just ended, to play over the real text, which stays.
+priv fn celebrate(mut p: Pane, spec: pulse.motion.Spec, now: u64, slow: f32) {
+    if p.state.has_pending_snapshot() { p.state.flush_snapshot() }
+    if !(p.state.term.modes.screen is .Primary) || p.state.snap.scroll.viewport_offset != 0 { return }
+    let top = p.state.term.primary.viewport_abs_row(0)
+    let from = std.num.max(p.effect.first, top) - top
+    let to = std.num.max(p.effect.last, top) - top
+    if from >= to { return }
+    let g = pulse.ghost.new(spec, ui.Rect.new(0.0, 0.0, p.at.w, p.at.h), p.state.metrics, p.state.font_size_pt, now, slow)
+    g.line = top
+    g.take(p.state, 0.0, 0.0, from, to)
+    if !g.empty() { p.ghost = .Some(move g) }
+}
+
 /// Moves the effect on. True means the window must be drawn, including once to clear it.
 pub fn Pane.haunt(mut p: Pane, now: u64) -> bool {
-    if p.ghost is .Some(_) && (!(p.state.term.modes.screen is .Primary) || p.state.snap.scroll.viewport_offset != 0) {
+    // A copy that lies over the screen is wrong as soon as the lines under it move.
+    let moved = p.ghost is .Some(g) && !g.yields && g.line != p.state.term.primary.viewport_abs_row(0)
+    if p.ghost is .Some(_) && (moved || !(p.state.term.modes.screen is .Primary) || p.state.snap.scroll.viewport_offset != 0) {
         p.ghost = .None
         return true
     }
@@ -238,6 +257,7 @@ pub fn draw<Msg>(p: Pane, at: ui.Rect, pt: f32, edge: Option<ui.Color>, back_key
             // Under the terminal, so what is typed meanwhile is on top.
             if p.ghost is .Some(g) && g.yields { pulse.ghost.draw(g, pulse.ghost.occupied(p.state).view_of(), p.state.snap.size.cols, mut v) }
             ui.terminal.view_pane(p.state, mut v)
+            if p.ghost is .Some(g) && !g.yields { pulse.ghost.draw(g, [], 0, mut v) }
             pulse.effect.draw_over(p.effect, mut v)
             pulse.job.draw(p.job, p.state, p.at.w, p.at.h, back_key, turkish, mut v)
             if edge is .Some(color) {
@@ -285,6 +305,12 @@ test "at the prompt only Ctrl+L counts, and once" {
     p.wiped_at = 1100
     wiped(mut p, pulse.motion.Spec {}, 1200, 1.0)
     assert p.ghost is .None
+}
+
+test "a succeeded command with a rule is copied from its block" {
+    let p = pictured("older\r\n$PROMPT git push\r\n\u{1b}]133;C\u{7}sent\r\n\u{1b}]133;D;0\u{7}$PROMPT")
+    celebrate(mut p, pulse.motion.Spec {}, 5, 1.0)
+    assert p.ghost is .Some(g) && !g.yields && g.glyphs[0].row == 1 && g.glyphs.len() == 12
 }
 
 test "full screen programs and shells that report nothing are left alone" {

@@ -160,6 +160,10 @@ Başka sekmeden haber gelince: [Ö]
 - Ctrl+L basılı tutulursa ilk efekt sürer.
 - `close_window` en fazla 0,4 saniyedir. Kabuk hemen kapanır. Çizim takılsa da süreç kapanır. Süreç öldürülürse efekt yoktur.
 - `reduced_motion` açıkken hiçbiri oynamaz.
+- `[effects.commands]`: komut **başarıyla** bitince oynayan efekt, örneğin `"git push" = "launch"`. Başlangıçta kural yoktur. [K]
+  - Kalıp komutun kelimelerine baştan uyar. `*` kelime içinde her şeye uyar; tek başına bir kelimedir.
+  - Birden fazla kalıp uyarsa kelimesi çok olan, sonra harfi çok olan kazanır. `"none"` istisna yazmaya yarar.
+  - `launch` ve `burn` komut bloğunun kopyasını oynatır. Gerçek yazı kalır. Hatalı komutta glitch sürer.
 
 ## 8. Animasyon, hız ve bellek
 - Animasyon tuş girişini ve çıktıyı bekletmez. Ekranda değişen bir şey yokken kare çizilmez. [K]

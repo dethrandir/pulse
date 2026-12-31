@@ -37,6 +37,8 @@ pub struct Ghost {
     pub pt: f32
     /// What is on the new screen is not covered, where this is true.
     pub yields: bool = false
+    /// The first line in view when the copy was taken.
+    pub line: u64 = 0
     pub pad_x: f32 = 0.0
     pub pad_y: f32 = 0.0
     pub glyphs: Vec<Glyph> = []
@@ -381,7 +383,7 @@ priv fn streak<Msg>(g: Ghost, column: Column, mut v: ui.View<Msg>) {
     if long < 1.0 { return }
     let wet = std.num.min(n.own * 3.0, 1.0) * (1.0 - pulse.motion.unit((g.t - 0.78) / 0.22))
     let thin = pulse.motion.noise(col, 41)
-    let wide = std.num.max(g.cw * (0.18 + 0.72 * thin * thin), 2.0)
+    let wide = std.num.max(g.cw * (0.18 + 0.72 * thin * thin), 2.0) * if down { 1.0 } else { 0.55 }
     let color = pulse.motion.mix(g.spec.color, g.spec.then ?? g.spec.color, n.own)
     let x = column.x + g.cw / 2.0
     for k in 0..8u64 {
@@ -390,6 +392,8 @@ priv fn streak<Msg>(g: Ghost, column: Column, mut v: ui.View<Msg>) {
         let thick = wide * (0.3 + 0.1 * k.to_f32())
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x - thick / 2.0, at, thick, part + 0.6), fill: ink(color, wet * std.num.min(0.45 + 0.1 * k.to_f32(), 1.0)) })
     }
+    // Only what runs down ends in a drop; what rises leaves a tail behind.
+    if !down { return }
     let round = wide * 1.5
     let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x - round / 2.0, head - round * 0.4, round, round * 1.2), fill: ink(color, wet), radius: round / 2.0 })
 }

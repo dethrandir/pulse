@@ -62,10 +62,16 @@ pub fn preset(name: str) -> Option<Spec> {
     if name == "flatline" {
         return .Some(Spec { ms: 400, ease: .Out, fade_from: 0.0, line: .Heartbeat })
     }
+    if name == "launch" {
+        return .Some(Spec { ms: 400, order: .Center, stagger: 0.1, y: -22.0, ease: .In, fade_from: 0.6, color: 0xFF5A68, tint_at: 0.5, trail: 3.0 })
+    }
+    if name == "burn" {
+        return .Some(Spec { ms: 400, order: .Bottom, stagger: 0.38, jitter: 0.2, y: -4.0, spread_x: 2.0, spread_y: 1.6, ease: .In, fade_from: 0.55, color: 0xFF8A00, then: .Some(0xD01400), tint_at: 0.15, soak: 0.2, dust_from: 0.4, ember: 0.45 })
+    }
     .None
 }
 
-pub const PRESETS: [str; 5] = ["drip", "wipe", "ash", "tv", "flatline"]
+pub const PRESETS: [str; 7] = ["drip", "wipe", "ash", "tv", "flatline", "launch", "burn"]
 
 /// A number from 0 to 1 that stays the same for the same input.
 @overflow(wrap)

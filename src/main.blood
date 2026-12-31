@@ -345,8 +345,10 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
             let .Some(i) = app.index(id) else { continue }
             let out: Vec<ui.terminal.PaneAction> = []
             let wipe = app.spec(app.set.clear)
+            let rules: Vec<pulse.settings.Rule> = []
+            if !app.set.calm { for r in app.set.commands { rules.push(pulse.settings.Rule { pattern: r.pattern.clone(), effect: r.effect.clone() }) } }
             let had = app.panes[i].ghost is .Some(_)
-            let got = pulse.pane.read(mut app.panes[i], mut shells.lines[n], app.kit.media, mut rx, most, now, wipe, app.slow, mut out)
+            let got = pulse.pane.read(mut app.panes[i], mut shells.lines[n], app.kit.media, mut rx, most, now, wipe, rules.view_of(), app.slow, mut out)
             if had || app.panes[i].ghost is .Some(_) { app.dirty = true }
             if got >= most { flooded = true }
             app.panes[i].state.tick(now, mut out)
