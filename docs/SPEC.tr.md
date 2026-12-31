@@ -143,7 +143,7 @@ Başka sekmeden haber gelince: [Ö]
 
 - **Dosya:** `~/.config/pulse-terminal/pulse.toml` (`XDG_CONFIG_HOME` varsa orada). `pulse` klasörü PulseAudio'nun olduğu için kullanılmaz. Dosya yoksa her şey varsayılandır.
 - **Açmak:** sağ tık, Ayarlar. Dosya yoksa açıklamalı bir örnek yazılır ve varsayılan düzenleyicide açılır.
-- **Ayarlar:** `notifications`, `reduced_motion`, `font`, `font_size` (6-72). [K: bildirim, hareket, boyut, tuşlar; Ö: font]
+- **Ayarlar:** `notifications`, `reduced_motion`, `font`, `font_size` (6-72), `max_fps` (0 ya da 10-1000). [K: bildirim, hareket, boyut, tuşlar; Ö: font]
 - **`[keys]`:** `new_pane`, `close_pane`, `zoom`, `latest_news`; oklarla `focus` ve `move`; 1-9 ile `workspace` ve `send`. `""` tuşu kapatır. Ctrl, Alt veya Super içermeyen tuş kabul edilmez (F1-F12 hariç), yoksa o harf yazılamaz.
 - **Uygulanması:** Pulse dosyaya yarım saniyede bir bakar ve art arda iki bakışta aynı olan yeni içeriği uygular. Böylece yarım kaydedilmiş dosya okunmaz. Açık paneller kapanmaz.
 - **Hata:** satır numarasıyla bantta yazar, Pulse arkadaysa bildirim de gelir. Yanlış ayar eski değerinde kalır, diğerleri uygulanır. TOML bozuksa hiçbir şey değişmez. Dosya düzelince mesaj kalkar.
@@ -171,6 +171,7 @@ Başka sekmeden haber gelince: [Ö]
 
 ## 8. Animasyon, hız ve bellek
 - Animasyon tuş girişini ve çıktıyı bekletmez. Ekranda değişen bir şey yokken kare çizilmez. [K]
+- Efektler, glitch, kalp atışı, haber şeridi, kaydırma ve yoğun çıktı, pencerenin bulunduğu ekranın tazeleme hızında çizilir; pencere başka ekrana taşınınca hız da değişir. `max_fps` (0: ekranı izle) bunu düşürür; yazılan ve tıklanan bu sınırı beklemez. Efektler her hızda aynı süre sürer, yalnız daha akıcı olur. [K]
 - Hedef sayılar aynı makinede kitty, foot, Konsole ve bterm ölçülerek konur. [K: ölçme] Sonuçlar: [bench/README.md](../bench/README.md).
 - Tuş gecikmesi ölçüldü: ortanca 1,9 ms (kitty 4,3, foot 2,0). İlk çıktı 222 ms'de görünür (kitty 184, foot 36); kabuk 33 ms'de çalışır.
 - Çok çıktı gelirken Pulse okumayı sürdürür ve ekranı tazeleme başına bir kez çizer. 20 MB `cat` 130-160 ms sürer (kitty 160-180, foot 145-165).

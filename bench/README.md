@@ -72,6 +72,17 @@ On this hybrid machine the AMD driver alone cannot be used: the compositor draws
 
 ## Output and idle
 
-Until 31 December Pulse drew a frame after every batch it read and waited for the display each time, which held back the program inside: `cat` of 20 MB took 1.8 s. It now keeps reading between frames and draws once per refresh while output pours in. The timer is set for 60 Hz, so on a faster display a flood is still drawn about 66 times a second.
+Until 31 December Pulse drew a frame after every batch it read and waited for the display each time, which held back the program inside: `cat` of 20 MB took 1.8 s. It now keeps reading between frames while output pours in, and draws when the display can take a frame.
+
+Drawing follows the refresh rate the compositor reports for the display the window is on. Frames a second in a hidden KWin session whose virtual output was given a 199.6 Hz mode, counted with timestamps:
+
+| | 60 Hz | 200 Hz before | 200 Hz now |
+|---|---|---|---|
+| heartbeat, news strip, `clear` effect, glitch | 60 | 200 | 200 |
+| wheel scrolling (median interval) | | 60 | 170 |
+| `yes` | 60 | 51 | 110 to 160 |
+| `cat` of 20 MB (ms, timed in the shell, medians of three runs) | | 131 to 143 | 150 to 160 |
+
+The effects already kept up at 200 Hz, because the display's turn wakes the window; the news strip moved slower there, as it counted in whole milliseconds. `yes` is limited by reading its many short lines. `max_fps` at 144, 90 and 30 gave 144, 90 and 30 frames a second. At 200 Hz `cat` is 10 to 20 % slower than before, the price of the extra frames; at 60 Hz it is unchanged, as are key latency, start and idle CPU.
 
 A flood that never ends, such as `yes`, now takes about three quarters of one core, where it took less than a tenth before, because the program is no longer held back. An idle window wakes only for the graphics driver's own thread; the settings and effect files are watched with inotify, and the cursor timer runs only for a program that asks for a blinking cursor.

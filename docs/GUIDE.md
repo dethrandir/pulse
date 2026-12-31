@@ -90,6 +90,7 @@ notifications = false        # no desktop notifications
 reduced_motion = true        # still marks instead of sliding, shaking and beating
 font = "Hack"
 font_size = 12.5
+max_fps = 100               # 0 (default) follows the display
 
 [keys]
 new_pane = "ctrl+shift+t"
@@ -105,6 +106,8 @@ close_window = "none"        # "flatline" is the default
 "git push" = "launch"
 "rm -rf *" = "burn"
 ```
+
+Pulse draws as often as the display the window is on refreshes, also after you move it to another one. `max_fps` (10 to 1000) lowers that, for example to save power. Keys, clicks and their echo do not wait for the limit, and effects last as long at any rate.
 
 The other keys are `close_pane`, `latest_news`, `bring_back`, `focus` and `move` (with the arrows) and `send` (with 1 to 9). A mistake shows up on the strip at the bottom with its line number, and the old value stays in use.
 
