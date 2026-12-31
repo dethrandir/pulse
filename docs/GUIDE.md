@@ -126,6 +126,7 @@ workspace = "super"          # held together with 1 to 9
 clear = "ash"                # "drip" (default), "wipe", "ash" or "none"
 close_pane = "tv"
 close_window = "none"        # "flatline" is the default
+open_window = "tv"           # "heartbeat" (default), "tv" or "none"
 
 [effects.commands]           # none until you write one
 "git push" = "launch"
@@ -147,6 +148,8 @@ Something that disappears leaves a copy of itself that plays for 0.3 to 0.4 seco
 | `ash` | the letters scatter | |
 | `tv` | folds to a line, then a point, while the neighbours move in | `close_pane` |
 | `flatline` | the heartbeat line goes flat and the window goes dark | `close_window` |
+
+A new window opens with an effect of its own, `open_window`: `heartbeat` runs one beat across the dark, then the line parts and the terminal comes into view; `tv` warms up from a point like an old screen. It takes half a second. The shell starts behind it, and the first key or click ends it at once.
 
 `clear` plays only when you clear the screen at the shell: the `clear` or `reset` command, or Ctrl+L at the prompt (zsh and bash). Programs that clear to redraw themselves, such as editors, pagers and agents, never set it off. An alias such as `c=clear` is not recognised.
 

@@ -375,6 +375,9 @@ def outside(opts, argv):
         (home / ".config" / "kxkbrc").write_text("[Layout]\nUse=true\nLayoutList=us\n")
         # Without this a new window fades in, and its true colors come late.
         (home / ".config" / "kdeglobals").write_text("[KDE]\nAnimationDurationFactor=0\n")
+        # The opening effect would cover the first text.
+        (home / ".config" / "pulse-terminal").mkdir()
+        (home / ".config" / "pulse-terminal" / "pulse.toml").write_text('[effects]\nopen_window = "none"\n')
         # No service directories: nothing of the desktop can be activated on this bus.
         (tmp / "bus.conf").write_text(
             f"<busconfig><type>session</type><listen>unix:path={tmp}/bus</listen><auth>EXTERNAL</auth>"

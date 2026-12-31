@@ -23,6 +23,8 @@ pub struct Settings {
     pub clear: str = "drip"
     pub close_pane: str = "tv"
     pub close_window: str = "flatline"
+    /// How the window opens: "heartbeat", "tv" or "none".
+    pub open_window: str = "heartbeat"
     /// Effects for commands that succeed.
     pub commands: Vec<Rule> = []
 }
@@ -149,6 +151,13 @@ priv fn pick(e: toml.Entry, text: str, old: Settings, turkish: bool, mut r: Read
     let at = place(line_of(text, "effects", e.key), turkish)
     if e.key == "commands" && e.value is .Table { .. } {
         if e.value is .Table { entries: rules } { for c in rules { rule(c, text, old, turkish, mut r) } }
+        return
+    }
+    if e.key == "open_window" {
+        let name = match e.value { .Str { v } => v.trim().clone(), _ => "" }
+        if name == "none" || pulse.dawn.kind(name) is .Some(_) { r.set.open_window = name; return }
+        r.faults.push(if turkish { "$at: open_window şunlardan biri olmalı: none, heartbeat, tv" } else { "$at: open_window must be one of: none, heartbeat, tv" })
+        r.set.open_window = old.open_window.clone()
         return
     }
     if e.key != "clear" && e.key != "close_pane" && e.key != "close_window" {
@@ -306,6 +315,9 @@ const TEMPLATE_TR: str = r##"# Pulse ayarları. Kaydedince hemen uygulanır, Pul
 #close_pane = "tv"
 # En fazla 0,4 saniye sürer. Kabuk hemen kapanır.
 #close_window = "flatline"
+# Pencere açılırken: heartbeat (karanlıkta bir nabız, çizgi ikiye ayrılır), tv (eski ekran gibi
+# açılır) ya da "none". Yarım saniye sürer, bir tuşa ya da fareye basınca hemen kalkar.
+#open_window = "heartbeat"
 
 # Kendi efektini effects/<ad>.toml dosyasına yazıp adını buraya verebilirsin (örnek: docs/effects/).
 
@@ -361,6 +373,9 @@ const TEMPLATE: str = r##"# Pulse settings. They apply as soon as you save, no r
 #close_pane = "tv"
 # At most 0.4 seconds. The shell ends at once.
 #close_window = "flatline"
+# When the window opens: heartbeat (one beat in the dark, then the line parts), tv (warms up like
+# an old screen) or "none". It takes half a second, and a key or click ends it at once.
+#open_window = "heartbeat"
 
 # You can write your own in effects/<name>.toml and give its name here (example: docs/effects/).
 
@@ -395,7 +410,7 @@ test "an empty file and the files Pulse writes give the defaults" {
         assert r.faults.len() == 0
         assert r.set.notifications && !r.set.calm && r.set.size == 14.0 && r.set.font == "" && r.set.max_fps == 0
         assert r.set.keys == pulse.keys.Keys {}
-        assert r.set.clear == "drip" && r.set.close_pane == "tv" && r.set.close_window == "flatline"
+        assert r.set.clear == "drip" && r.set.close_pane == "tv" && r.set.close_window == "flatline" && r.set.open_window == "heartbeat"
     }
 }
 
@@ -404,6 +419,13 @@ test "effects are chosen by name, and a wrong one keeps the old" {
     assert r.set.clear == "ash" && r.set.close_pane == "none" && r.set.close_window == "tv"
     assert r.faults.len() == 2
     assert r.faults[0].contains("line 4") && r.faults[1].contains("line 5")
+}
+
+test "the opening has names of its own" {
+    assert read("[effects]\nopen_window = \"tv\"\n", Settings {}, false).set.open_window == "tv"
+    assert read("[effects]\nopen_window = \"none\"\n", Settings {}, false).faults.len() == 0
+    let r = read("[effects]\nopen_window = \"drip\"\n", Settings { open_window: "tv" }, false)
+    assert r.set.open_window == "tv" && r.faults.len() == 1 && r.faults[0].contains("line 2")
 }
 
 test "the written examples are settings that work" {

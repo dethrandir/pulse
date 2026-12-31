@@ -42,6 +42,8 @@ struct App {
     /// The window's last picture, and whether it is the only thing left to show.
     farewell: Option<pulse.ghost.Ghost> = .None
     closing: bool = false
+    /// The window's opening, until it is over or someone types.
+    dawn: Option<pulse.dawn.Dawn> = .None
     /// The user's own effects, and what is wrong with the settings file.
     book: pulse.book.Book = pulse.book.Book {}
     said: Vec<str> = []
@@ -70,6 +72,11 @@ fn App.place(app: App, p: pulse.pane.Pane) -> ui.Rect {
         return ui.Rect.new(s.from.x + (s.to.x - s.from.x) * k, s.from.y + (s.to.y - s.from.y) * k, s.from.w + (s.to.w - s.from.w) * k, s.from.h + (s.to.h - s.from.h) * k)
     }
     p.at
+}
+
+/// Someone uses the window, so its opening is over.
+fn App.wake(mut app: App) {
+    if app.dawn is .Some(_) { app.dawn = .None; app.dirty = true }
 }
 
 /// The whole window as it is now, for the effect of closing it.
@@ -352,6 +359,7 @@ priv fn draw(app: App, mut v: ui.View<u8>) {
         pulse.digest.draw(app.digest, app.frame.w, app.frame.h, mut v)
         pulse.menu.draw(app.menu, app.set.keys, mut v)
         if app.ask is .Some(a) { pulse.paste.draw(a, app.frame.w, app.frame.h, app.kit.face, app.menu.turkish, mut v) }
+        if app.dawn is .Some(d) { pulse.dawn.draw(d, app.frame.w, app.frame.h, mut v) }
         pulse.frame.draw(app.frame, app.tabs(), mut v)
     }
 }

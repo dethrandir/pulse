@@ -329,6 +329,7 @@ priv fn run(opts: Options) -> u8
     if opts.shot is .None { let _ = sh.set_visible(true) }
     app.frame.pinned = opts.bar
     if opts.shot is .Some(_) { app.frame.own = true }
+    if opts.shot is .None && !app.set.calm { if pulse.dawn.kind(app.set.open_window) is .Some(kind) { app.dawn = .Some(pulse.dawn.Dawn { kind, slow: app.slow }) } }
 
     let shells = Shells {}
     // The shells must be closed even when the session fails, so errors stop here.
@@ -453,6 +454,13 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
             moving = true
             if app.gone is .None { app.slides = [] }
         }
+        if app.dawn is .Some(was) {
+            let d = was
+            let going = d.step(now)
+            app.dawn = if going { .Some(d) } else { .None }
+            app.dirty = true
+            moving = true
+        }
         for p in mut app.panes {
             if p.haunt(now) && p.shown { app.dirty = true; if p.ghost is .Some(_) { moving = true } }
             if p.effect.step(now) && p.shown { app.dirty = true }
@@ -474,6 +482,7 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
             let _ = if opts.shot is .Some(_) { sh.present_offscreen(mut scene, kind, false) } else { sh.present(mut scene, kind, scene.wants_frame()) }
             // Counted from here, after the wait for the display.
             pace.shown(std.sys.Clock.now())
+            if app.dawn is .Some(was) { let d = was; d.shown(std.sys.Clock.now()); app.dawn = .Some(d) }
             if meter.frame(std.sys.Clock.now(), mhz) is .Some(line) { tell_frames(line) }
             for p in mut app.panes { if p.shown { p.state.mark_presented() } }
             if std.mem.replace(mut app.ask, .None) is .Some(q) {

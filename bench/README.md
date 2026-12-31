@@ -41,7 +41,7 @@ Key latency has 48 samples per terminal over 8 launches, first output 8 launches
 - The step between samples is about 1 ms.
 - Defaults count: kitty waits a few milliseconds on purpose (`input_delay`, `repaint_delay`) and was not tuned.
 
-**First output** runs from starting the process until text printed by the program inside is on screen. KWin's window animation is off, or its fade would be measured. A blank first frame cannot be told apart from the black desktop, so it is not measured.
+**First output** is measured with `open_window = "none"`, as the opening effect would cover the text. It runs from starting the process until text printed by the program inside is on screen. KWin's window animation is off, or its fade would be measured. A blank first frame cannot be told apart from the black desktop, so it is not measured.
 
 **`cat`** ends when `cat` returns, not when the last frame is on screen. **Memory** is the terminal process alone, and includes its share of the GPU driver. **Idle CPU** counts in steps of 0.1 %.
 

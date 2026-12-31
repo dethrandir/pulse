@@ -335,6 +335,7 @@ priv fn handle(ev: ui.engine.HostEvent, mut app: App, mut scene: ui.Scene<u8>, m
     needs { ui.WindowHost, pulse.frame.FrameSys }
 {
     if ev.kind == ui.engine.EV_QUIT { return .Quit }
+    if is_down(ev) || ev.kind == ui.engine.EV_KEY || ev.kind == ui.engine.EV_TEXT { app.wake() }
     let out: Vec<ui.terminal.PaneAction> = []
     let wish = route(ev, mut app, mut scene, mut sh, mut tracker, mut st, now, mut out, mut asked)
     let id = match st.held { .Some(h) => h, .None => app.tiles.focus }

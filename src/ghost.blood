@@ -331,27 +331,34 @@ priv fn line(g: Ghost, mut c: ui.canvas.Ctx) {
 
 /// One last beat that runs across, then a flat line that dies.
 priv fn heartbeat(mut c: ui.canvas.Ctx, w: f32, h: f32, t: f32) {
-    let mid = h / 2.0
-    let reach = std.num.min(h * 0.22, 90.0)
     // The beat is strong while it is drawn, then sinks into the line.
     let strong = 1.0 - pulse.motion.ease(.InOut, pulse.motion.through(t, 0.42, 0.72))
     let dead = 1.0 - pulse.motion.through(t, 0.8, 1.0)
-    let head = pulse.motion.unit(t / 0.5) * w
+    trace(mut c, w, h, pulse.motion.unit(t / 0.5) * w, strong, dead)
+}
+
+/// The line of a heartbeat across the middle, drawn as far as `head`. `strong` is the height of its
+/// beat and `alpha` how bright it is, both from 0 to 1.
+pub fn trace(mut c: ui.canvas.Ctx, w: f32, h: f32, head: f32, strong: f32, alpha: f32) {
+    let mid = h / 2.0
+    let reach = std.num.min(h * 0.22, 90.0)
     let xs: [f32; 10] = [0.0, 0.36, 0.40, 0.44, 0.47, 0.51, 0.56, 0.59, 0.65, 1.0]
     let ys: [f32; 10] = [0.0, 0.0, -0.18, 0.0, 0.25, -1.0, 0.55, 0.0, 0.0, 0.0]
-    for (width, alpha) in [(9.0f32, 0.14f32), (4.0, 0.35), (1.8, 1.0)] {
-        let st = ui.canvas.StrokeStyle { width, ink: ink(BLOOD, alpha * dead) }
+    let tip = mid
+    for (width, part_of) in [(9.0f32, 0.14f32), (4.0, 0.35), (1.8, 1.0)] {
+        let st = ui.canvas.StrokeStyle { width, ink: ink(BLOOD, part_of * alpha) }
         for i in 0..9u64 {
             let (ax, bx) = (xs[i] * w, xs[i + 1] * w)
             if ax >= head { break }
             let part = pulse.motion.unit((head - ax) / std.num.max(bx - ax, 1.0))
             let (ay, by) = (mid + ys[i] * reach * strong, mid + ys[i + 1] * reach * strong)
-            c.line(ui.canvas.Pt.new(ax, ay), ui.canvas.Pt.new(ax + (bx - ax) * part, ay + (by - ay) * part), st)
+            tip = ay + (by - ay) * part
+            c.line(ui.canvas.Pt.new(ax, ay), ui.canvas.Pt.new(ax + (bx - ax) * part, tip), st)
         }
     }
     if head < w {
-        let dot = ui.canvas.StrokeStyle { width: 6.0, ink: ink(0xFFD0D4, dead) }
-        c.line(ui.canvas.Pt.new(head - 1.0, mid), ui.canvas.Pt.new(head + 1.0, mid), dot)
+        let dot = ui.canvas.StrokeStyle { width: 6.0, ink: ink(0xFFD0D4, alpha) }
+        c.line(ui.canvas.Pt.new(head - 1.0, tip), ui.canvas.Pt.new(head + 1.0, tip), dot)
     }
 }
 
