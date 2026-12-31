@@ -3,6 +3,7 @@
 die() { echo "run.sh: $*"; exit 1; }
 
 kwin_wayland --virtual --no-lockscreen --socket wl --width "$PT_WIDTH" --height "$PT_HEIGHT" \
+    --output-count "$PT_OUTPUTS" \
     >"$PT_OUT/kwin.log" 2>&1 &
 KWIN_PID=$!
 for _ in $(seq 100); do [ -S "$XDG_RUNTIME_DIR/wl" ] && break; sleep 0.1; done
