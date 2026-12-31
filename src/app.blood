@@ -29,6 +29,8 @@ struct App {
     settled: Vec<u64> = []
     /// The pane that an Alt+drag would trade places with.
     target: Option<u64> = .None
+    /// A paste that waits for an answer. It takes every key.
+    ask: Option<pulse.paste.Ask> = .None
     dirty: bool = true
     /// The time of the frame being drawn.
     now: u64 = 0
@@ -114,6 +116,8 @@ fn App.settle(mut app: App, now: u64, mut actions: Vec<Asked>) {
         for a in move out { actions.push(Asked { id: p.id, what: move a }) }
     }
     for id in seen { app.tell("seen", id, "", 0) }
+    // A paste must not be answered for a pane that is out of view or gone.
+    if app.ask is .Some(a) && !(app.index(a.pane) is .Some(i) && app.panes[i].shown) { app.ask = .None }
     app.dirty = true
 }
 
@@ -253,6 +257,7 @@ priv fn draw(app: App, mut v: ui.View<u8>) {
         }
         pulse.digest.draw(app.digest, app.frame.w, app.frame.h, mut v)
         pulse.menu.draw(app.menu, app.set.keys, mut v)
+        if app.ask is .Some(a) { pulse.paste.draw(a, app.frame.w, app.frame.h, app.kit.face, app.menu.turkish, mut v) }
         pulse.frame.draw(app.frame, app.tabs(), mut v)
     }
 }

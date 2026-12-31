@@ -89,6 +89,12 @@ Each window listens on its own Unix socket in `$XDG_RUNTIME_DIR/pulse-terminal`,
 
 The button only types into an empty command line. With text there it is dimmed and does nothing. It goes away when any command runs. This needs zsh or bash, and in other shells `Ctrl+Z` is passed on untouched. In zsh's vi mode Pulse also binds undo to `Ctrl+_` when nothing else uses that key.
 
+## Pasting several lines
+
+A program with bracketed paste, such as a current zsh or bash, holds pasted text until you press Enter, so Pulse pastes at once. Without it every line break would run a command. Then Pulse asks first: it shows the number of lines and the first four. `Enter` or **Paste** sends them, `Esc` or **Cancel** drops them. Until you answer, typing goes nowhere.
+
+A line break at the very end is dropped, so a copied single line does not run by itself. Pasted text can never end bracketed paste on its own.
+
 ## Settings
 
 Right-click and choose Settings. Pulse writes `~/.config/pulse-terminal/pulse.toml` with every setting explained, and opens it in your editor. Changes apply as soon as you save.

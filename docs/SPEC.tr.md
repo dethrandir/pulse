@@ -71,6 +71,8 @@ Her hareketin tek anlamı var; süs için kullanılmaz. [Ö]
 - Düğme yalnız boş prompt'a yazar. Satırda yazı varsa soluk görünür ve bir şey yapmaz. Başka bir komut çalışınca kaybolur. [D]
 - Askıya alınan program hata sayılmaz: glitch ve haber yoktur. [D]
 - Çok satırlı yapıştırmada, program bracketed paste desteklemiyorsa onay sorulur. [Ö]
+- Onay kutusu satır sayısını ve ilk dört satırı gösterir. Enter veya "Yapıştır" gönderir, Esc veya "Vazgeç" bırakır. Cevap gelene kadar yazılanlar hiçbir yere gitmez. [D]
+- Bracketed paste açıksa hiç sorulmaz. Sondaki satır sonu atılır. Yapıştırılan metindeki ESC boşluğa çevrilir, böylece bracketed paste'ten çıkamaz. [D]
 
 ### Sağ tık [K]
 Kopyala, yapıştır, ara, bağlantıyı aç, son komutun çıktısını kopyala. Ayrıca paneli böl ve kapat. [son ikisi Ö]

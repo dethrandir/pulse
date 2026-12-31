@@ -104,7 +104,7 @@ priv fn say(to: u64, text: str, mut app: App, sh: ui.Window, now: u64, mut asked
     .Some(id)
 }
 
-/// Carries out what the panes asked for. A paste feeds its pane again, so it loops.
+/// Carries out what the panes asked for. A paste asks for more, so it loops.
 priv fn perform(mut asked: Vec<Asked>, mut app: App, mut shells: Shells, sh: ui.Window, now: u64)
     needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Process }
 {
@@ -116,12 +116,7 @@ priv fn perform(mut asked: Vec<Asked>, mut app: App, mut shells: Shells, sh: ui.
                 .SendBytes(bytes) => for n in 0..shells.lines.len() { if shells.lines[n].id == id { shells.lines[n].send(bytes.view_of()) } }
                 .ResizePty { size, pixels } => for n in 0..shells.lines.len() { if shells.lines[n].id == id { shells.lines[n].resize(size, pixels) } }
                 .CopyText(text) => { let _ = sh.clipboard_write(text) }
-                .RequestPaste => if sh.clipboard_read() is .Some(text) {
-                    let out: Vec<ui.terminal.PaneAction> = []
-                    app.panes[i].state.handle_input(.Paste(text), now, mut out)
-                    app.panes[i].job.touch()
-                    for o in move out { asked.push(Asked { id, what: move o }) }
-                }
+                .RequestPaste => if sh.clipboard_read() is .Some(text) { paste(mut app, i, text, now, mut asked) }
                 .OpenLink(target) => open_link(target)
                 .TitleChanged(title) => if title != app.panes[i].title {
                     app.panes[i].title = move title
@@ -385,6 +380,10 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
             }
             let _ = if opts.shot is .Some(_) { sh.present_offscreen(mut scene, kind, false) } else { sh.present(mut scene, kind, scene.wants_frame()) }
             for p in mut app.panes { if p.shown { p.state.mark_presented() } }
+            if std.mem.replace(mut app.ask, .None) is .Some(q) {
+                q.seen = true
+                app.ask = .Some(move q)
+            }
         }
 
         if opts.shot is .Some(path) && (now - started > SHOT_NS || shot_now) {
