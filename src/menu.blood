@@ -8,9 +8,9 @@ const OPEN_NS: u64 = 90000000
 /// A right button released this far from where it went down picks the item under it.
 const TRAVEL: f32 = 6.0
 
-@derive(Copy, Eq, Show) pub enum Item { Copy, Paste, Find, OpenLink, CopyOutput, Open, Close }
+@derive(Copy, Eq, Show) pub enum Item { Copy, Paste, Find, OpenLink, CopyOutput, Open, Close, Settings }
 
-const ITEMS: [Item; 7] = [.Copy, .Paste, .Find, .OpenLink, .CopyOutput, .Open, .Close]
+const ITEMS: [Item; 8] = [.Copy, .Paste, .Find, .OpenLink, .CopyOutput, .Open, .Close, .Settings]
 
 /// What each item needs to be usable at the moment the menu opens.
 @derive(Copy) pub struct Can { pub copy: bool = false, pub paste: bool = false, pub open_link: bool = false, pub copy_output: bool = false }
@@ -18,6 +18,8 @@ const ITEMS: [Item; 7] = [.Copy, .Paste, .Find, .OpenLink, .CopyOutput, .Open, .
 @derive(Copy) pub struct Menu {
     pub open: bool = false
     pub turkish: bool = false
+    /// Opens at full size.
+    pub calm: bool = false
     priv can: Can = Can {}
     priv x: f32 = 0.0
     priv y: f32 = 0.0
@@ -33,7 +35,7 @@ pub fn new(turkish: bool) -> Menu { Menu { turkish } }
 priv fn height() -> f32 { ITEMS.len().to_f32() * ROW + PAD * 2.0 }
 
 priv fn allows(c: Can, item: Item) -> bool {
-    match item { .Copy => c.copy, .Paste => c.paste, .Find => true, .OpenLink => c.open_link, .CopyOutput => c.copy_output, .Open => true, .Close => true }
+    match item { .Copy => c.copy, .Paste => c.paste, .Find => true, .OpenLink => c.open_link, .CopyOutput => c.copy_output, .Open => true, .Close => true, .Settings => true }
 }
 
 /// Opens beside the pointer, on the side where the menu fits.
@@ -46,7 +48,7 @@ pub fn Menu.show(mut m: Menu, x: f32, y: f32, w: f32, h: f32, can: Can, now: u64
     m.y = std.num.max(if y + 2.0 + height() <= h { y + 2.0 } else { h - height() - 2.0 }, 0.0)
     m.hot = .None
     m.since = now
-    m.ms = 0
+    m.ms = if m.calm { OPEN_NS / 1000000 } else { 0 }
 }
 
 priv fn index_at(m: Menu, x: f32, y: f32) -> Option<u64> {
@@ -113,14 +115,15 @@ priv fn label(item: Item, turkish: bool) -> str {
         .CopyOutput => if turkish { "Son çıktıyı kopyala" } else { "Copy last output" }
         .Open => if turkish { "Yeni panel" } else { "New pane" }
         .Close => if turkish { "Paneli kapat" } else { "Close pane" }
+        .Settings => if turkish { "Ayarlar" } else { "Settings" }
     }
 }
 
-priv fn keys_for(item: Item) -> str {
-    match item { .Copy => "Ctrl+C", .Paste => "Ctrl+V", .Find => "Ctrl+Shift+F", .OpenLink => "Ctrl+Click", .CopyOutput => "", .Open => "Alt+Q", .Close => "Alt+Shift+Q" }
+priv fn keys_for(item: Item, k: pulse.keys.Keys) -> str {
+    match item { .Copy => "Ctrl+C", .Paste => "Ctrl+V", .Find => "Ctrl+Shift+F", .OpenLink => "Ctrl+Click", .CopyOutput => "", .Open => pulse.keys.label(k.open), .Close => pulse.keys.label(k.close), .Settings => "" }
 }
 
-pub fn draw<Msg>(m: Menu, mut v: ui.View<Msg>) {
+pub fn draw<Msg>(m: Menu, k: pulse.keys.Keys, mut v: ui.View<Msg>) {
     if !m.open { return }
     let t = std.num.min((m.ms * 1000000).to_f32() / OPEN_NS.to_f32(), 1.0)
     let h = height() * (1.0 - (1.0 - t) * (1.0 - t))
@@ -130,12 +133,12 @@ pub fn draw<Msg>(m: Menu, mut v: ui.View<Msg>) {
     })
     v.col("menu_at", ui.Box { h: .Fill, pad: ui.Insets { left: m.x, top: m.y, right: 0.0, bottom: 0.0 } }) { mut v =>
         v.col("menu", ui.Box { style: sheet, w: .Fixed { pt: W }, h: .Fixed { pt: h }, pad: ui.Insets { left: 0.0, top: PAD, right: 0.0, bottom: 0.0 } }) { mut v =>
-            for i in 0..ITEMS.len() { row(mut v, m, i) }
+            for i in 0..ITEMS.len() { row(mut v, m, k, i) }
         }
     }
 }
 
-priv fn row<Msg>(mut v: ui.View<Msg>, m: Menu, i: u64) {
+priv fn row<Msg>(mut v: ui.View<Msg>, m: Menu, k: pulse.keys.Keys, i: u64) {
     let item = ITEMS[i]
     let hot = m.hot == .Some(i)
     let ink: u32 = if !allows(m.can, item) { 0x5A5A5A } else if hot { 0xFFFFFF } else { 0xCFCFCF }
@@ -147,7 +150,7 @@ priv fn row<Msg>(mut v: ui.View<Msg>, m: Menu, i: u64) {
         v.rect("mark", ui.Box { style: mark, w: .Fixed { pt: 3.0 }, h: .Fixed { pt: ROW } })
         v.text("name", label(item, m.turkish), name)
         v.space()
-        v.text("keys", keys_for(item), keys)
+        v.text("keys", keys_for(item, k), keys)
         v.rect("end", ui.Box { w: .Fixed { pt: 3.0 }, h: .Fixed { pt: 1.0 } })
     }
 }

@@ -33,7 +33,7 @@ A new pane takes half of the focused one, along its longer side, in the style of
 | `Alt+1` to `Alt+9` | Click a tab or `+` | Go to a workspace |
 | `Alt+Shift+1` to `Alt+Shift+9` | | Take the pane to a workspace |
 
-The keys cannot be changed yet. `Alt+B`, `Alt+F`, `Alt+C` and `Alt+Enter` always reach your shell.
+These are the defaults, and the [settings](#settings) can change them. `Alt+B`, `Alt+F`, `Alt+C` and `Alt+Enter` reach your shell unless you give them a job.
 
 ### News from other tabs
 
@@ -81,6 +81,26 @@ Codex, Claude Code, OpenCode and Antigravity CLI need no setup: they report thei
 Over SSH, where the socket is out of reach, the escape code [OSC 7501](docs/SPEC.tr.md) does the same: `printf '\e]7501;state=blocked\a'`.
 
 Each window listens on its own Unix socket in `$XDG_RUNTIME_DIR/pulse-terminal`, which only your user can open. Callers can report. They cannot type into a pane, run a command or read the screen.
+
+## Settings
+
+Right-click and choose Settings. Pulse writes `~/.config/pulse-terminal/pulse.toml` with every setting explained, and opens it in your editor. Changes apply as soon as you save.
+
+```toml
+notifications = false        # no desktop notifications
+reduced_motion = true        # still marks instead of sliding, shaking and beating
+font = "Hack"
+font_size = 12.5
+
+[keys]
+new_pane = "ctrl+shift+t"
+zoom = ""                    # turned off
+workspace = "super"          # held together with 1 to 9
+```
+
+The other keys are `close_pane`, `latest_news`, `focus` and `move` (with the arrows) and `send` (with 1 to 9). A mistake shows up on the strip at the bottom with its line number, and the old value stays in use.
+
+With `reduced_motion` a failed command gets a red bar beside it, a finished one a still red edge, and news stands in place instead of sliding.
 
 ## The header bar
 

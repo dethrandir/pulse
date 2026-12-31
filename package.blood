@@ -9,6 +9,7 @@ Package {
         Dep { name: "pty", source: .Git { url: "https://github.com/dethrandir/blood.git", rev: "0b8368450995330762b1c46e037621b53e4095bc", path: "pkg/pty" }, allow_ffi: true },
         Dep { name: "vt", source: .Git { url: "https://github.com/dethrandir/blood.git", rev: "0b8368450995330762b1c46e037621b53e4095bc", path: "pkg/vt" } },
         Dep { name: "ui.tokens", source: .Git { url: "https://github.com/dethrandir/blood.git", rev: "0b8368450995330762b1c46e037621b53e4095bc", path: "pkg/ui/tokens" } },
+        Dep { name: "toml", source: .Git { url: "https://github.com/dethrandir/blood.git", rev: "0b8368450995330762b1c46e037621b53e4095bc", path: "pkg/toml" } },
     ]
     ffi: Ffi { symbols: ["blood_linux_frame", "blood_linux_activate", "getpid"] }
     grants: [

@@ -3,7 +3,6 @@ namespace pulse
 
 /// How long notifications get to leave the screen when Pulse closes.
 const LAST_WORD_MS: i64 = 150
-const FONT_PT: f32 = 14.0
 const EVENTS: u64 = 256
 const FALLBACK_MS: u64 = 250
 const FLOOD: u64 = 1048576
@@ -29,16 +28,80 @@ priv fn options(args: [str]) -> Options {
 
 priv fn keep(mut _app: App, move _msg: u8, move cmds: ui.Cmds<u8>) -> ui.Cmds<u8> { cmds }
 
-priv fn metrics(sh: ui.Window, face: u8) -> ui.terminal.CellMetrics needs { ui.WindowHost } {
+priv fn metrics(sh: ui.Window, face: u8, pt: f32) -> ui.terminal.CellMetrics needs { ui.WindowHost } {
     let base = ui.terminal.CellMetrics.default_mono()
     let scale = match sh.window_display() { .Some(d) => d.scale, .None => 1.0 }
-    let wide = sh.measure_text("MMMMMMMMMM", FONT_PT, face, "")
+    let wide = sh.measure_text("MMMMMMMMMM", pt, face, "")
     let cell_w = if std.f32.is_finite(wide) && wide >= 20.0 { wide / 10.0 } else { base.cell_w }
-    let .Some(fm) = sh.font_metrics(FONT_PT, face) else {
+    let .Some(fm) = sh.font_metrics(pt, face) else {
         return ui.terminal.CellMetrics { cell_w, scale_factor: scale, ..base }
     }
     if !fm.valid() { return ui.terminal.CellMetrics { cell_w, scale_factor: scale, ..base } }
     ui.terminal.CellMetrics { cell_w, cell_h: fm.line_h() * 1.1, ascent: fm.ascent, descent: fm.descent, scale_factor: scale, ..base }
+}
+
+/// Opens a font by name. Pulse's own choice stands in when the name is empty.
+/// Nothing when it is missing or its letters differ in width.
+priv fn face_for(name: str, slot: u8, mut sh: ui.Window) -> Option<u8> needs { ui.WindowHost } {
+    if name.len() == 0 { return .Some(if sh.font(slot, "MesloLGS NF", 0) { slot } else { ui.FACE_MONO }) }
+    if !sh.font(slot, name, 0) { return .None }
+    let (wide, thin) = (sh.measure_text("MMMMMMMMMM", 20.0, slot, ""), sh.measure_text("iiiiiiiiii", 20.0, slot, ""))
+    if std.f32.abs(wide - thin) < 1.0 { .Some(slot) } else { .None }
+}
+
+/// Puts changed settings to work in every pane.
+priv fn apply(text: str, mut app: App, mut sh: ui.Window, now: u64, mut asked: Vec<Asked>) needs { ui.WindowHost } {
+    let turkish = app.menu.turkish
+    let pulse.settings.Reading { set, faults } = pulse.settings.read(text, app.set, turkish)
+    let face = app.kit.face
+    if set.font != app.set.font {
+        // The old face stays in its slot, so nothing on screen loses its letters.
+        let slot = if face == ui.FACE_USER { ui.FACE_USER + 1 } else { ui.FACE_USER }
+        match face_for(set.font, slot, mut sh) {
+            .Some(f) => face = f
+            .None => { faults.push(no_font(set.font, turkish)); set.font = app.set.font.clone() }
+        }
+    }
+    let dress = face != app.kit.face || set.size != app.set.size
+    app.set = set
+    app.settle_motion()
+    if dress {
+        app.kit.face = face
+        app.kit.pt = app.set.size
+        app.kit.cell = metrics(sh, face, app.set.size)
+        for p in mut app.panes {
+            let out: Vec<ui.terminal.PaneAction> = []
+            p.dress(app.kit, now, mut out)
+            for a in move out { asked.push(Asked { id: p.id, what: move a }) }
+        }
+    }
+    app.dirty = true
+    warn(faults, mut app, sh, now, mut asked)
+}
+
+priv fn no_font(name: str, turkish: bool) -> str {
+    if turkish { "pulse.toml: $name adında eş aralıklı bir yazı tipi bulunamadı" } else { "pulse.toml: there is no monospaced font named $name" }
+}
+
+/// Says what is wrong with the settings, on the band and to someone who edits them in another window.
+priv fn warn(faults: [str], mut app: App, sh: ui.Window, now: u64, mut asked: Vec<Asked>) needs { ui.WindowHost } {
+    let had = app.digest.any()
+    for id in std.mem.replace(mut app.faults, []) { app.digest.drop(id) }
+    if had && !app.digest.any() { app.settle(now, mut asked) }
+    if faults.len() == 0 { return }
+    for f in faults { if say(0, f, mut app, sh, now, mut asked) is .Some(id) { app.faults.push(id) } }
+    if !app.awake && app.set.notifications { app.wishes.push(pulse.alert.Wish { pane: 0, title: "Pulse", body: pulse.digest.short(faults[0], 200), stays: false }) }
+}
+
+/// Puts a message on the band that is not about a pane's own work.
+priv fn say(to: u64, text: str, mut app: App, sh: ui.Window, now: u64, mut asked: Vec<Asked>) -> Option<u64> needs { ui.WindowHost } {
+    let line = pulse.digest.words(.None, "", 0, text, app.menu.turkish)
+    if line.len() == 0 { return .None }
+    let first = !app.digest.any()
+    let w = sh.measure_text(line, pulse.digest.PT, ui.FACE_MEDIUM, "")
+    let id = app.digest.add_loose(to, line, w)
+    if first { app.settle(now, mut asked) }
+    .Some(id)
 }
 
 /// Carries out what the panes asked for. A paste feeds its pane again, so it loops.
@@ -135,7 +198,7 @@ priv fn announce(mut app: App, i: u64, note: pulse.news.Note, spoken: str, took:
     let ran = if note == .Asks || spoken.len() > 0 { 0 } else { took }
     let name = if app.panes[i].voice.app.len() > 0 { app.panes[i].voice.app.clone() } else { app.panes[i].effect.command.clone() }
     app.tell(event, id, if spoken.len() > 0 { spoken } else { name }, ran / 1000000)
-    if !app.awake { app.wishes.push(pulse.alert.words(id, app.desk_of(id), note, name, ran, spoken, app.menu.turkish)) }
+    if !app.awake && app.set.notifications { app.wishes.push(pulse.alert.words(id, app.desk_of(id), note, name, ran, spoken, app.menu.turkish)) }
     if app.panes[i].shown { return }
     if app.panes[i].tell(note, now) {
         app.frame.flash(now, pulse.frame.NEWS_NS)
@@ -160,13 +223,8 @@ priv fn answer(c: pulse.api.Call, mut app: App, sh: ui.Window, now: u64, mut ask
     if c.call == "notify" { if pane is .Some(i) { if !app.panes[i].shown { announce(mut app, i, .Asks, text, 0, sh, now, mut asked); return } } }
     let to = if pane is .Some(_) { c.pane } else { 0 }
     app.tell("message", to, text, 0)
-    if !app.awake { app.wishes.push(pulse.alert.Wish { pane: to, title: "Pulse", body: pulse.digest.short(text, 200), stays: false }) }
-    let line = pulse.digest.words(.None, "", 0, text, app.menu.turkish)
-    if line.len() == 0 { return }
-    let first = !app.digest.any()
-    let w = sh.measure_text(line, pulse.digest.PT, ui.FACE_MEDIUM, "")
-    app.digest.add_loose(to, line, w)
-    if first { app.settle(now, mut asked) }
+    if !app.awake && app.set.notifications { app.wishes.push(pulse.alert.Wish { pane: to, title: "Pulse", body: pulse.digest.short(text, 200), stays: false }) }
+    let _ = say(to, text, mut app, sh, now, mut asked)
 }
 
 /// The window carries the title of the focused pane.
@@ -182,8 +240,12 @@ priv fn name_window(mut app: App, sh: ui.Window) needs { ui.WindowHost } {
 priv fn open_link(target: ui.terminal.LinkTarget) needs { std.sys.Process } {
     let address = match target { .Url(uri) => uri.clone(), .File { path, .. } => path.clone() }
     if !address.starts_with("/") && !address.starts_with("https://") && !address.starts_with("http://") && !address.starts_with("mailto:") { return }
+    xdg_open(address)
+}
+
+priv fn xdg_open(address: str) needs { std.sys.Process } {
     let cmd = std.sys.command("/bin/sh")
-    for a in ["-c", "xdg-open \"$$1\" >/dev/null 2>&1 &", "sh", address] { std.sys.arg(mut cmd, a) }
+    for a in ["-c", "xdg-open \"$$1\" >/dev/null 2>&1 &", "sh", address.clone()] { std.sys.arg(mut cmd, a) }
     let _ = try { std.sys.Process.run_status(cmd)?; true } catch { std.sys.IoError { .. } => false }
 }
 
@@ -193,14 +255,25 @@ priv fn run(opts: Options) -> u8
     let mode: ui.SurfaceMode = if opts.shot is .Some(_) { .Headless { scale: .Retina2x } } else { .Standard { start_hidden: true, min_w_pt: 240.0, min_h_pt: 140.0 } }
     let sh = ui.Window.open(960.0, 600.0, "Pulse", ui.tokens.Theme.Dark, mode)
     if !sh.is_open() { return 1 }
-    let face = if sh.font(ui.FACE_USER, "MesloLGS NF", 0) { ui.FACE_USER } else { ui.FACE_MONO }
     let program = std.sys.Env.var("SHELL") ?? "/bin/sh"
     let home = std.sys.Env.var("HOME") ?? "/"
     let start = pulse.shell.launch(program, home)
+    let turkish = (std.sys.Env.var("LC_ALL") ?? std.sys.Env.var("LANG") ?? "").starts_with("tr")
+    let file = pulse.settings.file(home)
+    let pulse.settings.Reading { set, faults } = pulse.settings.read(file.first(), pulse.settings.Settings {}, turkish)
+    let face = match face_for(set.font, ui.FACE_USER, mut sh) {
+        .Some(f) => f
+        .None => {
+            faults.push(no_font(set.font, turkish))
+            set.font = ""
+            face_for("", ui.FACE_USER, mut sh) ?? ui.FACE_MONO
+        }
+    }
     let api = if opts.shot is .None { pulse.api.open(sh) } else { pulse.api.none() }
-    let kit = pulse.pane.Kit { cell: metrics(sh, face), pt: FONT_PT, face, program, home, start, socket: api.path.clone() }
-    let menu = pulse.menu.new((std.sys.Env.var("LC_ALL") ?? std.sys.Env.var("LANG") ?? "").starts_with("tr"))
-    let app = App { tiles: pulse.tiles.new(), desks: no_desks(), digest: pulse.digest.new(), window: api.window, kit, frame: pulse.frame.new(960.0, 600.0), menu }
+    let kit = pulse.pane.Kit { cell: metrics(sh, face, set.size), pt: set.size, face, program, home, start, socket: api.path.clone() }
+    let menu = pulse.menu.new(turkish)
+    let app = App { tiles: pulse.tiles.new(), desks: no_desks(), digest: pulse.digest.new(), window: api.window, kit, frame: pulse.frame.new(960.0, 600.0), menu, set }
+    app.settle_motion()
     // Asked for while hidden, so the compositor's own title bar never appears.
     app.frame.claim(sh.host_handle())
     if opts.shot is .None { let _ = sh.set_visible(true) }
@@ -210,7 +283,7 @@ priv fn run(opts: Options) -> u8
     let shells = Shells {}
     // The shells must be closed even when the session fails, so errors stop here.
     let alerts = pulse.alert.new()
-    let result = try serve(opts, mut api, mut shells, mut alerts, mut app, mut sh)
+    let result = try serve(opts, faults, mut file, mut api, mut shells, mut alerts, mut app, mut sh)
     alerts.withdraw(.None)
     if alerts.any() { std.sys.Clock.sleep(std.time.millis(LAST_WORD_MS)) }
     for p in mut app.panes { p.state.release_gpu_media(mut sh) }
@@ -223,8 +296,8 @@ priv fn run(opts: Options) -> u8
     if result is .Ok(_) { 0 } else { 1 }
 }
 
-priv fn serve(opts: Options, mut api: pulse.api.Api, mut shells: Shells, mut alerts: pulse.alert.Alerts, mut app: App, mut sh: ui.Window)
-    needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Process, std.sys.Threads, std.sys.Clock, pulse.frame.FrameSys, pulse.alert.RaiseSys } fails { std.sys.IoError }
+priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mut api: pulse.api.Api, mut shells: Shells, mut alerts: pulse.alert.Alerts, mut app: App, mut sh: ui.Window)
+    needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Process, std.sys.Threads, std.sys.Fs, std.sys.Clock, pulse.frame.FrameSys, pulse.alert.RaiseSys } fails { std.sys.IoError }
 {
     let scene = ui.Scene.open<u8>(512, 960.0, 600.0)
     scene.prefer(.Instant)
@@ -237,6 +310,7 @@ priv fn serve(opts: Options, mut api: pulse.api.Api, mut shells: Shells, mut ale
     let typed = false
     let open = true
     if !open_pane(mut app, mut shells, sh, started, mut asked) { fail std.sys.IoError { kind: .Invalid, path: app.kit.program.clone() } }
+    warn(faults, mut app, sh, started, mut asked)
 
     while open && app.panes.len() > 0 && sh.is_open() {
         let now = std.sys.Clock.now()
@@ -265,6 +339,10 @@ priv fn serve(opts: Options, mut api: pulse.api.Api, mut shells: Shells, mut ale
             continue
         }
         for c in api.hear(sh, now) { answer(c, mut app, sh, now, mut asked) }
+        if file.changed(now) is .Some(text) {
+            apply(text, mut app, mut sh, now, mut asked)
+            if !app.set.notifications { alerts.withdraw(.None) }
+        }
         if app.digest.age(app.awake, now) { app.settle(now, mut asked) }
         if app.events.len() > 0 {
             api.tell(app.events.view_of())
@@ -291,7 +369,7 @@ priv fn serve(opts: Options, mut api: pulse.api.Api, mut shells: Shells, mut ale
             if p.effect.step(now) && p.shown { app.dirty = true }
             if p.effect.ms > SHOT_EFFECT_MS { shot_now = true }
             if !p.shown { continue }
-            if p.effect.active() { moving = true }
+            if p.effect.moving() { moving = true }
             if p.state.has_pending_snapshot() { p.state.flush_snapshot() }
             if p.state.has_pending_media_sync() { p.state.sync_gpu_media(mut sh) }
             if p.state.dirty { app.dirty = true; p.state.dirty = false }
@@ -332,6 +410,10 @@ priv fn serve(opts: Options, mut api: pulse.api.Api, mut shells: Shells, mut ale
                 .Quit => { open = false; break }
                 // A window without room or processes to spare keeps the panes it has.
                 .Open => { let _ = open_pane(mut app, mut shells, sh, at, mut asked) }
+                .Settings => if file.create(app.menu.turkish) { xdg_open(file.path) } else {
+                    let text = if app.menu.turkish { "Ayar dosyası oluşturulamadı" } else { "The settings file could not be created" }
+                    let _ = say(0, text, mut app, sh, at, mut asked)
+                }
                 .Close => {
                     let id = app.tiles.focus
                     close_pane(mut app, mut shells, mut sh, id, at, mut asked)

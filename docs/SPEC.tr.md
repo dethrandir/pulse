@@ -41,7 +41,7 @@ Her hareketin tek anlamı var; süs için kullanılmaz. [Ö]
 - Kullanıcının kestiği (130) ve askıya aldığı (148) komutlarda çalışmaz.
 - `grep` gibi "bulunamadı" için 1 döndüren komutlar ayarlanabilir istisna listesindedir.
 - Art arda hatalarda saniyede en çok bir kez. Ekran geneli parlayıp sönmez.
-- Şiddeti ayarlanır: kapalı, hafif, tam. Sistem "hareketi azalt" diyorsa yalnız simge gösterilir.
+- `reduced_motion` açıksa titreme yerine bloğun soluna 1,2 saniye durağan kırmızı bir çizgi konur. Şiddet ayarı (kapalı, hafif, tam) ve sistemin "hareketi azalt" tercihini izlemek sonraya kaldı.
 - Dayanak: `vt` paketi OSC 133 ile komut sonunu ve çıkış kodunu tutuyor. Efekt, asıl metnin arkasına kaydırılmış kırmızı ve camgöbeği kopyalar çizilerek `ui` ile yapılabiliyor; asıl metin yerinden oynamıyor (`src/feedback.blood`, `src/effect.blood`). zsh ve bash, kullanıcının kendi ayar dosyalarına dokunmadan bu işaretleri verecek şekilde başlatılır (`src/shell.blood`). [D]
 
 ## 4. Digest
@@ -51,9 +51,9 @@ Her hareketin tek anlamı var; süs için kullanılmaz. [Ö]
 - Her panelin en fazla bir haberi olur, en yenisi. Haber sağdan kayarak girer ve soldaki yerinde durur. Sığmayan bant üç tur döner, sonra durur. Fare üstüne gelince bekler. [Ö]
 - Habere tıklamak veya Alt+J (en eski haber) o panele götürür. Sağdaki çarpı hepsini siler. [Ö]
 - Bakılan olay kendiliğinden düşer. [Ö]
-- Sonra: pencereye dönünce kısa özet, "hareketi azalt" seçeneği. [Ö]
+- Sonra: pencereye dönünce kısa özet. [Ö]
 - Pencere odakta değilken aynı haberler masaüstü bildirimi olarak gelir. [K] Panel başına bir bildirim olur. Soru, bakılana veya cevaplanana kadar kalır; Pulse'a dönünce hepsi kalkar. Tıklayınca pencere öne gelir ve ilgili panel açılır. `notify-send` kullanır, yoksa bildirim çıkmaz.
-- Bildirimleri kapatma ayarı henüz yok. [D]
+- Ayar dosyasından kapatılır (`notifications = false`). [K]
 
 ## 5. Klavye ve fare
 ### Akıllı tuşlar [K]
@@ -128,24 +128,35 @@ Başka sekmeden haber gelince: [Ö]
 - **Sınırlar:** API yalnız olay bildirir; komut çalıştıramaz, panele yazı yazamaz, ekran okuyamaz. Satır en çok 4096 bayt, aynı anda en çok 32 bağlantı, sessiz bağlantı 2 saniyede kapanır. Kontrol karakterleri bantta gösterilmez.
 - Olay akışı ileride Hyprland üstünde bir pencere yöneticisi katmanına da kaynak olabilir. T3 ve ajan yan paneli bunun üstüne kurulur. [Ö]
 
-## 7. Animasyon, hız ve bellek
+## 7. Ayarlar
+Çalışıyor (2026-12-31).
+
+- **Dosya:** `~/.config/pulse-terminal/pulse.toml` (`XDG_CONFIG_HOME` varsa orada). `pulse` klasörü PulseAudio'nun olduğu için kullanılmaz. Dosya yoksa her şey varsayılandır.
+- **Açmak:** sağ tık, Ayarlar. Dosya yoksa açıklamalı bir örnek yazılır ve varsayılan düzenleyicide açılır.
+- **Ayarlar:** `notifications`, `reduced_motion`, `font`, `font_size` (6-72). [K: bildirim, hareket, boyut, tuşlar; Ö: font]
+- **`[keys]`:** `new_pane`, `close_pane`, `zoom`, `latest_news`; oklarla `focus` ve `move`; 1-9 ile `workspace` ve `send`. `""` tuşu kapatır. Ctrl, Alt veya Super içermeyen tuş kabul edilmez (F1-F12 hariç), yoksa o harf yazılamaz.
+- **Uygulanması:** Pulse dosyaya yarım saniyede bir bakar ve art arda iki bakışta aynı olan yeni içeriği uygular. Böylece yarım kaydedilmiş dosya okunmaz. Açık paneller kapanmaz.
+- **Hata:** satır numarasıyla bantta yazar, Pulse arkadaysa bildirim de gelir. Yanlış ayar eski değerinde kalır, diğerleri uygulanır. TOML bozuksa hiçbir şey değişmez. Dosya düzelince mesaj kalkar.
+- **Az hareket:** kayma, titreme, nabız, nefes alma ve menünün açılışı yoktur. Banda sığmayan haberler 5 saniyede bir sırayla gösterilir.
+
+## 8. Animasyon, hız ve bellek
 - Animasyon tuş girişini ve çıktıyı bekletmez. Ekranda değişen bir şey yokken kare çizilmez. [K]
 - Hedef sayılar aynı makinede kitty, foot, Konsole ve bterm ölçülerek konur. [K: ölçme] İlk sonuçlar: [bench/README.md](../bench/README.md). Tuş gecikmesi ve ilk karenin süresi henüz ölçülmedi. [D]
 - Önerilen çıta: açılış ve tuş gecikmesinde kitty'den kötü olmamak. [Ö]
 - "Nefes alma" gibi sürekli animasyonlar düşük kare hızında çalışır ve pencere görünmüyorken durur. [Ö]
 
-## 8. Teknik yol
+## 9. Teknik yol
 - `pty`, `vt` ve `ui.terminal` paketleri kullanılır. Pulse, `ui.terminal` üstünde kendi ince uygulamasıdır, bterm çatalı değildir. [K]
 - Blood sürümü sabitlenir (şu an 0.0.28), yükseltme ayrı iş olarak yapılır. [Ö]
 - Pulse oturana kadar kitty ve Konsole kurulu kalır. [Ö]
 
-## 9. Aşamalar [Ö]
+## 10. Aşamalar [Ö]
 1. **Ölçüm ve deneme:** dört terminali ölç, boş kutu sorununun sebebini bul, glitch efektini tek başına dene.
 2. **Günlük kullanılabilir çekirdek:** siyah tema, akıllı tuşlar, sağ tık, gizli çubuk, resim. Bir gün Konsole yerine kullanılır.
 3. **Hyprland düzeni:** otomatik bölme, çalışma alanları, klavye ve fare.
 4. **Pulse ruhu:** kalp atışı, glitch, sekme geri bildirimi, digest.
 5. **API:** `pulse` komutu ve soket. Sonra ajan paneli değerlendirilir.
 
-## 10. Açık sorular
+## 11. Açık sorular
 - Alt tuşları günlük kullanılan TUI'lerle çakışıyor mu?
 - Hata olunca bütün pencere de glitch'lensin mi? Şimdilik yalnız metin, sonra denenir. [K]

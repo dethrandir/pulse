@@ -22,6 +22,10 @@ pub const NEWS_NS: u64 = 1800000000
 /// 50 beats a minute: a heart at rest.
 const BEAT_EVERY_MS: u64 = 1200
 const FRAME_MS: u64 = 16
+/// Between two beats the line lies flat. A still bar keeps that shape.
+const FLAT_MS: u64 = 1100
+/// A still bar is drawn this often, for what changes on its tabs.
+const STILL_NS: u64 = 250000000
 const SLIDE_NS: u64 = 160000000
 const DOUBLE_NS: u64 = 400000000
 
@@ -52,6 +56,9 @@ pub struct Tab { pub desk: u64, pub name: str, pub here: bool, pub note: pulse.n
     /// How many tabs the bar holds, for hit testing.
     pub tabs: u64 = 1
     pub shown: f32 = 0.0
+    /// No sliding and no heartbeat.
+    pub calm: bool = false
+    priv drawn: u64 = 0
     priv want: bool = false
     priv from: f32 = 0.0
     priv since: u64 = 0
@@ -128,10 +135,16 @@ pub fn Frame.step(mut f: Frame, now: u64) -> bool {
         f.call(false, now)
     }
     let to: f32 = if f.want || f.pinned { 1.0 } else { 0.0 }
-    let next = slide(f.from, to, now - std.num.min(now, f.since))
+    let next = if f.calm { to } else { slide(f.from, to, now - std.num.min(now, f.since)) }
     let moved = next != f.shown
     f.shown = next
     if next <= 0.0 { f.born = 0; return moved }
+    if f.calm {
+        f.beat = FLAT_MS
+        if !moved && now - std.num.min(now, f.drawn) < STILL_NS { return false }
+        f.drawn = now
+        return true
+    }
     // The heart beats only while the bar is in view, so a hidden bar costs nothing.
     if f.born == 0 { f.born = now }
     f.beat = (now - std.num.min(now, f.born)) / 1000000
@@ -144,6 +157,7 @@ pub fn Frame.moving(f: Frame) -> bool { f.shown != (if f.want || f.pinned { 1.0 
 pub fn Frame.due(f: Frame, now: u64) -> Option<u64> {
     if !f.own { return .None }
     if f.moving() { return .Some(4) }
+    if f.calm { return if f.hide_at > now { .Some((f.hide_at - now) / 1000000 + 1) } else { .None } }
     if f.shown > 0.0 { return .Some(FRAME_MS) }
     .None
 }
@@ -284,7 +298,7 @@ priv fn tab<Msg>(f: Frame, t: Tab, i: u64, each: f32, mut v: ui.View<Msg>) {
     let number: u32 = if t.here { pulse.theme.BLOOD } else { ink }
     let text = v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_MEDIUM), color: .Some(ui.Color.from_rgb(ink, 1.0)), text_trim: .Cap })
     let digit = v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_MEDIUM), color: .Some(ui.Color.from_rgb(number, 1.0)), text_trim: .Cap })
-    let l = pulse.news.look(t.note, t.ms)
+    let l = if f.calm { pulse.news.still(t.note) } else { pulse.news.look(t.note, t.ms) }
     // Colours blend in linear light, so the square keeps a low glow dim.
     let clip = v.style(ui.Style { clip_children: true, radius: 6.0, bg: .Some(ui.Color.from_rgb(pulse.theme.BLOOD, l.glow * l.glow * 0.8)) })
     v.row_ix(i, ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: TAB_X + each * i.to_f32() + l.dx, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>

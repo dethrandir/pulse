@@ -10,6 +10,9 @@ struct App {
     kit: pulse.pane.Kit
     frame: pulse.frame.Frame
     menu: pulse.menu.Menu
+    set: pulse.settings.Settings = pulse.settings.Settings {}
+    /// Messages on the band about mistakes in the settings.
+    faults: Vec<u64> = []
     digest: pulse.digest.Digest
     link: Option<ui.terminal.LinkTarget> = .None
     title: str = ""
@@ -58,6 +61,16 @@ fn App.here(app: App) -> Option<u64> { app.index(app.tiles.focus) }
 fn App.under(app: App, x: f32, y: f32) -> Option<u64> {
     for i in 0..app.panes.len() { if app.panes[i].shown && pulse.tiles.inside(app.panes[i].at, x, y) { return .Some(i) } }
     .None
+}
+
+/// Tells everything that moves whether it may.
+fn App.settle_motion(mut app: App) {
+    let calm = app.set.calm
+    app.frame.calm = calm
+    app.menu.calm = calm
+    app.digest.calm = calm
+    app.digest.wake()
+    for p in mut app.panes { p.effect.calm = calm }
 }
 
 /// Puts an event in the outbox for whoever listens on the socket.
@@ -128,7 +141,9 @@ fn open_pane(mut app: App, mut shells: Shells, sh: ui.Window, now: u64, mut acti
             return false
         }
     }
-    app.panes.push(pulse.pane.blank(id, app.kit, at))
+    let fresh = pulse.pane.blank(id, app.kit, at)
+    fresh.effect.calm = app.set.calm
+    app.panes.push(fresh)
     app.next = id + 1
     app.settle(now, mut actions)
     true
@@ -237,7 +252,7 @@ priv fn draw(app: App, mut v: ui.View<u8>) {
             pulse.pane.draw(p, app.kit.pt, edge, mut v)
         }
         pulse.digest.draw(app.digest, app.frame.w, app.frame.h, mut v)
-        pulse.menu.draw(app.menu, mut v)
+        pulse.menu.draw(app.menu, app.set.keys, mut v)
         pulse.frame.draw(app.frame, app.tabs(), mut v)
     }
 }

@@ -28,6 +28,9 @@ pub fn look(n: Note, ms: u64) -> Look {
     }
 }
 
+/// The same for reduced motion: a steady red whose strength tells the kinds apart.
+pub fn still(n: Note) -> Look { Look { glow: match n { .None => 0.0, .Done => REST, .Asks => 0.57, .Failed => REST } } }
+
 /// Six quick steps to either side, each shorter than the last.
 priv fn shake(ms: u64) -> f32 {
     if ms >= SHAKE_MS { return 0.0 }

@@ -24,23 +24,88 @@ pub fn smart(code: i32, mods: vt.KeyMods, has_selection: bool, clipboard_has_tex
     Send(u64)
 }
 
-/// What an Alt key does to the panes. `code` is the key's character without Shift.
-/// Alt+B, F, C and Enter belong to shells and editors and are never taken.
-pub fn command(code: i32, mods: vt.KeyMods, repeat: bool) -> Option<Command> {
-    if !mods.alt || mods.ctrl || mods.super_key { return .None }
+/// A key with the modifiers held for it. Code 0 stands for the modifiers alone.
+@derive(Copy, Eq, Show) pub struct Chord { pub ctrl: bool = false, pub alt: bool = false, pub shift: bool = false, pub meta: bool = false, pub code: i32 = 0 }
+
+/// Every key of Pulse's own. `.None` turns one off.
+@derive(Copy, Eq, Show) pub struct Keys {
+    pub open: Option<Chord> = .Some(Chord { alt: true, code: 113 })
+    pub close: Option<Chord> = .Some(Chord { alt: true, shift: true, code: 113 })
+    pub zoom: Option<Chord> = .Some(Chord { alt: true, code: 122 })
+    pub jump: Option<Chord> = .Some(Chord { alt: true, code: 106 })
+    /// Held together with an arrow, or with a digit from 1 to 9.
+    pub focus: Option<Chord> = .Some(Chord { alt: true })
+    pub move_pane: Option<Chord> = .Some(Chord { alt: true, shift: true })
+    pub go: Option<Chord> = .Some(Chord { alt: true })
+    pub send: Option<Chord> = .Some(Chord { alt: true, shift: true })
+}
+
+const NAMED: [(str, i32); 17] = [
+    ("enter", 13), ("tab", 9), ("space", 32), ("backspace", 127), ("escape", 27), ("delete", 63272), ("insert", 63271)
+    ("home", 63273), ("end", 63275), ("pageup", 63276), ("pagedown", 63277), ("up", 63232), ("down", 63233), ("left", 63234), ("right", 63235)
+    ("plus", 43), ("minus", 45)
+]
+const F1: i32 = 63236
+
+priv fn lower(code: i32) -> i32 { if code >= 65 && code <= 90 { code + 32 } else { code } }
+
+priv fn key_code(name: str) -> i32 {
+    for (n, code) in NAMED { if n == name { return code } }
+    for i in 1i32..13 { if name == "f$i" { return F1 + i - 1 } }
+    let found = 0i32
+    for c: u32 in name.chars() {
+        if found != 0 || c <= 32 { return 0 }
+        found = c.to_i32()
+    }
+    found
+}
+
+/// Reads a chord such as "alt+shift+q", or only modifiers when `bare` is set. Without Ctrl, Alt or
+/// Super a key would be lost for typing, so only the function keys may stand alone.
+pub fn chord(text: str, bare: bool) -> Option<Chord> {
+    let c = Chord {}
+    for part in text.lower().split("+") {
+        let name = part.trim()
+        if c.code != 0 { return .None }
+        if name == "ctrl" { c.ctrl = true } else if name == "alt" { c.alt = true } else if name == "shift" { c.shift = true } else if name == "super" { c.meta = true }
+        else {
+            c.code = key_code(name)
+            if c.code == 0 { return .None }
+        }
+    }
+    if bare != (c.code == 0) { return .None }
+    let alone = !c.ctrl && !c.alt && !c.meta
+    if alone && !(c.code >= F1 && c.code < F1 + 12) { return .None }
+    .Some(c)
+}
+
+/// A chord as the menu shows it.
+pub fn label(c: Option<Chord>) -> str {
+    let .Some(k) = c else { return "" }
+    let out = ""
+    for (on, name) in [(k.ctrl, "Ctrl+"), (k.alt, "Alt+"), (k.shift, "Shift+"), (k.meta, "Super+")] { if on { out = "$out$name" } }
+    for (name, code) in NAMED { if code == k.code { return "$out${name[0..1].upper()}${name[1..name.len()]}" } }
+    if k.code >= F1 && k.code < F1 + 12 { return "${out}F${k.code - F1 + 1}" }
+    std.text.push_scalar(mut out, if k.code >= 97 && k.code <= 122 { (k.code - 32).to_u32() } else { k.code.to_u32() })
+    out
+}
+
+/// What a key does to the panes. `code` is the key's character without Shift.
+/// By default Alt+B, F, C and Enter are left to shells and editors.
+pub fn command(k: Keys, code: i32, mods: vt.KeyMods, repeat: bool) -> Option<Command> {
+    let held = Chord { ctrl: mods.ctrl, alt: mods.alt, shift: mods.shift, meta: mods.super_key }
+    let pressed: Option<Chord> = .Some(Chord { code: lower(code), ..held })
+    let only: Option<Chord> = .Some(held)
+    let mine: Option<Command> = if pressed == k.open { .Some(.Open) } else if pressed == k.close { .Some(.Close) }
+        else if pressed == k.zoom { .Some(.Zoom) } else if pressed == k.jump { .Some(.Jump) } else { .None }
+    // A held key must not open or close one pane after another.
+    if mine is .Some(_) { return if repeat { .None } else { mine } }
     let way: Option<pulse.tiles.Way> = if code == ui.engine.HOST_KEY_LEFT { .Some(.Left) } else if code == ui.engine.HOST_KEY_RIGHT { .Some(.Right) }
         else if code == ui.engine.HOST_KEY_UP { .Some(.Up) } else if code == ui.engine.HOST_KEY_DOWN { .Some(.Down) } else { .None }
-    if way is .Some(w) { return .Some(if mods.shift { .Move(w) } else { .Focus(w) }) }
-    // A held key must not open or close one pane after another.
-    if repeat { return .None }
-    if code >= 49 && code <= 57 {
-        let n = (code - 49).to_u64()
-        return .Some(if mods.shift { .Send(n) } else { .Go(n) })
-    }
-    if code == 113 || code == 81 { return .Some(if mods.shift { .Close } else { .Open }) }
-    if (code == 106 || code == 74) && !mods.shift { return .Some(.Jump) }
-    if (code == 122 || code == 90) && !mods.shift { return .Some(.Zoom) }
-    .None
+    if way is .Some(w) { return if only == k.focus { .Some(.Focus(w)) } else if only == k.move_pane { .Some(.Move(w)) } else { .None } }
+    if repeat || code < 49 || code > 57 { return .None }
+    let n = (code - 49).to_u64()
+    if only == k.go { .Some(.Go(n)) } else if only == k.send { .Some(.Send(n)) } else { .None }
 }
 
 test "Ctrl+C interrupts unless text is selected" {
@@ -57,14 +122,36 @@ test "Ctrl+V reaches the program when the clipboard has no text" {
 }
 
 test "Alt keys act on panes, and the shell keeps its own" {
+    let k = Keys {}
     let alt = vt.KeyMods { alt: true }
     let both = vt.KeyMods { alt: true, shift: true }
-    assert command(113, alt, false) == .Some(.Open)
-    assert command(113, both, false) == .Some(.Close)
-    assert command(ui.engine.HOST_KEY_LEFT, both, true) == .Some(.Move(.Left))
-    assert command(49, alt, false) == .Some(.Go(0))
-    assert command(57, both, false) == .Some(.Send(8))
-    assert command(113, alt, true) is .None
-    assert command(113, vt.KeyMods { ctrl: true, alt: true }, false) is .None
-    for code in [98i32, 102, 99, 13] { assert command(code, alt, false) is .None }
+    assert command(k, 113, alt, false) == .Some(.Open)
+    assert command(k, 113, both, false) == .Some(.Close)
+    assert command(k, ui.engine.HOST_KEY_LEFT, both, true) == .Some(.Move(.Left))
+    assert command(k, 49, alt, false) == .Some(.Go(0))
+    assert command(k, 57, both, false) == .Some(.Send(8))
+    assert command(k, 113, alt, true) is .None
+    assert command(k, 113, vt.KeyMods { ctrl: true, alt: true }, false) is .None
+    for code in [98i32, 102, 99, 13] { assert command(k, code, alt, false) is .None }
+}
+
+test "a chord is read as it is written, and shown the same way" {
+    assert chord("alt+shift+q", false) == .Some(Chord { alt: true, shift: true, code: 113 })
+    assert label(chord("Ctrl + Shift + T", false)) == "Ctrl+Shift+T"
+    assert label(chord("super+enter", false)) == "Super+Enter"
+    assert label(chord("f11", false)) == "F11"
+    assert chord("ctrl+alt", true) == .Some(Chord { ctrl: true, alt: true })
+}
+
+test "a chord that would take a key from typing is refused" {
+    for bad in ["q", "shift+q", "alt+qq", "alt", "", "alt+", "q+alt"] { assert chord(bad, false) is .None }
+    for bad in ["shift", "alt+q", ""] { assert chord(bad, true) is .None }
+}
+
+test "changed keys work and the old ones go back to the shell" {
+    let k = Keys { open: chord("ctrl+shift+t", false), zoom: .None, go: chord("ctrl", true) }
+    assert command(k, 84, vt.KeyMods { ctrl: true, shift: true }, false) == .Some(.Open)
+    assert command(k, 113, vt.KeyMods { alt: true }, false) is .None
+    assert command(k, 122, vt.KeyMods { alt: true }, false) is .None
+    assert command(k, 50, vt.KeyMods { ctrl: true }, false) == .Some(.Go(1))
 }

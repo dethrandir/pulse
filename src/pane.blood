@@ -51,6 +51,15 @@ pub struct Kit {
     pub socket: str = ""
 }
 
+/// Changes the text of a pane that is already there.
+pub fn Pane.dress(mut p: Pane, kit: Kit, now: u64, mut out: Vec<ui.terminal.PaneAction>) {
+    p.state.mono_face = kit.face
+    p.state.bold_face = kit.face
+    p.state.set_metrics(kit.cell, kit.pt)
+    p.state.handle_input(.Resize { width_pt: p.at.w, height_pt: p.at.h }, now, mut out)
+    p.state.dirty = true
+}
+
 pub fn blank(id: u64, kit: Kit, at: ui.Rect) -> Pane {
     let size = kit.cell.grid_for(at.w, at.h)
     let state = ui.terminal.PaneState.new(size.rows, size.cols, .Dark)

@@ -3,6 +3,8 @@ namespace pulse.effect
 
 const LONG_NS: u64 = 10000000000
 const GAP_NS: u64 = 1000000000
+/// How long a still mark stays.
+const MARK_MS: u64 = 1200
 
 @derive(Copy, Eq, Show) pub enum Kind { None, Glitch, Beat }
 
@@ -17,6 +19,8 @@ pub struct Effect {
     /// The last command and how long it ran.
     pub command: str = ""
     pub ran: u64 = 0
+    /// Shows a still mark instead of moving.
+    pub calm: bool = false
     priv since: u64 = 0
     priv running: Option<u64> = .None
     priv seen: u64 = 0
@@ -106,7 +110,12 @@ pub fn Effect.finish(mut e: Effect, code: i32, quiet: bool, ran_ns: u64, now: u6
 /// Advances the effect. True means the window must be drawn, including once to clear it.
 pub fn Effect.step(mut e: Effect, now: u64) -> bool {
     if e.kind == .None { return false }
+    let before = e.ms
     e.ms = (now - std.num.min(now, e.since)) / 1000000
+    if e.calm {
+        if e.ms >= MARK_MS { e.kind = .None }
+        return e.kind == .None || before == 0
+    }
     let long = if e.kind == .Glitch { pulse.feedback.GLITCH_MS } else { pulse.feedback.BEAT_MS }
     if e.ms >= long { e.kind = .None }
     true
@@ -128,11 +137,23 @@ pub fn Effect.busy(e: Effect) -> bool { e.running is .Some(_) }
 
 pub fn Effect.active(e: Effect) -> bool { e.kind != .None }
 
+/// Whether it needs a new frame all the time.
+pub fn Effect.moving(e: Effect) -> bool { e.active() && !e.calm }
+
 /// Red and cyan copies of the failed block. They go behind the terminal, whose text stays in place.
 pub fn draw_under<Msg>(e: Effect, pane: ui.terminal.PaneState, pt: f32, mut v: ui.View<Msg>) {
     if e.kind != .Glitch || pane.term.modes.screen != .Primary { return }
     let top = pane.term.primary.viewport_abs_row(0)
     let m = pane.metrics
+    if e.calm {
+        let (a, b) = (std.num.max(e.first, top), std.num.min(e.last, top + pane.term.rows()))
+        if a >= b { return }
+        let bar = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(pulse.theme.BLOOD, 1.0)) })
+        v.col("failed", ui.Box { h: .Fill, pad: ui.Insets { left: 0.0, top: m.pad_y + (a - top).to_f32() * m.cell_h, right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.rect("bar", ui.Box { style: bar, w: .Fixed { pt: 3.0 }, h: .Fixed { pt: (b - a).to_f32() * m.cell_h } })
+        }
+        return
+    }
     for r in 0..pane.term.rows() {
         if top + r < e.first || top + r >= e.last { continue }
         let t = pulse.feedback.tear(.Full, e.since / 1000000, e.ms, r)
@@ -200,7 +221,7 @@ pub fn last_output(mut t: vt.Terminal) -> str {
 /// The window's edge beats once after a long command.
 pub fn draw_over<Msg>(e: Effect, mut v: ui.View<Msg>) {
     if e.kind != .Beat { return }
-    let edge = v.style(ui.Style { border_w: 2.0, border: .Some(ui.Color.from_rgb(pulse.theme.BLOOD, pulse.feedback.beat(e.ms))) })
+    let edge = v.style(ui.Style { border_w: 2.0, border: .Some(ui.Color.from_rgb(pulse.theme.BLOOD, if e.calm { 0.7 } else { pulse.feedback.beat(e.ms) })) })
     v.rect("beat", ui.Box.fill().with_style(edge))
 }
 

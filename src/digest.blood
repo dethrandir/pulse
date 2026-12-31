@@ -15,6 +15,9 @@ const ROUNDS: u64 = 3
 const COMMAND_MAX: u64 = 60
 const SAID_MAX: u64 = 140
 const FRAME_MS: u64 = 16
+const TURN_NS: u64 = 5000000000
+/// Where an item waits for its turn.
+const AWAY: f32 = -100000.0
 
 /// Ids from here on belong to messages without a pane of their own.
 const LOOSE: u64 = 1099511627776
@@ -34,6 +37,10 @@ pub struct Digest {
     priv wraps: u64 = 0
     priv resting: bool = true
     priv loose: u64 = 0
+    /// News jumps into place. What does not fit takes turns.
+    pub calm: bool = false
+    priv laid: bool = false
+    priv head: u64 = 0
 }
 
 pub fn new() -> Digest { Digest {} }
@@ -76,10 +83,12 @@ pub fn Digest.add(mut d: Digest, pane: u64, note: pulse.news.Note, move text: st
     d.items.push(Item { id: pane, pane, note, text, w: w + SIGN_W, x: 0.0 })
     d.wraps = 0
     d.resting = false
+    d.laid = false
 }
 
 /// Adds a message that belongs to nobody in particular. A click leads to `pane`, if there is one.
-pub fn Digest.add_loose(mut d: Digest, pane: u64, move text: str, w: f32) {
+/// The answer is the id that takes it away again.
+pub fn Digest.add_loose(mut d: Digest, pane: u64, move text: str, w: f32) -> u64 {
     let n = 0u64
     for it in d.items { if it.id >= LOOSE { n += 1 } }
     if n >= LOOSE_MAX {
@@ -90,6 +99,8 @@ pub fn Digest.add_loose(mut d: Digest, pane: u64, move text: str, w: f32) {
     d.items.push(Item { id: LOOSE + d.loose, pane, note: .None, text, w: w + SIGN_W, x: 0.0 })
     d.wraps = 0
     d.resting = false
+    d.laid = false
+    LOOSE + d.loose
 }
 
 /// Lets go of messages that have been in view long enough. True means the band changed.
@@ -109,6 +120,7 @@ pub fn Digest.drop(mut d: Digest, id: u64) {
         if d.items[i].id != id { continue }
         let _ = d.items.try_remove(i)
         d.resting = false
+        d.laid = false
         break
     }
     if d.items.len() == 0 { d.resting = true; d.hot = .None }
@@ -122,8 +134,35 @@ pub fn Digest.clear(mut d: Digest) {
 
 priv fn room(w: f32) -> f32 { std.num.max(w - CLEAR_W, 0.0) }
 
+/// The band without motion: as many items as fit, then the next ones, for a few rounds.
+priv fn Digest.turn(mut d: Digest, w: f32, now: u64) -> bool {
+    if d.resting { return false }
+    if d.hot != .None { d.last = now; return false }
+    if d.laid && now - std.num.min(now, d.last) < TURN_NS { return false }
+    let shown = 0u64
+    for it in d.items { if it.x > AWAY { shown += 1 } }
+    if d.laid { d.head += shown }
+    if d.head >= d.items.len() {
+        d.head = 0
+        if d.laid { d.wraps += 1 }
+    }
+    let (x, full) = (LEAD, false)
+    for i in 0..d.items.len() {
+        let fits = i >= d.head && !full && (i == d.head || x + d.items[i].w <= room(w))
+        if i >= d.head && !fits { full = true }
+        d.items[i].x = if fits { x } else { AWAY }
+        d.items[i].placed = true
+        if fits { x += d.items[i].w + GAP }
+    }
+    d.last = now
+    d.laid = true
+    d.resting = (d.head == 0 && !full) || d.wraps >= ROUNDS
+    true
+}
+
 /// Moves the band. True means it must be drawn. It holds still under the pointer.
 pub fn Digest.step(mut d: Digest, w: f32, now: u64) -> bool {
+    if d.calm { return d.turn(w, now) }
     let ms = std.num.min((now - std.num.min(now, d.last)) / 1000000, 50)
     if d.resting { d.last = now; return false }
     let long = LEAD
@@ -168,10 +207,11 @@ pub fn Digest.step(mut d: Digest, w: f32, now: u64) -> bool {
     true
 }
 
-pub fn Digest.due(d: Digest) -> Option<u64> { if d.resting || d.hot != .None { .None } else { .Some(FRAME_MS) } }
+pub fn Digest.due(d: Digest) -> Option<u64> { if d.resting || d.calm || d.hot != .None { .None } else { .Some(FRAME_MS) } }
 
 /// A wider or narrower window needs the band to find its places again.
-pub fn Digest.wake(mut d: Digest) { if d.any() { d.resting = false; d.wraps = 0 } }
+pub fn Digest.wake(mut d: Digest) { if d.any() { d.resting = false
+d.laid = false; d.wraps = 0 } }
 
 /// What is under the pointer.
 pub fn Digest.at(d: Digest, x: f32, y: f32, w: f32, h: f32) -> Hit {
@@ -276,7 +316,7 @@ test "each pane has one item, and its text says where, what and how long" {
 
 test "a message without a pane leaves after a while in view, not while nobody looks" {
     let d = new()
-    d.add_loose(0, "deploy finished", 90.0)
+    let _ = d.add_loose(0, "deploy finished", 90.0)
     assert !d.age(false, STAY_NS * 3)
     assert !d.age(true, STAY_NS * 4)
     assert !d.age(true, STAY_NS * 5)
@@ -284,4 +324,21 @@ test "a message without a pane leaves after a while in view, not while nobody lo
     for _ in 0..20 { d.add_loose(0, "x", 10.0) }
     assert d.items.len() == LOOSE_MAX
     assert words(.None, "", 0, "a\u{1b}[31mb", false) == "a[31mb"
+}
+
+test "without motion news is in place at once, and what does not fit takes turns" {
+    let d = Digest { calm: true }
+    d.add(1, .Done, "bir", 100.0)
+    assert d.step(400.0, 1)
+    assert d.items[0].x == LEAD && d.resting
+    assert !d.step(400.0, 2)
+    d.add(2, .Done, "iki", 200.0)
+    d.add(3, .Failed, "üç", 100.0)
+    assert d.step(400.0, 3)
+    assert d.items[1].x > LEAD && d.items[2].x == AWAY
+    assert !d.step(400.0, 4)
+    assert d.step(400.0, 4 + TURN_NS)
+    assert d.items[2].x == LEAD && d.items[0].x == AWAY
+    for i in 2..12 { let _ = d.step(400.0, 5 + TURN_NS * i) }
+    assert d.resting && d.items[0].x == LEAD
 }

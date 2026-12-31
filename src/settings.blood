@@ -1,0 +1,278 @@
+/// The settings file, `~/.config/pulse-terminal/pulse.toml`. Without one everything has its default.
+/// It is read again when it changes. A value that cannot be used is reported and the old one stays.
+namespace pulse.settings
+
+const MAX_BYTES: u64 = 65536
+const LOOK_NS: u64 = 500000000
+const SIZE_MIN: f64 = 6.0
+const SIZE_MAX: f64 = 72.0
+
+pub struct Settings {
+    pub notifications: bool = true
+    /// Reduced motion.
+    pub calm: bool = false
+    /// Empty means Pulse's own choice.
+    pub font: str = ""
+    pub size: f32 = 14.0
+    pub keys: pulse.keys.Keys = pulse.keys.Keys {}
+}
+
+/// What one reading of the file gave.
+pub struct Reading { pub set: Settings, pub faults: Vec<str> = [] }
+
+const KEY_NAMES: [str; 8] = ["new_pane", "close_pane", "zoom", "latest_news", "focus", "move", "workspace", "send"]
+
+/// The line a setting stands on, for messages. 0 when it cannot be found.
+priv fn line_of(text: str, table: str, name: str) -> u64 {
+    let (at, inside) = (0u64, "")
+    for raw in text.split("\n") {
+        at += 1
+        let line = raw.trim()
+        if line.starts_with("[") { inside = line.replace("[", "").replace("]", "").trim().clone() }
+        if line == "[$name]" && table.len() == 0 { return at }
+        if inside != table || !line.starts_with(name) { continue }
+        if line[name.len()..line.len()].trim().starts_with("=") { return at }
+    }
+    0
+}
+
+priv fn place(line: u64, turkish: bool) -> str { if line == 0 { "pulse.toml" } else if turkish { "pulse.toml, satır $line" } else { "pulse.toml, line $line" } }
+
+/// Reads settings from TOML. What the text leaves out has its default.
+/// What it gets wrong keeps the value from `old`.
+pub fn read(text: str, old: Settings, turkish: bool) -> Reading {
+    let root = match try toml.parse(text) {
+        .Ok(v) => v
+        .Err(e) => {
+            let what = if turkish { "yazım hatası, ayarlar değişmedi" } else { "not valid TOML, settings unchanged" }
+            return Reading { set: old.clone(), faults: ["${place(e.line, turkish)}: $what (${e.msg})"] }
+        }
+    }
+    let r = Reading { set: Settings {} }
+    let .Table { entries } = root else { return r }
+    for e in entries {
+        let at = place(line_of(text, "", e.key), turkish)
+        if e.key == "notifications" || e.key == "reduced_motion" {
+            let on: Option<bool> = match e.value { .Bool { v } => .Some(v), _ => .None }
+            if on is .None { r.faults.push(if turkish { "$at: ${e.key} yalnız true veya false olabilir" } else { "$at: ${e.key} must be true or false" }) }
+            if e.key == "notifications" { r.set.notifications = on ?? old.notifications } else { r.set.calm = on ?? old.calm }
+        } else if e.key == "font" {
+            match e.value {
+                .Str { v } => r.set.font = v.trim().clone()
+                _ => {
+                    r.set.font = old.font.clone()
+                    r.faults.push(if turkish { "$at: font tırnak içinde bir ad olmalı" } else { "$at: font must be a name in quotes" })
+                }
+            }
+        } else if e.key == "font_size" {
+            let n = match e.value { .Int { v } => v.to_f64(), .Float { v } => v, _ => 0.0 }
+            if n >= SIZE_MIN && n <= SIZE_MAX { r.set.size = n.to_f32() } else {
+                r.set.size = old.size
+                r.faults.push(if turkish { "$at: font_size 6 ile 72 arasında bir sayı olmalı" } else { "$at: font_size must be a number from 6 to 72" })
+            }
+        } else if e.key == "keys" && e.value is .Table { .. } {
+            if e.value is .Table { entries: binds } { for b in binds { bind(b, text, old.keys, turkish, mut r) } }
+        } else { r.faults.push(if turkish { "$at: ${e.key} diye bir ayar yok" } else { "$at: there is no setting ${e.key}" }) }
+    }
+    clash(turkish, mut r)
+    r
+}
+
+priv fn slot(k: pulse.keys.Keys, i: u64) -> Option<pulse.keys.Chord> {
+    match i { 0 => k.open, 1 => k.close, 2 => k.zoom, 3 => k.jump, 4 => k.focus, 5 => k.move_pane, 6 => k.go, _ => k.send }
+}
+
+priv fn put(mut k: pulse.keys.Keys, i: u64, c: Option<pulse.keys.Chord>) {
+    match i { 0 => k.open = c, 1 => k.close = c, 2 => k.zoom = c, 3 => k.jump = c, 4 => k.focus = c, 5 => k.move_pane = c, 6 => k.go = c, _ => k.send = c }
+}
+
+/// One line of `[keys]`. An empty text turns the key off.
+priv fn bind(e: toml.Entry, text: str, old: pulse.keys.Keys, turkish: bool, mut r: Reading) {
+    let at = place(line_of(text, "keys", e.key), turkish)
+    for i in 0..KEY_NAMES.len() {
+        if KEY_NAMES[i] != e.key { continue }
+        let bare = i >= 4
+        if e.value is .Str { v } {
+            if v.trim().len() == 0 { put(mut r.set.keys, i, .None); return }
+            if pulse.keys.chord(v, bare) is .Some(c) { put(mut r.set.keys, i, .Some(c)); return }
+        }
+        put(mut r.set.keys, i, slot(old, i))
+        let like = if bare { "\"alt+shift\"" } else { "\"alt+z\"" }
+        r.faults.push(if turkish { "$at: ${e.key} şöyle yazılır: $like" } else { "$at: write ${e.key} like $like" })
+        return
+    }
+    r.faults.push(if turkish { "$at: ${e.key} diye bir tuş ayarı yok" } else { "$at: there is no key setting ${e.key}" })
+}
+
+/// Two jobs on one key: the first one in the list gets it.
+priv fn clash(turkish: bool, mut r: Reading) {
+    let k = r.set.keys
+    for (a, b) in [(0u64, 1u64), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3), (4, 5), (6, 7)] {
+        if slot(k, a) is .None || slot(k, a) != slot(k, b) { continue }
+        let (x, y) = (KEY_NAMES[a], KEY_NAMES[b])
+        r.faults.push(if turkish { "pulse.toml: $x ve $y aynı tuşta, $x çalışır" } else { "pulse.toml: $x and $y share a key, $x wins" })
+    }
+}
+
+/// The file on disk and what was last seen in it.
+pub struct File {
+    pub path: str
+    priv seen: Option<str> = .None
+    priv next: Option<str> = .None
+    priv at: u64 = 0
+}
+
+pub fn file(home: str) -> File needs { std.sys.Env } {
+    let root = std.sys.Env.var("XDG_CONFIG_HOME") ?? ""
+    File { path: "${if root.starts_with("/") { root } else { "$home/.config" }}/pulse-terminal/pulse.toml" }
+}
+
+/// The text of the file. A missing one is empty, and one that cannot be read is nothing.
+priv fn text_of(path: str) -> Option<str> needs { std.sys.Fs } {
+    match try std.sys.Fs.read_regular_bounded(path, MAX_BYTES) {
+        .Ok(b) => match try std.text.from_utf8_slice(b.view_of()) { .Ok(s) => .Some(s), .Err(_) => .None }
+        .Err(e) => if e.kind == .NotFound { .Some("") } else { .None }
+    }
+}
+
+/// The text at the start.
+pub fn File.first(mut f: File) -> str needs { std.sys.Fs } {
+    f.seen = text_of(f.path)
+    f.seen.clone() ?? ""
+}
+
+/// New text, once two looks half a second apart agree, so a file is not read while it is being saved.
+pub fn File.changed(mut f: File, now: u64) -> Option<str> needs { std.sys.Fs } {
+    if now - std.num.min(now, f.at) < LOOK_NS { return .None }
+    f.at = now
+    let text = text_of(f.path)
+    let steady = text == f.next
+    f.next = text.clone()
+    if !steady || text is .None || text == f.seen { return .None }
+    f.seen = text.clone()
+    text
+}
+
+/// Writes a file that explains itself, unless there is one.
+pub fn File.create(f: File, turkish: bool) -> bool needs { std.sys.Fs } {
+    try {
+        if !std.sys.Fs.exists(f.path)? {
+            std.sys.Fs.make_dir_all(f.path[0..f.path.len() - "/pulse.toml".len()])?
+            std.sys.Fs.write_atomic(f.path, std.bytes.of_str(if turkish { TEMPLATE_TR } else { TEMPLATE }))?
+        }
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+const TEMPLATE_TR: str = r##"# Pulse ayarları. Kaydedince hemen uygulanır, Pulse'ı kapatman gerekmez.
+# Bir satırı değiştirmek için başındaki # işaretini sil. Silinen ayar varsayılana döner.
+
+# Başka bir penceredeyken masaüstü bildirimi gelsin mi?
+#notifications = true
+
+# Kaydırma, titreme ve nabız olmadan, durağan işaretlerle göster.
+#reduced_motion = false
+
+# Yazı tipi eş aralıklı olmalı. Boş bırakırsan Pulse seçer.
+#font = ""
+
+# 6 ile 72 arası.
+#font_size = 14
+
+# Tuş adları: ctrl, alt, shift, super, harfler, rakamlar, f1-f12, enter, tab, space, up, down...
+# Bir tuşu kapatmak için "" yaz.
+[keys]
+#new_pane = "alt+q"
+#close_pane = "alt+shift+q"
+#zoom = "alt+z"
+#latest_news = "alt+j"
+
+# Bunlar ok tuşlarıyla birlikte basılır.
+#focus = "alt"
+#move = "alt+shift"
+
+# Bunlar 1-9 ile birlikte basılır.
+#workspace = "alt"
+#send = "alt+shift"
+"##
+
+const TEMPLATE: str = r##"# Pulse settings. They apply as soon as you save, no restart needed.
+# To change a line, remove the # in front of it. A setting you leave out has its default.
+
+# Desktop notifications while another window has the keyboard.
+#notifications = true
+
+# Still marks instead of sliding, shaking and beating.
+#reduced_motion = false
+
+# Must be a monospaced font. Empty lets Pulse choose.
+#font = ""
+
+# From 6 to 72.
+#font_size = 14
+
+# Key names: ctrl, alt, shift, super, letters, digits, f1-f12, enter, tab, space, up, down...
+# Write "" to turn a key off.
+[keys]
+#new_pane = "alt+q"
+#close_pane = "alt+shift+q"
+#zoom = "alt+z"
+#latest_news = "alt+j"
+
+# Held together with the arrows.
+#focus = "alt"
+#move = "alt+shift"
+
+# Held together with 1 to 9.
+#workspace = "alt"
+#send = "alt+shift"
+"##
+
+test "an empty file and the files Pulse writes give the defaults" {
+    for text in ["", TEMPLATE, TEMPLATE_TR] {
+        let r = read(text, Settings {}, true)
+        assert r.faults.len() == 0
+        assert r.set.notifications && !r.set.calm && r.set.size == 14.0 && r.set.font == ""
+        assert r.set.keys == pulse.keys.Keys {}
+    }
+}
+
+test "the written examples are settings that work" {
+    for text in [TEMPLATE, TEMPLATE_TR] {
+        let live = ""
+        for line in text.split("\n") { live = if line.starts_with("#") && !line.starts_with("# ") { "$live${line[1..line.len()]}\n" } else { "$live$line\n" } }
+        assert live.contains("\nsend = ")
+        let r = read(live, Settings {}, true)
+        assert r.faults.len() == 0
+        assert r.set.keys == pulse.keys.Keys {}
+    }
+}
+
+test "every setting is read" {
+    let r = read("notifications = false\nreduced_motion = true\nfont = \"Hack\"\nfont_size = 12.5\n[keys]\nzoom = \"\"\nnew_pane = \"ctrl+shift+t\"\n", Settings {}, true)
+    assert r.faults.len() == 0
+    assert !r.set.notifications && r.set.calm && r.set.font == "Hack" && r.set.size == 12.5
+    assert r.set.keys.zoom is .None
+    assert pulse.keys.label(r.set.keys.open) == "Ctrl+Shift+T"
+}
+
+test "a wrong value names its line and keeps the old one, the rest counts" {
+    let old = Settings { size: 18.0 }
+    let r = read("# yazı\nfont_size = 900\nnotifications = false\n\n[keys]\nzoom = \"z\"\n", old, true)
+    assert r.set.size == 18.0 && !r.set.notifications
+    assert r.faults.len() == 2
+    assert r.faults[0].contains("satır 2") && r.faults[1].contains("satır 6")
+    assert r.set.keys.zoom == old.keys.zoom
+}
+
+test "broken text changes nothing" {
+    let r = read("font_size = 12\nnotifications = = false\n", Settings { size: 18.0 }, false)
+    assert r.set.size == 18.0
+    assert r.faults.len() == 1 && r.faults[0].contains("line 2")
+}
+
+test "unknown names and shared keys are reported" {
+    let r = read("fnot = 1\n[keys]\nzom = \"alt+z\"\nzoom = \"alt+q\"\n", Settings {}, false)
+    assert r.faults.len() == 3
+    assert r.faults[0].contains("line 1") && r.faults[1].contains("line 3") && r.faults[2].contains("new_pane")
+}
