@@ -80,6 +80,9 @@ pub fn blank(id: u64, kit: Kit, at: ui.Rect) -> Pane {
     state.bold_face = kit.face
     state.set_custom_theme(pulse.theme.terminal(), .Dark)
     state.set_metrics(kit.cell, kit.pt)
+    // Only a program that asks for a blinking cursor gets the timer, which else redraws
+    // twice a second for a cursor that stays as it is.
+    state.cursor_blink_enabled = false
     // Our fork of `ui` paints them, though it does not claim every kind of icon.
     state.color_emoji_icons = true
     Pane { id, state, effect: pulse.effect.new(), at }
@@ -155,6 +158,7 @@ pub fn read(mut p: Pane, mut line: Line, media: ui.terminal.KittyTransferLimits,
     }
     if line.wake is .Some(w) { let _ = w.rearm() }
     if got > 0 {
+        p.state.cursor_blink_enabled = p.state.term.cursor().blink
         p.effect.observe(p.state.term, now)
         p.job.observe(p.state.term, now)
         // The program that reported it has ended.

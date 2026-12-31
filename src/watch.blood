@@ -1,0 +1,59 @@
+/// Waits for the settings and effect files to change, so an idle window has no reason to wake up
+/// and look at them.
+namespace pulse.watch
+
+extern service NotifySys {
+    fn init(flags: i32) -> i32 = "inotify_init1"
+    fn add(fd: i32, @ptr path: [u8], mask: u32) -> i32 = "inotify_add_watch"
+    fn read(fd: i32, mut into: [u8]) -> i64 = "read"
+}
+
+/// IN_NONBLOCK and IN_CLOEXEC.
+const FLAGS: i32 = 0o4000 | 0o2000000
+/// Changed or closed after writing, attributes, moved in or out, created, removed.
+const MASK: u32 = 0x2 | 0x4 | 0x8 | 0x40 | 0x80 | 0x100 | 0x200 | 0x400 | 0x800
+/// How long the files are looked at after news. A file is read once two looks agree.
+const LOOK_NS: u64 = 1500000000
+
+pub struct Eye {
+    priv fd: i32 = -1
+    priv until: u64 = 0
+    /// Whether anything wakes the window up for news of the files.
+    priv wired: bool = false
+}
+
+pub fn open(sh: ui.Window, now: u64) -> Eye needs { ui.WindowHost, NotifySys } {
+    let fd = NotifySys.init(FLAGS)
+    let wired = fd >= 0 && sh.watch_fd(fd, pulse.pane.event_kind()) is .Some(_)
+    Eye { fd, until: now + LOOK_NS, wired }
+}
+
+/// Watches a file, or the folder it would appear in. Asking again is free and picks up a file
+/// that has been replaced.
+priv fn Eye.cover(e: Eye, path: str) needs { NotifySys } {
+    let at = path.clone()
+    while at.len() > 0 {
+        if NotifySys.add(e.fd, std.bytes.of_str("$at\0"), MASK) >= 0 { return }
+        let cut = 0u64
+        for i in 0..at.len() { if at.byte(i) == 47u8 { cut = i } }
+        at = "${at[0..cut]}"
+    }
+}
+
+/// Takes in the news. True while the files should be looked at: just after news, or always when
+/// they cannot be watched.
+pub fn Eye.restless(mut e: Eye, paths: [str], now: u64) -> bool needs { NotifySys } {
+    if !e.wired { return true }
+    let buf = std.buf.filled<u8>(4096, 0)
+    let heard = false
+    loop {
+        let into = std.buf.slice_mut<u8>(mut buf, 0, 4096)
+        if NotifySys.read(e.fd, mut into) <= 0 { break }
+        heard = true
+    }
+    // At the start, and after news, what is there to watch may be new.
+    if heard { e.until = now + LOOK_NS }
+    let fresh = now < e.until
+    if fresh { for p in paths { e.cover(p) } }
+    fresh
+}

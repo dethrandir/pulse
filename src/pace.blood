@@ -1,0 +1,63 @@
+/// How often the window is drawn while output pours in.
+///
+/// Presenting waits for the display's next refresh. Doing that after every read left the program
+/// inside the terminal waiting too, so during much output the reading goes on between frames.
+namespace pulse.pace
+
+/// Just under a refresh at 60 Hz, so the wait that is left when a frame is presented is short.
+const FRAME_NS: u64 = 15000000
+/// Less output than this per frame, such as typing and its echo, is drawn at once.
+const BULK: u64 = 8192
+
+@derive(Copy)
+pub struct Pace {
+    priv at: u64 = 0
+    /// Bytes read since the last frame, and between the two before it.
+    priv since: u64 = 0
+    priv before: u64 = 0
+}
+
+pub fn Pace.took(mut p: Pace, bytes: u64) { p.since += bytes }
+
+/// Milliseconds the next frame still has to wait, or nothing when it may be drawn now.
+pub fn Pace.hold(p: Pace, now: u64) -> Option<u64> {
+    if p.since + p.before < BULK { return .None }
+    let due = p.at + FRAME_NS
+    if now >= due { .None } else { .Some((due - now + 999999) / 1000000) }
+}
+
+pub fn Pace.shown(mut p: Pace, now: u64) {
+    p.at = now
+    p.before = p.since
+    p.since = 0
+}
+
+test "typing is never held back" {
+    let p = Pace {}
+    p.shown(1000000000)
+    p.took(40)
+    assert p.hold(1000000001) == .None
+}
+
+test "much output is drawn once per refresh" {
+    let p = Pace {}
+    p.took(100000)
+    assert p.hold(1000000000) == .None
+    p.shown(1000000000)
+    p.took(100)
+    assert p.hold(1001000000) == .Some(14)
+    assert p.hold(1014999999) == .Some(1)
+    assert p.hold(1015000000) == .None
+}
+
+test "after the flood the next echo waits no longer than a frame, then nothing does" {
+    let p = Pace {}
+    p.took(100000)
+    p.shown(1000000000)
+    assert p.hold(1001000000) is .Some(_)
+    p.shown(1015000000)
+    p.took(10)
+    assert p.hold(1016000000) == .None
+}
+
+pub fn new() -> Pace { Pace {} }

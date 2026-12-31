@@ -5,6 +5,8 @@ namespace pulse
 const LAST_WORD_MS: i64 = 150
 const EVENTS: u64 = 256
 const FALLBACK_MS: u64 = 250
+/// The longest sleep of a window that has nothing to do.
+const REST_MS: u64 = 60000
 const FLOOD: u64 = 1048576
 
 /// `--shot FILE` renders without a window and exits. `--bar` keeps the header bar in view. `--type TEXT` runs a line in the shell first.
@@ -289,7 +291,7 @@ priv fn xdg_open(address: str) needs { std.sys.Process } {
 }
 
 priv fn run(opts: Options) -> u8
-    needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Process, std.sys.Threads, std.sys.Env, std.sys.Fs, std.sys.Clock, pulse.frame.FrameSys, pulse.alert.RaiseSys, pulse.api.SelfSys, ui.terminal.KittyTransferSys }
+    needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Process, std.sys.Threads, std.sys.Env, std.sys.Fs, std.sys.Clock, pulse.frame.FrameSys, pulse.alert.RaiseSys, pulse.api.SelfSys, ui.terminal.KittyTransferSys, pulse.watch.NotifySys }
 {
     let mode: ui.SurfaceMode = if opts.shot is .Some(_) { .Headless { scale: .Retina2x } } else { .Standard { start_hidden: true, min_w_pt: 240.0, min_h_pt: 140.0 } }
     let sh = ui.Window.open(960.0, 600.0, "Pulse", ui.tokens.Theme.Dark, mode)
@@ -344,7 +346,7 @@ priv fn run(opts: Options) -> u8
 }
 
 priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mut api: pulse.api.Api, mut shells: Shells, mut alerts: pulse.alert.Alerts, mut app: App, mut guard: Vec<std.sys.Thread<bool>>, mut sh: ui.Window)
-    needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Process, std.sys.Threads, std.sys.Fs, std.sys.Clock, pulse.frame.FrameSys, pulse.alert.RaiseSys, ui.terminal.KittyTransferSys } fails { std.sys.IoError }
+    needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Process, std.sys.Threads, std.sys.Fs, std.sys.Clock, pulse.frame.FrameSys, pulse.alert.RaiseSys, ui.terminal.KittyTransferSys, pulse.watch.NotifySys } fails { std.sys.IoError }
 {
     let scene = ui.Scene.open<u8>(512, 960.0, 600.0)
     scene.prefer(.Instant)
@@ -354,6 +356,8 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
     let rx = std.bytes.Bytes.with_capacity(65536)
     let evs = std.buf.filled<ui.engine.HostEvent>(EVENTS, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
     let started = std.sys.Clock.now()
+    let pace = pulse.pace.new()
+    let eye = pulse.watch.open(sh, started)
     let typed = false
     let open = true
     if !open_pane(mut app, mut shells, sh, started, mut asked) { fail std.sys.IoError { kind: .Invalid, path: app.kit.program.clone() } }
@@ -380,6 +384,7 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
             let had = app.panes[i].ghost is .Some(_)
             let got = pulse.pane.read(mut app.panes[i], mut shells.lines[n], app.kit.media, mut rx, most, now, wipe, rules.view_of(), app.book, app.slow, mut out)
             if had || app.panes[i].ghost is .Some(_) { app.dirty = true }
+            pace.took(got)
             if got >= most { flooded = true }
             app.panes[i].state.tick(now, mut out)
             if out.len() > 0 || app.panes[i].effect.fresh != .None { hear(mut app, i, out.view_of(), sh, now, mut asked) }
@@ -392,6 +397,7 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
             continue
         }
         for c in api.hear(sh, now) { answer(c, mut app, sh, now, mut asked) }
+        let restless = eye.restless(watched(file, app.book).view_of(), now)
         if file.changed(now) is .Some(text) {
             apply(text, mut app, mut sh, now, mut asked)
             if !app.set.notifications { alerts.withdraw(.None) }
@@ -417,6 +423,8 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
         if app.frame.own && app.frame.step(now) { app.dirty = true }
         if app.digest.step(app.frame.w, now) { app.dirty = true }
         if app.menu.step(now) { app.dirty = true }
+        // While output pours in, reading goes on until the next frame is due.
+        let hold = if opts.shot is .None { pace.hold(std.sys.Clock.now()) } else { Option<u64>.None }
         let moving = app.menu.unrolling()
         let shot_now = false
         if pulse.ghost.advance(mut app.gone, now) {
@@ -430,11 +438,11 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
             if p.effect.ms > SHOT_EFFECT_MS { shot_now = true }
             if !p.shown { continue }
             if p.effect.moving() { moving = true }
-            if p.state.has_pending_snapshot() { p.state.flush_snapshot() }
-            if p.state.has_pending_media_sync() { p.state.sync_gpu_media(mut sh) }
+            if hold is .None && p.state.has_pending_snapshot() { p.state.flush_snapshot() }
+            if hold is .None && p.state.has_pending_media_sync() { p.state.sync_gpu_media(mut sh) }
             if p.state.dirty { app.dirty = true; p.state.dirty = false }
         }
-        if app.dirty || sh.has_pending_submit() {
+        if hold is .None && (app.dirty || sh.has_pending_submit()) {
             let kind = ui.engine.FrameKind.Idle
             if app.dirty {
                 app.dirty = false
@@ -443,6 +451,8 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
                 kind = scene.step_host_with(app, mut sh, draw)
             }
             let _ = if opts.shot is .Some(_) { sh.present_offscreen(mut scene, kind, false) } else { sh.present(mut scene, kind, scene.wants_frame()) }
+            // Counted from here, after the wait for the display.
+            pace.shown(std.sys.Clock.now())
             for p in mut app.panes { if p.shown { p.state.mark_presented() } }
             if std.mem.replace(mut app.ask, .None) is .Some(q) {
                 q.seen = true
@@ -454,7 +464,10 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
             if !sh.screenshot(path) { fail std.sys.IoError { kind: .Invalid, path: path.clone() } }
             break
         }
-        let wait = if flooded { 0 } else if moving { 8 } else { std.num.min(app.digest.due() ?? FALLBACK_MS, app.frame.due(now) ?? FALLBACK_MS) }
+        // With nothing that goes by the clock, only news wakes the window.
+        let idle = if restless || opts.typed is .Some(_) || opts.shot is .Some(_) || sh.has_pending_submit() || app.timed() || shells.leaving.len() > 0 || api.waiting() { FALLBACK_MS } else { REST_MS }
+        let wait = if flooded { 0 } else if moving { 8 } else { std.num.min(app.digest.due() ?? idle, app.frame.due(now) ?? idle) }
+        if hold is .Some(ms) { wait = std.num.min(wait, ms) }
         for i in 0..app.panes.len() {
             if shells.lines[i].wake is .None { wait = std.num.min(wait, 4) }
             if app.panes[i].shown && app.panes[i].state.next_tick_deadline_ns(now) is .Some(at) {
@@ -494,6 +507,21 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
     scene.close()
 }
 
+priv fn watched(file: pulse.settings.File, book: pulse.book.Book) -> Vec<str> {
+    // The folder first: a save by rename shows up there.
+    let folder = "${file.path[0..file.path.len() - "/pulse.toml".len()]}"
+    let paths: Vec<str> = [folder, file.path.clone(), book.dir.clone()]
+    for o in book.owns { paths.push(o.file.path.clone()) }
+    paths
+}
+
+/// Whether something on screen changes by the clock alone.
+priv fn App.timed(app: App) -> bool {
+    if app.digest.any() || app.gone is .Some(_) { return true }
+    for p in app.panes { if p.effect.active() || p.ghost is .Some(_) { return true } }
+    false
+}
+
 /// Plays the window's closing effect. It is bounded by the clock, and should the drawing hang, the
 /// process ends all the same.
 priv fn linger(mut app: App, mut scene: ui.Scene<u8>, mut guard: Vec<std.sys.Thread<bool>>, mut sh: ui.Window, mut evs: buf<ui.engine.HostEvent>)
@@ -524,7 +552,7 @@ priv fn linger(mut app: App, mut scene: ui.Scene<u8>, mut guard: Vec<std.sys.Thr
 }
 
 pub fn main() -> u8 {
-    provide { pulse.frame.FrameSys, pulse.alert.RaiseSys, pulse.api.SelfSys, ui.terminal.KittyTransferSys, ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.FsSys, std.sys.SystemProcess, std.sys.Threads.Live, std.sys.Clock.Live } {
+    provide { pulse.frame.FrameSys, pulse.alert.RaiseSys, pulse.api.SelfSys, ui.terminal.KittyTransferSys, ui.WindowHost, pulse.watch.NotifySys, pty.PtySys, std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.FsSys, std.sys.SystemProcess, std.sys.Threads.Live, std.sys.Clock.Live } {
         std.sys.Process.ignore_sigpipe()
         let args = std.os.args()
         if pulse.api.command(args) is .Some(code) { return code }
