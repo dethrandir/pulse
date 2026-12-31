@@ -160,6 +160,9 @@ Başka sekmeden haber gelince: [Ö]
 - Ctrl+L basılı tutulursa ilk efekt sürer.
 - `close_window` en fazla 0,4 saniyedir. Kabuk hemen kapanır. Çizim takılsa da süreç kapanır. Süreç öldürülürse efekt yoktur.
 - `reduced_motion` açıkken hiçbiri oynamaz.
+- Kendi efektin: `~/.config/pulse-terminal/effects/<ad>.toml`, hazır efektlerle aynı model. Kod çalıştırmaz. Örnek: [effects/bleed.toml](effects/bleed.toml).
+  - Kaydedince uygulanır. Aralık dışı sayı sınıra çekilir. Süre en fazla 1 saniye (pencere kapatmada 0,4), dosya en fazla 4 KB.
+  - Hata satır numarasıyla bantta yazar, efekt eski halinde kalır. Hazır efekt adı her zaman hazır efekttir.
 - `[effects.commands]`: komut **başarıyla** bitince oynayan efekt, örneğin `"git push" = "launch"`. Başlangıçta kural yoktur. [K]
   - Kalıp komutun kelimelerine baştan uyar. `*` kelime içinde her şeye uyar; tek başına bir kelimedir.
   - Birden fazla kalıp uyarsa kelimesi çok olan, sonra harfi çok olan kazanır. `"none"` istisna yazmaya yarar.

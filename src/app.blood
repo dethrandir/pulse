@@ -40,6 +40,9 @@ struct App {
     /// The window's last picture, and whether it is the only thing left to show.
     farewell: Option<pulse.ghost.Ghost> = .None
     closing: bool = false
+    /// The user's own effects, and what is wrong with the settings file.
+    book: pulse.book.Book = pulse.book.Book {}
+    said: Vec<str> = []
     /// Tests run effects slower than real.
     slow: f32 = 1.0
 }
@@ -50,7 +53,7 @@ struct App {
 /// The effect of a setting, when it may play.
 fn App.spec(app: App, name: str) -> Option<pulse.motion.Spec> {
     if app.set.calm { return .None }
-    pulse.motion.preset(name)
+    app.book.find(name)
 }
 
 /// Where a pane is drawn: on its way there while a neighbour's place is being taken over.

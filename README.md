@@ -136,6 +136,10 @@ Something that disappears leaves a copy of itself that plays for 0.3 to 0.4 seco
 
 `clear` plays only when you clear the screen at the shell: the `clear` or `reset` command, or Ctrl+L at the prompt (zsh and bash). Programs that clear to redraw themselves, such as editors, pagers and agents, never set it off. An alias such as `c=clear` is not recognised.
 
+### Your own effects
+
+Write `~/.config/pulse-terminal/effects/<name>.toml` and use `<name>` wherever a preset goes. It is the same model the presets are made of: a duration, which cells start first, where they go, how they fade and change colour, and an optional bright line. Nothing in it runs code. Start from the commented example, [docs/effects/bleed.toml](docs/effects/bleed.toml). Saving applies it at once. Numbers out of range are brought into it, a time is at most 1 second (0.4 for closing the window), a file at most 4 KB, and a mistake shows on the bottom strip with its line number while the effect stays as it was. A name is letters, digits, `-` and `_`; a preset's name always means the preset.
+
 `[effects.commands]` plays an effect when a command **succeeds**. A pattern matches the command's words from the start, and `*` stands for any letters in a word (`*` alone is any one word). If several patterns fit, the one with the most words wins, then the one with the most letters; `"none"` carves out an exception. `launch` lifts a copy of the command and its output off the screen, `burn` burns it away. The real text stays. A failed command keeps the glitch.
 
 With `reduced_motion` no effect plays, a failed command gets a red bar beside it, a finished one a still red edge, and news stands in place instead of sliding.

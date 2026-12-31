@@ -310,8 +310,8 @@ priv fn line(g: Ghost, mut c: ui.canvas.Ctx) {
                 if across { rect(mut c, g.left + off - 2.5, g.top - 3.0, 5.0, g.bottom - g.top + 6.0, ink(s.color, a)) }
                 else { rect(mut c, g.left - 3.0, g.top + off - 2.5, g.right - g.left + 6.0, 5.0, ink(s.color, a)) }
             }
-            if across { rect(mut c, g.left + at - 1.0, g.top - 5.0, 2.0, g.bottom - g.top + 10.0, ink(0xFF6B78, fade)) }
-            else { rect(mut c, g.left - 5.0, g.top + at - 1.0, g.right - g.left + 10.0, 2.0, ink(0xFF6B78, fade)) }
+            if across { rect(mut c, g.left + at - 1.0, g.top - 5.0, 2.0, g.bottom - g.top + 10.0, ink(pulse.motion.mix(s.color, 0xFFFFFF, 0.35), fade)) }
+            else { rect(mut c, g.left - 5.0, g.top + at - 1.0, g.right - g.left + 10.0, 2.0, ink(pulse.motion.mix(s.color, 0xFFFFFF, 0.35), fade)) }
         }
         .Beam => {
             let ky = pulse.motion.through(t, s.row_from, s.row_to)

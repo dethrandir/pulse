@@ -60,7 +60,7 @@ priv fn face_for(name: str, slot: u8, mut sh: ui.Window) -> Option<u8> needs { u
 }
 
 /// Puts changed settings to work in every pane.
-priv fn apply(text: str, mut app: App, mut sh: ui.Window, now: u64, mut asked: Vec<Asked>) needs { ui.WindowHost } {
+priv fn apply(text: str, mut app: App, mut sh: ui.Window, now: u64, mut asked: Vec<Asked>) needs { ui.WindowHost, std.sys.Fs } {
     let turkish = app.menu.turkish
     let pulse.settings.Reading { set, faults } = pulse.settings.read(text, app.set, turkish)
     let face = app.kit.face
@@ -73,7 +73,8 @@ priv fn apply(text: str, mut app: App, mut sh: ui.Window, now: u64, mut asked: V
         }
     }
     let dress = face != app.kit.face || set.size != app.set.size
-    app.set = set
+    let before = std.mem.replace(mut app.set, move set)
+    open_book(before, mut app)
     app.settle_motion()
     if dress {
         app.kit.face = face
@@ -86,7 +87,33 @@ priv fn apply(text: str, mut app: App, mut sh: ui.Window, now: u64, mut asked: V
         }
     }
     app.dirty = true
-    warn(faults, mut app, sh, now, mut asked)
+    app.said = move faults
+    complain(mut app, sh, now, mut asked)
+}
+
+/// Reads the effect files the settings name. A name stands for what its setting had before until
+/// its file is good.
+priv fn open_book(before: pulse.settings.Settings, mut app: App) needs { std.sys.Fs } {
+    let turkish = app.menu.turkish
+    let names: Vec<(str, Option<pulse.motion.Spec>)> = [
+        (app.set.clear.clone(), app.book.find(before.clear))
+        (app.set.close_pane.clone(), app.book.find(before.close_pane))
+        (app.set.close_window.clone(), app.book.find(before.close_window))
+    ]
+    for r in app.set.commands {
+        let old = ""
+        for o in before.commands { if o.pattern == r.pattern { old = o.effect.clone() } }
+        names.push((r.effect.clone(), app.book.find(old)))
+    }
+    app.book.want(names.view_of(), turkish)
+}
+
+/// Says everything that is wrong with the settings and the effect files.
+priv fn complain(mut app: App, sh: ui.Window, now: u64, mut asked: Vec<Asked>) needs { ui.WindowHost } {
+    let all: Vec<str> = []
+    for f in app.said { all.push(f.clone()) }
+    for f in app.book.faults() { all.push(f.clone()) }
+    warn(all.view_of(), mut app, sh, now, mut asked)
 }
 
 priv fn no_font(name: str, turkish: bool) -> str {
@@ -285,6 +312,8 @@ priv fn run(opts: Options) -> u8
     let kit = pulse.pane.Kit { cell: metrics(sh, face, set.size), pt: set.size, face, program, home, start, socket: api.path.clone(), media: ui.terminal.KittyTransferLimits.local_with_tmpdir(std.sys.Env.var("TMPDIR")) }
     let menu = pulse.menu.new(turkish)
     let app = App { tiles: pulse.tiles.new(), desks: no_desks(), digest: pulse.digest.new(), window: api.window, kit, frame: pulse.frame.new(960.0, 600.0), menu, set }
+    app.book.dir = "${file.path[0..file.path.len() - "/pulse.toml".len()]}/effects"
+    open_book(pulse.settings.Settings {}, mut app)
     app.settle_motion()
     app.slow = slow_of(std.sys.Env.var("PULSE_EFFECT_SLOW") ?? "")
     // Asked for while hidden, so the compositor's own title bar never appears.
@@ -328,7 +357,8 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
     let typed = false
     let open = true
     if !open_pane(mut app, mut shells, sh, started, mut asked) { fail std.sys.IoError { kind: .Invalid, path: app.kit.program.clone() } }
-    warn(faults, mut app, sh, started, mut asked)
+    app.said = faults.clone()
+    complain(mut app, sh, started, mut asked)
 
     while open && app.panes.len() > 0 && sh.is_open() {
         let now = std.sys.Clock.now()
@@ -348,7 +378,7 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
             let rules: Vec<pulse.settings.Rule> = []
             if !app.set.calm { for r in app.set.commands { rules.push(pulse.settings.Rule { pattern: r.pattern.clone(), effect: r.effect.clone() }) } }
             let had = app.panes[i].ghost is .Some(_)
-            let got = pulse.pane.read(mut app.panes[i], mut shells.lines[n], app.kit.media, mut rx, most, now, wipe, rules.view_of(), app.slow, mut out)
+            let got = pulse.pane.read(mut app.panes[i], mut shells.lines[n], app.kit.media, mut rx, most, now, wipe, rules.view_of(), app.book, app.slow, mut out)
             if had || app.panes[i].ghost is .Some(_) { app.dirty = true }
             if got >= most { flooded = true }
             app.panes[i].state.tick(now, mut out)
@@ -366,6 +396,7 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
             apply(text, mut app, mut sh, now, mut asked)
             if !app.set.notifications { alerts.withdraw(.None) }
         }
+        if app.book.look(now, app.menu.turkish) { complain(mut app, sh, now, mut asked) }
         if app.digest.age(app.awake, now) { app.settle(now, mut asked) }
         if app.events.len() > 0 {
             api.tell(app.events.view_of())

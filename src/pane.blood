@@ -131,7 +131,7 @@ pub fn sweep(mut leaving: Vec<std.sys.Thread<bool>>) {
 
 /// Takes in the shell's output, at most `most` bytes, so a flood cannot freeze the window.
 /// A shell that ended or cannot be read is marked as ended.
-pub fn read(mut p: Pane, mut line: Line, media: ui.terminal.KittyTransferLimits, mut rx: std.bytes.Bytes, most: u64, now: u64, wipe: Option<pulse.motion.Spec>, rules: [pulse.settings.Rule], slow: f32, mut actions: Vec<ui.terminal.PaneAction>) -> u64
+pub fn read(mut p: Pane, mut line: Line, media: ui.terminal.KittyTransferLimits, mut rx: std.bytes.Bytes, most: u64, now: u64, wipe: Option<pulse.motion.Spec>, rules: [pulse.settings.Rule], book: pulse.book.Book, slow: f32, mut actions: Vec<ui.terminal.PaneAction>) -> u64
     needs { ui.WindowHost, pty.PtySys, std.os.Libc, ui.terminal.KittyTransferSys }
 {
     let got: u64 = 0
@@ -160,7 +160,7 @@ pub fn read(mut p: Pane, mut line: Line, media: ui.terminal.KittyTransferLimits,
         // The program that reported it has ended.
         if busy && !p.effect.busy() { p.works = false; p.waits = false; p.voice = pulse.news.Voice {} }
         if std.mem.replace(mut p.effect.landed, false) && p.shown && rules.len() > 0 {
-            if pulse.motion.preset(pulse.settings.effect_for(rules, p.effect.command)) is .Some(spec) { celebrate(mut p, spec, now, slow) }
+            if book.find(pulse.settings.effect_for(rules, p.effect.command)) is .Some(spec) { celebrate(mut p, spec, now, slow) }
         }
     }
     got
