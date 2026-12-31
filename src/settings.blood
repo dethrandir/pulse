@@ -13,6 +13,8 @@ pub struct Settings {
     pub notifications: bool = true
     /// Reduced motion.
     pub calm: bool = false
+    /// The header bar stays in view.
+    pub top_bar: bool = false
     /// Empty means Pulse's own choice.
     pub font: str = ""
     pub size: f32 = 14.0
@@ -112,10 +114,10 @@ pub fn read(text: str, old: Settings, turkish: bool) -> Reading {
     let .Table { entries } = root else { return r }
     for e in entries {
         let at = place(line_of(text, "", e.key), turkish)
-        if e.key == "notifications" || e.key == "reduced_motion" {
+        if e.key == "notifications" || e.key == "reduced_motion" || e.key == "always_show_bar" {
             let on: Option<bool> = match e.value { .Bool { v } => .Some(v), _ => .None }
             if on is .None { r.faults.push(if turkish { "$at: ${e.key} yalnız true veya false olabilir" } else { "$at: ${e.key} must be true or false" }) }
-            if e.key == "notifications" { r.set.notifications = on ?? old.notifications } else { r.set.calm = on ?? old.calm }
+            if e.key == "notifications" { r.set.notifications = on ?? old.notifications } else if e.key == "always_show_bar" { r.set.top_bar = on ?? old.top_bar } else { r.set.calm = on ?? old.calm }
         } else if e.key == "font" {
             match e.value {
                 .Str { v } => r.set.font = v.trim().clone()
@@ -235,6 +237,102 @@ priv fn clash(turkish: bool, mut r: Reading) {
     }
 }
 
+/// The setting a line sets or shows switched off, or nothing.
+priv fn named(line: str) -> str {
+    let bare = if line.starts_with("#") { line[1..line.len()].trim() } else { line.trim() }
+    let n = 0u64
+    for b in std.bytes.of_str(bare) {
+        if !((b >= 'a' && b <= 'z') || b == '_') { break }
+        n += 1
+    }
+    if n > 0 && bare[n..bare.len()].trim().starts_with("=") { bare[0..n].clone() } else { "" }
+}
+
+/// `lines` with `more` put in before line `at`.
+priv fn with(lines: [str], at: u64, more: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..at { out.push(lines[i].clone()) }
+    for m in more { out.push(m.clone()) }
+    for i in at..lines.len() { out.push(lines[i].clone()) }
+    out
+}
+
+priv fn valid(text: str) -> bool { match try toml.parse(text) { .Ok(_) => true, .Err(_) => false } }
+
+/// Lines under one heading. The first part of a file has none.
+struct Part { head: str = "", lines: Vec<str> = [] }
+
+/// Cuts a file into its parts. Comments right above a heading go with it.
+priv fn parts(text: str) -> Vec<Part> {
+    let out: Vec<Part> = [Part {}]
+    for raw in text.split("\n") {
+        if !raw.trim().starts_with("[") { out[out.len() - 1].lines.push(raw.clone()); continue }
+        let above: Vec<str> = []
+        let last = out.len() - 1
+        while out[last].lines.len() > 0 && out[last].lines[out[last].lines.len() - 1].starts_with("#") && named(out[last].lines[out[last].lines.len() - 1]).len() == 0 {
+            above = with(above.view_of(), 0, [out[last].lines.pop() ?? ""])
+        }
+        above.push(raw.clone())
+        out.push(Part { head: raw.trim().replace(" ", ""), lines: move above })
+    }
+    out
+}
+
+/// The text with every setting it does not mention, explained and switched off. Nothing that is
+/// there changes, and `.None` means there is nothing to add or it cannot be done safely.
+pub fn complete(text: str, turkish: bool) -> Option<str> {
+    if !valid(text) { return .None }
+    let mine = parts(text)
+    let added = false
+    for want in parts(if turkish { TEMPLATE_TR } else { TEMPLATE }) {
+        let at: Option<u64> = .None
+        for i in 0..mine.len() { if mine[i].head == want.head { at = .Some(i) } }
+        let .Some(i) = at else {
+            let end = mine.len() - 1
+            if mine[end].lines.len() > 0 && mine[end].lines[mine[end].lines.len() - 1].trim().len() > 0 { mine[end].lines.push("") }
+            mine.push(Part { head: want.head.clone(), lines: want.lines.clone() })
+            added = true
+            continue
+        }
+        let fresh: Vec<str> = []
+        let notes: Vec<str> = []
+        // The template's empty lines come along between what is added.
+        let gap = false
+        for line in want.lines {
+            let name = named(line)
+            if name.len() == 0 {
+                if line.starts_with("#") { notes.push(line.clone()) } else { notes = []; gap = true }
+                continue
+            }
+            let there = false
+            for l in mine[i].lines { if named(l) == name { there = true } }
+            if !there {
+                if gap && fresh.len() > 0 { fresh.push("") }
+                gap = false
+                for n in notes { fresh.push(n.clone()) }
+                fresh.push(line.clone())
+            }
+            notes = []
+        }
+        if fresh.len() == 0 { continue }
+        added = true
+        // Below what is there, with the empty lines that followed it kept behind.
+        let end = mine[i].lines.len()
+        while end > 0 && mine[i].lines[end - 1].trim().len() == 0 { end -= 1 }
+        if end > 0 && want.head.len() == 0 { fresh = with(fresh.view_of(), 0, [""]) }
+        if end == mine[i].lines.len() { fresh.push("") }
+        mine[i].lines = with(mine[i].lines.view_of(), end, fresh.view_of())
+    }
+    if !added { return .None }
+    let out = ""
+    for p in mine { for l in p.lines { out = if out.len() == 0 && l.len() == 0 { "" } else { "$out$l\n" } } }
+    while out.ends_with("\n\n") { out = out[0..out.len() - 1].clone() }
+    if !out.ends_with("\n") { out = "$out\n" }
+    // A heading can clash with a setting written another way, such as `keys.zoom`.
+    if out.len() > MAX_BYTES || !valid(out) { return .None }
+    .Some(out)
+}
+
 /// The file on disk and what was last seen in it.
 pub struct File {
     pub path: str
@@ -277,12 +375,17 @@ pub fn File.changed(mut f: File, now: u64) -> Option<str> needs { std.sys.Fs } {
     text
 }
 
-/// Writes a file that explains itself, unless there is one.
+/// Writes a file that explains itself. One that is there gets the settings it does not mention yet.
 pub fn File.create(f: File, turkish: bool) -> bool needs { std.sys.Fs } {
     try {
         if !std.sys.Fs.exists(f.path)? {
             std.sys.Fs.make_dir_all(f.path[0..f.path.len() - "/pulse.toml".len()])?
             std.sys.Fs.write_atomic(f.path, std.bytes.of_str(if turkish { TEMPLATE_TR } else { TEMPLATE }))?
+        } else if text_of(f.path) is .Some(old) {
+            // A link to a file elsewhere stays a link. A file that cannot be written opens as it is.
+            if complete(old, turkish) is .Some(text) {
+                let _ = try { std.sys.Fs.write_atomic(std.sys.Fs.resolve(f.path)?, std.bytes.of_str(text))?; true } catch { std.sys.IoError { .. } => false }
+            }
         }
         true
     } catch { std.sys.IoError { .. } => false }
@@ -296,6 +399,9 @@ const TEMPLATE_TR: str = r##"# Pulse ayarları. Kaydedince hemen uygulanır, Pul
 
 # Kaydırma, titreme ve nabız olmadan, durağan işaretlerle göster.
 #reduced_motion = false
+
+# Üst çubuğu hep açık tutar. Yoksa fare üst kenara yaklaşınca gelir.
+#always_show_bar = false
 
 # Yazı tipi eş aralıklı olmalı. Boş bırakırsan Pulse seçer.
 #font = ""
@@ -354,6 +460,9 @@ const TEMPLATE: str = r##"# Pulse settings. They apply as soon as you save, no r
 
 # Still marks instead of sliding, shaking and beating.
 #reduced_motion = false
+
+# Keeps the header bar in view. Otherwise it comes when the pointer is near the top edge.
+#always_show_bar = false
 
 # Must be a monospaced font. Empty lets Pulse choose.
 #font = ""
@@ -419,6 +528,31 @@ test "effects are chosen by name, and a wrong one keeps the old" {
     assert r.set.clear == "ash" && r.set.close_pane == "none" && r.set.close_window == "tv"
     assert r.faults.len() == 2
     assert r.faults[0].contains("line 4") && r.faults[1].contains("line 5")
+}
+
+test "an old file gets what it lacks and keeps what it has" {
+    let old = "# mine\nfont_size = 12\n#notifications = true\n\n# About keys.\n[keys]\nzoom = \"alt+x\" # my zoom\n"
+    assert complete(old, false) is .Some(_)
+    let out = complete(old, false) ?? ""
+    assert out.starts_with("# mine\nfont_size = 12\n#notifications = true\n\n# Still marks")
+    assert out.contains("#always_show_bar = false\n") && out.contains("[effects]\n") && out.contains("#open_window = ")
+    assert out.contains("\n\n# About keys.\n[keys]\nzoom = \"alt+x\" # my zoom\n#new_pane") && out.contains("#send = ")
+    assert out.split("#notifications").len() == 2 && out.split("#zoom").len() == 1 && out.split("[keys]").len() == 2
+    let r = read(out, Settings {}, false)
+    assert r.faults.len() == 0 && r.set.size == 12.0 && r.set.keys != pulse.keys.Keys {}
+    assert complete(out, false) is .None
+}
+
+test "a complete, broken or oddly written file is left alone" {
+    for t in [TEMPLATE, TEMPLATE_TR] { assert complete(t, false) is .None && complete(t, true) is .None }
+    assert complete("font = \n", false) is .None
+    assert complete("effects = { clear = \"ash\" }\n", false) is .None
+    assert complete("", false) is .Some(_)
+}
+
+test "the bar can be kept in view" {
+    assert read("always_show_bar = true\n", Settings {}, false).set.top_bar
+    assert !read("", Settings {}, false).set.top_bar && read("always_show_bar = 1\n", Settings {}, false).faults.len() == 1
 }
 
 test "the opening has names of its own" {

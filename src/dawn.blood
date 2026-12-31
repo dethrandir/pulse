@@ -80,12 +80,16 @@ pub fn draw<Msg>(d: Dawn, w: f32, h: f32, mut v: ui.View<Msg>) {
     let black = v.style(ui.Style { bg: .Some(ink(0, 1.0)) })
     // What comes into view glows red for a moment.
     let warm = v.style(ui.Style { bg: .Some(ink(BLOOD, if k > 0.0 { 0.3 * (1.0 - k) * (1.0 - k) } else { 0.0 })) })
-    v.col("dawn", ui.Box.fill()) { mut v =>
-        v.col("upper", ui.Box { style: black, w: .Fill, h: .Fixed { pt: half } }) { mut _v => }
-        v.col("gap", ui.Box { style: warm, w: .Fill, h: .Fill }) { mut _v => }
-        v.col("lower", ui.Box { style: black, w: .Fill, h: .Fixed { pt: half } }) { mut _v => }
+    // The header bar and pictures are on the top layer, so this must be there too.
+    let top = v.style(ui.Style { overlay: true })
+    v.stack("dawn", ui.Box.fill().with_style(top)) { mut v =>
+        v.col("halves", ui.Box.fill()) { mut v =>
+            v.col("upper", ui.Box { style: black, w: .Fill, h: .Fixed { pt: half } }) { mut _v => }
+            v.col("gap", ui.Box { style: warm, w: .Fill, h: .Fill }) { mut _v => }
+            v.col("lower", ui.Box { style: black, w: .Fill, h: .Fixed { pt: half } }) { mut _v => }
+        }
+        v.canvas("light", ui.Size { w, h }, |mut c, _| light(d, w, h, mut c))
     }
-    v.canvas("light", ui.Size { w, h }, |mut c, _| light(d, w, h, mut c))
 }
 
 test "the clock waits for the first frame" {

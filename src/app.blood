@@ -47,6 +47,8 @@ struct App {
     /// The user's own effects, and what is wrong with the settings file.
     book: pulse.book.Book = pulse.book.Book {}
     said: Vec<str> = []
+    /// `--bar` keeps the header bar in view, whatever the settings say.
+    bar: bool = false
     /// Frames are counted and told on standard error.
     meter: bool = false
     /// Tests run effects slower than real.
@@ -100,10 +102,12 @@ fn App.last_look(mut app: App, now: u64) {
 /// The shells and what they asked for, apart from everything that is drawn.
 struct Shells { lines: Vec<pulse.pane.Line> = [], leaving: Vec<std.sys.Thread<bool>> = [] }
 
-/// Where panes may lie. News takes its strip from them, so it never covers a prompt.
+/// Where panes may lie. News and a pinned header bar take their strips from them, so they never
+/// cover a prompt.
 fn App.area(app: App) -> ui.Rect {
     let strip = if app.digest.any() { pulse.digest.STRIP_H } else { 0.0 }
-    ui.Rect.new(0.0, 0.0, app.frame.w, std.num.max(app.frame.h - strip, 0.0))
+    let top = app.frame.top()
+    ui.Rect.new(0.0, top, app.frame.w, std.num.max(app.frame.h - strip - top, 0.0))
 }
 
 /// The workspace a pane is in.
@@ -359,7 +363,7 @@ priv fn draw(app: App, mut v: ui.View<u8>) {
         pulse.digest.draw(app.digest, app.frame.w, app.frame.h, mut v)
         pulse.menu.draw(app.menu, app.set.keys, mut v)
         if app.ask is .Some(a) { pulse.paste.draw(a, app.frame.w, app.frame.h, app.kit.face, app.menu.turkish, mut v) }
-        if app.dawn is .Some(d) { pulse.dawn.draw(d, app.frame.w, app.frame.h, mut v) }
         pulse.frame.draw(app.frame, app.tabs(), mut v)
+        if app.dawn is .Some(d) { pulse.dawn.draw(d, app.frame.w, app.frame.h, mut v) }
     }
 }

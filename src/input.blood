@@ -364,6 +364,7 @@ priv fn route(ev: ui.engine.HostEvent, mut app: App, mut scene: ui.Scene<u8>, mu
     }
     if ev.kind == ui.engine.EV_FOCUS || ev.kind == ui.engine.EV_BLUR {
         app.awake = ev.kind == ui.engine.EV_FOCUS
+        app.frame.awake = app.awake
         app.settle(now, mut asked)
     }
     let pointer = ev.kind == ui.engine.EV_MOVE || is_down(ev) || is_up(ev)

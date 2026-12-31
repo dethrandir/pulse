@@ -108,11 +108,12 @@ A line break at the very end is dropped, so a copied single line does not run by
 
 ## Settings
 
-Right-click and choose Settings. Pulse writes `~/.config/pulse-terminal/pulse.toml` with every setting explained, and opens it in your editor. Changes apply as soon as you save.
+Right-click and choose Settings. Pulse writes `~/.config/pulse-terminal/pulse.toml` with every setting explained, and opens it in your editor. If the file is from an older version, the settings it lacks are added, switched off; your own lines stay as they are. Changes apply as soon as you save.
 
 ```toml
 notifications = false        # no desktop notifications
 reduced_motion = true        # still marks instead of sliding, shaking and beating
+always_show_bar = true       # the header bar stays in view
 font = "Hack"
 font_size = 12.5
 max_fps = 100               # 0 (default) follows the display
@@ -163,7 +164,7 @@ With `reduced_motion` no effect plays, a failed command gets a red bar beside it
 
 ## Header bar and menu
 
-The header bar is Pulse's own. It stays hidden until the pointer comes near the top edge, then slides over the terminal without moving a row. The line under it is a live heartbeat. This works on Wayland. On X11 you get the desktop's title bar.
+The header bar is Pulse's own. It stays hidden until the pointer comes near the top edge, then slides over the terminal without moving a row. The line under it is a live heartbeat. With `always_show_bar = true` it stays, and the terminal begins below it. This works on Wayland. On X11 you get the desktop's title bar.
 
 Right-click for copy, paste, find, open link, copy last output, and to open or close a pane. In a program that uses the mouse, hold Shift. The menu follows your system language, English or Turkish.
 

@@ -80,6 +80,7 @@ priv fn apply(text: str, mut app: App, mut sh: ui.Window, now: u64, mut asked: V
     let before = std.mem.replace(mut app.set, move set)
     open_book(before, mut app)
     app.settle_motion()
+    if app.frame.pin(app.bar || app.set.top_bar, now) { app.settle(now, mut asked) }
     if dress {
         app.kit.face = face
         app.kit.pt = app.set.size
@@ -327,7 +328,8 @@ priv fn run(opts: Options) -> u8
     // Asked for while hidden, so the compositor's own title bar never appears.
     app.frame.claim(sh.host_handle())
     if opts.shot is .None { let _ = sh.set_visible(true) }
-    app.frame.pinned = opts.bar
+    app.bar = opts.bar
+    let _ = app.frame.pin(app.bar || app.set.top_bar, 0)
     if opts.shot is .Some(_) { app.frame.own = true }
     if opts.shot is .None && !app.set.calm { if pulse.dawn.kind(app.set.open_window) is .Some(kind) { app.dawn = .Some(pulse.dawn.Dawn { kind, slow: app.slow }) } }
 
