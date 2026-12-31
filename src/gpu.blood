@@ -1,0 +1,48 @@
+/// The window's GPU is set up on a thread, so the shell starts and is answered meanwhile.
+namespace pulse.gpu
+
+/// Set while the Vulkan loader is told to open one driver only. The shell must not get it.
+const SELECT: str = "VK_LOADER_DRIVERS_SELECT"
+
+const DEFER: u64 = 0
+const POLL: u64 = 1
+
+extern service GpuSys {
+    fn gpu(host: u64, op: u64) -> u64 = "blood_linux_gpu"
+}
+
+@derive(Copy)
+pub enum State { Wait, Ready, Failed }
+
+/// Asks the window opened next not to wait for its GPU.
+pub fn defer() needs { GpuSys } { let _ = GpuSys.gpu(0, DEFER) }
+
+pub fn poll(host: u64) -> State needs { GpuSys } { state(GpuSys.gpu(host, POLL)) }
+
+priv fn state(code: u64) -> State {
+    match code {
+        0 => .Wait
+        1 => .Ready
+        _ => .Failed
+    }
+}
+
+/// What a shell is started without: ours, never a choice the user made. Ask before the window opens.
+pub fn ours() -> Vec<str> needs { std.sys.Env } { without(std.sys.Env.var(SELECT)) }
+
+priv fn without(users: Option<str>) -> Vec<str> {
+    if users is .Some(_) { return [] }
+    [SELECT]
+}
+
+test "a driver choice the user made reaches the shell, ours never does" {
+    assert without(.None).len() == 1
+    assert without(.Some("*intel*")).len() == 0
+    assert without(.Some("")).len() == 0
+}
+
+test "only a ready GPU is drawn on" {
+    assert state(0) is .Wait
+    assert state(1) is .Ready
+    assert state(2) is .Failed
+}

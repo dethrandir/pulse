@@ -291,14 +291,17 @@ priv fn xdg_open(address: str) needs { std.sys.Process } {
 }
 
 priv fn run(opts: Options) -> u8
-    needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Process, std.sys.Threads, std.sys.Env, std.sys.Fs, std.sys.Clock, pulse.frame.FrameSys, pulse.alert.RaiseSys, pulse.api.SelfSys, ui.terminal.KittyTransferSys, pulse.watch.NotifySys }
+    needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Process, std.sys.Threads, std.sys.Env, std.sys.Fs, std.sys.Clock, pulse.frame.FrameSys, pulse.alert.RaiseSys, pulse.api.SelfSys, ui.terminal.KittyTransferSys, pulse.watch.NotifySys, pulse.gpu.GpuSys }
 {
     let mode: ui.SurfaceMode = if opts.shot is .Some(_) { .Headless { scale: .Retina2x } } else { .Standard { start_hidden: true, min_w_pt: 240.0, min_h_pt: 140.0 } }
+    let unset = pulse.gpu.ours()
+    if opts.shot is .None { pulse.gpu.defer() }
     let sh = ui.Window.open(960.0, 600.0, "Pulse", ui.tokens.Theme.Dark, mode)
     if !sh.is_open() { return 1 }
     let program = std.sys.Env.var("SHELL") ?? "/bin/sh"
     let home = std.sys.Env.var("HOME") ?? "/"
     let start = pulse.shell.launch(program, home)
+    start.unset = unset
     let turkish = (std.sys.Env.var("LC_ALL") ?? std.sys.Env.var("LANG") ?? "").starts_with("tr")
     let file = pulse.settings.file(home)
     let pulse.settings.Reading { set, faults } = pulse.settings.read(file.first(), pulse.settings.Settings {}, turkish)
@@ -346,7 +349,7 @@ priv fn run(opts: Options) -> u8
 }
 
 priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mut api: pulse.api.Api, mut shells: Shells, mut alerts: pulse.alert.Alerts, mut app: App, mut guard: Vec<std.sys.Thread<bool>>, mut sh: ui.Window)
-    needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Process, std.sys.Threads, std.sys.Fs, std.sys.Clock, pulse.frame.FrameSys, pulse.alert.RaiseSys, ui.terminal.KittyTransferSys, pulse.watch.NotifySys } fails { std.sys.IoError }
+    needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Process, std.sys.Threads, std.sys.Fs, std.sys.Clock, pulse.frame.FrameSys, pulse.alert.RaiseSys, ui.terminal.KittyTransferSys, pulse.watch.NotifySys, pulse.gpu.GpuSys } fails { std.sys.IoError }
 {
     let scene = ui.Scene.open<u8>(512, 960.0, 600.0)
     scene.prefer(.Instant)
@@ -360,12 +363,21 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
     let eye = pulse.watch.open(sh, started)
     let typed = false
     let open = true
+    // A picture without a window has its GPU from the start.
+    let drawable = opts.shot is .Some(_)
     if !open_pane(mut app, mut shells, sh, started, mut asked) { fail std.sys.IoError { kind: .Invalid, path: app.kit.program.clone() } }
     app.said = faults.clone()
     complain(mut app, sh, started, mut asked)
 
     while open && app.panes.len() > 0 && sh.is_open() {
         let now = std.sys.Clock.now()
+        if !drawable {
+            match pulse.gpu.poll(sh.host_handle()) {
+                .Wait => {}
+                .Ready => drawable = true
+                .Failed => fail std.sys.IoError { kind: .Invalid, path: "Vulkan" }
+            }
+        }
         if opts.typed is .Some(text) && !typed && now - started > TYPE_NS {
             typed = true
             shells.lines[0].send(std.bytes.of_str("$text\r"))
@@ -439,10 +451,10 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
             if !p.shown { continue }
             if p.effect.moving() { moving = true }
             if hold is .None && p.state.has_pending_snapshot() { p.state.flush_snapshot() }
-            if hold is .None && p.state.has_pending_media_sync() { p.state.sync_gpu_media(mut sh) }
+            if drawable && hold is .None && p.state.has_pending_media_sync() { p.state.sync_gpu_media(mut sh) }
             if p.state.dirty { app.dirty = true; p.state.dirty = false }
         }
-        if hold is .None && (app.dirty || sh.has_pending_submit()) {
+        if drawable && hold is .None && (app.dirty || sh.has_pending_submit()) {
             let kind = ui.engine.FrameKind.Idle
             if app.dirty {
                 app.dirty = false
@@ -468,6 +480,7 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
         let idle = if restless || opts.typed is .Some(_) || opts.shot is .Some(_) || sh.has_pending_submit() || app.timed() || shells.leaving.len() > 0 || api.waiting() { FALLBACK_MS } else { REST_MS }
         let wait = if flooded { 0 } else if moving { 8 } else { std.num.min(app.digest.due() ?? idle, app.frame.due(now) ?? idle) }
         if hold is .Some(ms) { wait = std.num.min(wait, ms) }
+        if !drawable { wait = std.num.min(wait, 2) }
         for i in 0..app.panes.len() {
             if shells.lines[i].wake is .None { wait = std.num.min(wait, 4) }
             if app.panes[i].shown && app.panes[i].state.next_tick_deadline_ns(now) is .Some(at) {
@@ -552,7 +565,7 @@ priv fn linger(mut app: App, mut scene: ui.Scene<u8>, mut guard: Vec<std.sys.Thr
 }
 
 pub fn main() -> u8 {
-    provide { pulse.frame.FrameSys, pulse.alert.RaiseSys, pulse.api.SelfSys, ui.terminal.KittyTransferSys, ui.WindowHost, pulse.watch.NotifySys, pty.PtySys, std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.FsSys, std.sys.SystemProcess, std.sys.Threads.Live, std.sys.Clock.Live } {
+    provide { pulse.frame.FrameSys, pulse.alert.RaiseSys, pulse.api.SelfSys, ui.terminal.KittyTransferSys, ui.WindowHost, pulse.watch.NotifySys, pulse.gpu.GpuSys, pty.PtySys, std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.FsSys, std.sys.SystemProcess, std.sys.Threads.Live, std.sys.Clock.Live } {
         std.sys.Process.ignore_sigpipe()
         let args = std.os.args()
         if pulse.api.command(args) is .Some(code) { return code }

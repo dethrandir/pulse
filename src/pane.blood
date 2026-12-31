@@ -107,7 +107,7 @@ priv fn spawn(id: u64, kit: Kit, cwd: str, size: vt.GridSize) -> ui.terminal.Loc
         env.push(("PULSE_SOCKET", kit.socket.clone()))
         env.push(("PULSE_PANE", "$id"))
     }
-    ui.terminal.LocalSession.spawn_with_env(kit.program, kit.start.args.view_of(), cwd, size, env.view_of())?
+    ui.terminal.LocalSession.spawn_with_env(kit.program, kit.start.args.view_of(), cwd, size, env.view_of(), .None, kit.start.unset.clone())?
 }
 
 /// Closes a shell without holding up the window: one that ignores the hangup can take two seconds.
