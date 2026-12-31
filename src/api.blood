@@ -97,6 +97,12 @@ priv fn hang_up(move c: Client) needs { ui.WindowHost, std.os.Libc } {
     std.os.close_quiet(move fd)
 }
 
+/// Whether a caller has connected and not said everything yet, so that patience is running.
+pub fn Api.waiting(a: Api) -> bool {
+    for c in a.clients { if !c.listens { return true } }
+    false
+}
+
 /// Takes in callers and what they said. Nothing here waits for anyone.
 pub fn Api.hear(mut a: Api, sh: ui.Window, now: u64) -> Vec<Call> needs { ui.WindowHost, std.os.Libc } {
     let calls: Vec<Call> = []
