@@ -34,6 +34,56 @@ struct App {
     dirty: bool = true
     /// The time of the frame being drawn.
     now: u64 = 0
+    /// The picture of a pane that has just closed, and the neighbours that are moving into its place.
+    gone: Option<pulse.ghost.Ghost> = .None
+    slides: Vec<Slide> = []
+    /// The window's last picture, and whether it is the only thing left to show.
+    farewell: Option<pulse.ghost.Ghost> = .None
+    closing: bool = false
+    /// The user's own effects, and what is wrong with the settings file.
+    book: pulse.book.Book = pulse.book.Book {}
+    said: Vec<str> = []
+    /// Tests run effects slower than real.
+    slow: f32 = 1.0
+}
+
+/// A pane on its way from where it was to where it is.
+@derive(Copy) struct Slide { id: u64, from: ui.Rect, to: ui.Rect }
+
+/// The effect of a setting, when it may play.
+fn App.spec(app: App, name: str) -> Option<pulse.motion.Spec> {
+    if app.set.calm { return .None }
+    app.book.find(name)
+}
+
+/// Where a pane is drawn: on its way there while a neighbour's place is being taken over.
+fn App.place(app: App, p: pulse.pane.Pane) -> ui.Rect {
+    let .Some(g) = app.gone else { return p.at }
+    for s in app.slides {
+        if s.id != p.id || s.to.x != p.at.x || s.to.y != p.at.y || s.to.w != p.at.w || s.to.h != p.at.h { continue }
+        // They wait until the closed pane has begun to fold.
+        let k = pulse.motion.ease(.InOut, pulse.motion.through(g.t, 0.3, 1.0))
+        return ui.Rect.new(s.from.x + (s.to.x - s.from.x) * k, s.from.y + (s.to.y - s.from.y) * k, s.from.w + (s.to.w - s.from.w) * k, s.from.h + (s.to.h - s.from.h) * k)
+    }
+    p.at
+}
+
+/// The whole window as it is now, for the effect of closing it.
+fn App.last_look(mut app: App, now: u64) {
+    app.farewell = .None
+    let .Some(spec) = app.spec(app.set.close_window) else { return }
+    // The window never stays longer than this.
+    let spec = pulse.motion.Spec { ms: std.num.min(spec.ms, 400), ..spec }
+    let area = ui.Rect.new(0.0, 0.0, app.frame.w, app.frame.h)
+    let g = pulse.ghost.new(spec, area, app.kit.cell, app.kit.pt, now, app.slow)
+    g.pad_x = 0.0
+    g.pad_y = 0.0
+    for p in mut app.panes {
+        if !p.shown { continue }
+        if p.state.has_pending_snapshot() { p.state.flush_snapshot() }
+        g.take(p.state, p.at.x + p.state.metrics.pad_x, p.at.y + p.state.metrics.pad_y, 0, p.state.snap.rows.len())
+    }
+    app.farewell = .Some(move g)
 }
 
 /// The shells and what they asked for, apart from everything that is drawn.
@@ -101,6 +151,8 @@ fn App.settle(mut app: App, now: u64, mut actions: Vec<Asked>) {
             p.at = place.at
         }
         // An effect that has already been seen must not come back as news.
+        // A picture of the old layout does not fit the new one.
+        if !shown || (p.shown && (p.ghost is .Some(g) && (g.area.w != p.at.w || g.area.h != p.at.h))) { p.ghost = .None }
         if p.shown && !shown {
             let _ = p.effect.divert()
             // Nobody answered before leaving, so the tab keeps asking.
@@ -157,6 +209,19 @@ fn open_pane(mut app: App, mut shells: Shells, sh: ui.Window, now: u64, mut acti
 fn close_pane(mut app: App, mut shells: Shells, mut sh: ui.Window, id: u64, now: u64, mut actions: Vec<Asked>)
     needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Threads }
 {
+    let from: Vec<Slide> = []
+    for p in app.panes { if p.shown && p.id != id { from.push(Slide { id: p.id, from: p.at, to: p.at }) } }
+    let ghost: Option<pulse.ghost.Ghost> = .None
+    let desk = app.desk
+    // The last pane takes the window with it.
+    if app.panes.len() == 1 {
+        app.last_look(now)
+    } else if app.index(id) is .Some(i) && app.panes[i].shown && app.spec(app.set.close_pane) is .Some(spec) {
+        if app.panes[i].state.has_pending_snapshot() { app.panes[i].state.flush_snapshot() }
+        let g = pulse.ghost.new(spec, app.panes[i].at, app.kit.cell, app.kit.pt, now, app.slow)
+        g.take(app.panes[i].state, 0.0, 0.0, 0, app.panes[i].state.snap.rows.len())
+        ghost = .Some(move g)
+    }
     app.digest.drop(id)
     app.tiles.close(id)
     for d in mut app.desks { d.close(id) }
@@ -171,6 +236,13 @@ fn close_pane(mut app: App, mut shells: Shells, mut sh: ui.Window, id: u64, now:
     }
     if app.tiles.count() == 0 && nearest_used(app) is .Some(n) { app.bring(n) }
     app.settle(now, mut actions)
+    app.gone = .None
+    app.slides = []
+    if app.desk != desk { return }
+    for s in from {
+        if app.index(s.id) is .Some(i) && app.panes[i].shown { app.slides.push(Slide { id: s.id, from: s.from, to: app.panes[i].at }) }
+    }
+    app.gone = move ghost
 }
 
 const DESKS: u64 = 9
@@ -203,6 +275,7 @@ fn App.bring(mut app: App, n: u64) {
     let next = std.mem.replace(mut app.desks[n], pulse.tiles.new())
     app.desks[app.desk] = std.mem.replace(mut app.tiles, move next)
     app.desk = n
+    app.gone = .None
 }
 
 /// Sends the focused pane to another workspace and follows it.
@@ -249,11 +322,18 @@ priv fn draw(app: App, mut v: ui.View<u8>) {
     let black = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0, 1.0)), clip_children: true })
     let many = app.tiles.count() > 1
     v.stack("root", ui.Box.fill().with_style(black)) { mut v =>
+        if app.farewell is .Some(g) && app.closing {
+            pulse.ghost.draw(g, [], 0, mut v)
+            return
+        }
         for p in app.panes {
             if !p.shown { continue }
             let edge: Option<ui.Color> = if !many { .None } else if app.target == .Some(p.id) { .Some(ui.Color.from_rgb(0xFF5A68, 1.0)) }
                 else if p.id == app.tiles.focus { .Some(ui.Color.from_rgb(pulse.theme.BLOOD, 0.85)) } else { .Some(ui.Color.from_rgb(0x242424, 1.0)) }
-            pulse.pane.draw(p, app.kit.pt, edge, pulse.keys.label(app.set.keys.back), app.menu.turkish, mut v)
+            pulse.pane.draw(p, app.place(p), app.kit.pt, edge, pulse.keys.label(app.set.keys.back), app.menu.turkish, mut v)
+        }
+        if app.gone is .Some(g) {
+            v.col("gone", ui.Box { h: .Fill, pad: ui.Insets { left: g.area.x, top: g.area.y, right: 0.0, bottom: 0.0 } }) { mut v => pulse.ghost.draw(g, [], 0, mut v) }
         }
         pulse.digest.draw(app.digest, app.frame.w, app.frame.h, mut v)
         pulse.menu.draw(app.menu, app.set.keys, mut v)

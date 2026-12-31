@@ -1,0 +1,267 @@
+/// Effects the user writes, in `~/.config/pulse-terminal/effects/<name>.toml`. They are values of
+/// the same model as the presets; nothing in them runs. A file is read again when it changes, and one
+/// with a mistake keeps the effect as it was.
+namespace pulse.book
+
+const MAX_BYTES: u64 = 4096
+/// An effect name is a file name, so it cannot lead anywhere else.
+const NAME_MAX: u64 = 32
+
+/// One file that the settings name.
+pub struct Own {
+    pub name: str
+    pub spec: Option<pulse.motion.Spec>
+    pub faults: Vec<str> = []
+    pub file: pulse.settings.File
+}
+
+pub struct Book {
+    pub dir: str = ""
+    pub owns: Vec<Own> = []
+}
+
+pub fn named(name: str) -> bool {
+    if name.len() == 0 || name.len() > NAME_MAX { return false }
+    for c: u32 in name.chars() {
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_') { return false }
+    }
+    true
+}
+
+/// A preset, or a file that has been read well at least once.
+pub fn Book.find(b: Book, name: str) -> Option<pulse.motion.Spec> {
+    if pulse.motion.preset(name) is .Some(s) { return .Some(s) }
+    for o in b.owns { if o.name == name { return o.spec } }
+    .None
+}
+
+pub fn Book.holds(b: Book, name: str) -> bool {
+    for o in b.owns { if o.name == name { return true } }
+    false
+}
+
+/// Everything wrong with the files, for the news strip.
+pub fn Book.faults(b: Book) -> Vec<str> {
+    let out: Vec<str> = []
+    for o in b.owns { for f in o.faults { out.push(f.clone()) } }
+    out
+}
+
+priv fn place(name: str, line: u64, turkish: bool) -> str {
+    if line == 0 { "effects/$name.toml" } else if turkish { "effects/$name.toml, satır $line" } else { "effects/$name.toml, line $line" }
+}
+
+/// Takes in the text of a file. A mistake leaves `spec` as it was. A number out of range is brought
+/// into it and reported.
+pub fn Own.take(mut o: Own, text: str, turkish: bool) {
+    o.faults = []
+    let name = o.name.clone()
+    if text.len() == 0 {
+        o.faults.push(if turkish { "pulse.toml: $name adında bir efekt yok (${place(name, 0, turkish)} yok ya da boş)" } else { "pulse.toml: there is no effect named $name (${place(name, 0, turkish)} is missing or empty)" })
+        return
+    }
+    if text.len() > MAX_BYTES {
+        o.faults.push(if turkish { "${place(name, 0, turkish)}: dosya en fazla 4 KB olabilir" } else { "${place(name, 0, turkish)}: the file may be 4 KB at most" })
+        return
+    }
+    let root = match try toml.parse(text) {
+        .Ok(v) => v
+        .Err(e) => {
+            o.faults.push(if turkish { "${place(name, e.line, turkish)}: yazım hatası (${e.msg})" } else { "${place(name, e.line, turkish)}: not valid TOML (${e.msg})" })
+            return
+        }
+    }
+    let spec = pulse.motion.Spec {}
+    let good = true
+    let .Table { entries } = root else { return }
+    for e in entries {
+        let at = place(name, pulse.settings.line_of(text, "", e.key), turkish)
+        if !set(mut spec, e.key, e.value, at, turkish, mut o.faults) { good = false }
+    }
+    // Starts are spread over at most this much, so every cell still has time to move.
+    if spec.stagger + spec.jitter > 0.9 {
+        let at = place(name, pulse.settings.line_of(text, "", "stagger"), turkish)
+        o.faults.push(if turkish { "$at: stagger ile jitter toplamı en fazla 0.9 olabilir" } else { "$at: stagger and jitter may add up to 0.9 at most" })
+        spec.stagger = std.num.min(spec.stagger, 0.9)
+        spec.jitter = 0.9 - spec.stagger
+    }
+    if good { o.spec = .Some(spec) }
+}
+
+priv fn number(v: toml.Value) -> Option<f64> {
+    match v { .Int { v } => .Some(v.to_f64()), .Float { v } => .Some(v), _ => .None }
+}
+
+/// A number from `low` to `high`. Outside, it is brought to the nearer end and reported.
+priv fn within(v: toml.Value, low: f32, high: f32, key: str, at: str, turkish: bool, mut faults: Vec<str>) -> Option<f32> {
+    let .Some(n) = number(v) else {
+        faults.push(if turkish { "$at: $key bir sayı olmalı" } else { "$at: $key must be a number" })
+        return .None
+    }
+    let n = n.to_f32()
+    if n >= low && n <= high { return .Some(n) }
+    let to = if n > high { high } else { low }
+    faults.push(if turkish { "$at: $key $low ile $high arasında olmalı, $to alındı" } else { "$at: $key must be from $low to $high, using $to" })
+    .Some(to)
+}
+
+priv fn hex(v: toml.Value) -> Option<u32> {
+    let .Str { v } = v else { return .None }
+    if v.len() != 7 || !v.starts_with("#") { return .None }
+    let out = 0u32
+    for c: u32 in v[1..7].chars() {
+        let d: u32 = if c >= '0' && c <= '9' { c - '0' } else if c >= 'a' && c <= 'f' { c - 'a' + 10 } else if c >= 'A' && c <= 'F' { c - 'A' + 10 } else { return .None }
+        out = out * 16 + d
+    }
+    .Some(out)
+}
+
+priv fn pair(v: toml.Value) -> Option<(f32, f32)> {
+    let .Array { items } = v else { return .None }
+    if items.len() != 2 { return .None }
+    let .Some(a) = number(items[0]) else { return .None }
+    let .Some(b) = number(items[1]) else { return .None }
+    if a < 0.0 || b > 1.0 || a > b { return .None }
+    .Some((a.to_f32(), b.to_f32()))
+}
+
+/// One line of the file. False means it cannot be used.
+priv fn set(mut s: pulse.motion.Spec, key: str, v: toml.Value, at: str, turkish: bool, mut faults: Vec<str>) -> bool {
+    if key == "duration_ms" {
+        let .Some(n) = within(v, 50.0, 1000.0, key, at, turkish, mut faults) else { return false }
+        s.ms = n.to_u64()
+        return true
+    }
+    if key == "color" || key == "then_color" {
+        let .Some(c) = hex(v) else {
+            faults.push(if turkish { "$at: $key \"#c8001c\" gibi yazılır" } else { "$at: write $key like \"#c8001c\"" })
+            return false
+        }
+        if key == "color" { s.color = c } else { s.then = .Some(c) }
+        return true
+    }
+    if key == "order" || key == "ease" || key == "line" {
+        let word: str = match v { .Str { v } => v.clone(), _ => "" }
+        let found = if key == "order" {
+            let o: Option<pulse.motion.Order> = if word == "together" { .Some(.Together) } else if word == "top" { .Some(.Top) } else if word == "bottom" { .Some(.Bottom) } else if word == "left" { .Some(.Left) } else if word == "right" { .Some(.Right) } else if word == "center" { .Some(.Center) } else if word == "random" { .Some(.Random) } else if word == "drops" { .Some(.Drops) } else { .None }
+            if o is .Some(o) { s.order = o }
+            o is .Some(_)
+        } else if key == "ease" {
+            let o: Option<pulse.motion.Ease> = if word == "linear" { .Some(.Linear) } else if word == "in" { .Some(.In) } else if word == "out" { .Some(.Out) } else if word == "in-out" { .Some(.InOut) } else { .None }
+            if o is .Some(o) { s.ease = o }
+            o is .Some(_)
+        } else {
+            let o: Option<pulse.motion.Line> = if word == "none" { .Some(.None) } else if word == "sweep" { .Some(.Sweep) } else if word == "beam" { .Some(.Beam) } else if word == "heartbeat" { .Some(.Heartbeat) } else { .None }
+            if o is .Some(o) { s.line = o }
+            o is .Some(_)
+        }
+        if !found {
+            let choices = if key == "order" { "together, top, bottom, left, right, center, random, drops" } else if key == "ease" { "linear, in, out, in-out" } else { "none, sweep, beam, heartbeat" }
+            faults.push(if turkish { "$at: $key şunlardan biri olmalı: $choices" } else { "$at: $key must be one of: $choices" })
+        }
+        return found
+    }
+    if key == "press_rows" || key == "press_columns" {
+        let .Some((a, b)) = pair(v) else {
+            faults.push(if turkish { "$at: $key [0.0, 0.5] gibi iki sayıdır, 0 ile 1 arasında" } else { "$at: $key is two numbers from 0 to 1, like [0.0, 0.5]" })
+            return false
+        }
+        if key == "press_rows" { s.row_from = a; s.row_to = b } else { s.col_from = a; s.col_to = b }
+        return true
+    }
+    let (low, high): (f32, f32) = if key == "move_x" || key == "move_y" { (-100.0, 100.0) }
+        else if key == "scatter_x" || key == "scatter_y" { (0.0, 50.0) }
+        else if key == "trail" { (0.0, 20.0) }
+        else if key == "stagger" || key == "jitter" { (0.0, 0.9) }
+        else if key == "fade_from" || key == "tint_at" || key == "soak" || key == "dust_from" || key == "ember" { (0.0, 1.0) }
+        else {
+            faults.push(if turkish { "$at: $key diye bir ayar yok" } else { "$at: there is no setting $key" })
+            return false
+        }
+    let .Some(n) = within(v, low, high, key, at, turkish, mut faults) else { return false }
+    if key == "move_x" { s.x = n }
+    else if key == "move_y" { s.y = n }
+    else if key == "scatter_x" { s.spread_x = n }
+    else if key == "scatter_y" { s.spread_y = n }
+    else if key == "trail" { s.trail = n }
+    else if key == "stagger" { s.stagger = n }
+    else if key == "jitter" { s.jitter = n }
+    else if key == "fade_from" { s.fade_from = n }
+    else if key == "tint_at" { s.tint_at = n }
+    else if key == "soak" { s.soak = n }
+    else if key == "dust_from" { s.dust_from = n }
+    else { s.ember = n }
+    true
+}
+
+/// Reads the file of every name that needs one and lets go of the rest. A name not seen before
+/// stands for `before` until its file is good.
+pub fn Book.want(mut b: Book, names: [(str, Option<pulse.motion.Spec>)], turkish: bool) needs { std.sys.Fs } {
+    let i = 0u64
+    while i < b.owns.len() {
+        let used = false
+        for (name, _) in names { if name == b.owns[i].name { used = true } }
+        if used { i += 1 } else { let _ = b.owns.try_remove(i) }
+    }
+    for (name, before) in names {
+        if pulse.motion.preset(name) is .Some(_) || !named(name) || b.holds(name) { continue }
+        let own = Own { name: name.clone(), spec: before, file: pulse.settings.File.at("${b.dir}/$name.toml") }
+        let text = own.file.first()
+        own.take(text, turkish)
+        b.owns.push(move own)
+    }
+}
+
+/// Reads the files that changed. True means there is something new to say.
+pub fn Book.look(mut b: Book, now: u64, turkish: bool) -> bool needs { std.sys.Fs } {
+    let changed = false
+    for o in mut b.owns {
+        if o.file.changed(now) is .Some(text) {
+            o.take(text, turkish)
+            changed = true
+        }
+    }
+    changed
+}
+
+priv fn read(text: str, before: Option<pulse.motion.Spec>) -> Own {
+    let o = Own { name: "mine", spec: before, file: pulse.settings.File.at("/nowhere") }
+    o.take(text, false)
+    o
+}
+
+test "a file sets the same model as the presets" {
+    let o = read("duration_ms = 500\norder = \"left\"\nstagger = 0.5\nmove_y = -8\ncolor = \"#ff8000\"\nthen_color = \"#100000\"\npress_rows = [0.0, 0.5]\nline = \"sweep\"\nease = \"in-out\"\n", .None)
+    assert o.faults.len() == 0
+    let s = o.spec ?? pulse.motion.Spec {}
+    assert s.ms == 500 && s.order == .Left && s.stagger == 0.5 && s.y == -8.0 && s.color == 0xFF8000 && s.then == .Some(0x100000)
+    assert s.row_to == 0.5 && s.line == .Sweep && s.ease == .InOut
+}
+
+test "numbers are clamped and named with their line" {
+    let o = read("# mine\nduration_ms = 60000\nstagger = 0.9\njitter = 0.5\n", .None)
+    let s = o.spec ?? pulse.motion.Spec {}
+    assert s.ms == 1000 && s.stagger + s.jitter <= 0.901
+    assert o.faults.len() == 2 && o.faults[0].contains("line 2") && o.faults[1].contains("line 3")
+}
+
+test "a mistake keeps the effect as it was" {
+    let before: Option<pulse.motion.Spec> = .Some(pulse.motion.Spec { ms: 123 })
+    for text in ["", "color = red", "color = \"red\"", "order = \"up\"", "speed = 2", "press_rows = [1.0, 0.0]", "move_x = \"far\""] {
+        let o = read(text, before)
+        assert o.spec == before && o.faults.len() == 1
+    }
+    let big = ""
+    for _ in 0..500u64 { big = "$big# padding\n" }
+    assert read(big, before).spec == before
+}
+
+test "the values in the example file are taken" {
+    let o = read("duration_ms = 450\norder = \"center\"\nstagger = 0.35\njitter = 0.1\nmove_y = 9\nscatter_x = 1\nease = \"in\"\nfade_from = 0.3\ncolor = \"#e0142b\"\nthen_color = \"#3a0008\"\ntint_at = 0.2\nsoak = 0.15\ntrail = 6\ndust_from = 0.5\nember = 0.2\npress_rows = [0.0, 0.5]\npress_columns = [0.5, 0.9]\nline = \"sweep\"\n", .None)
+    assert o.faults.len() == 0 && o.spec is .Some(_)
+}
+
+test "a name cannot lead out of the folder" {
+    assert named("bleed_2-x")
+    for bad in ["", "../x", "a/b", "a.b", "x y"] { assert !named(bad) }
+}

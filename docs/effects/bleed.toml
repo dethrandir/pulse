@@ -1,0 +1,43 @@
+# Pulse için örnek efekt. Bu dosyayı ~/.config/pulse-terminal/effects/bleed.toml olarak kopyala,
+# sonra pulse.toml'da adını ver:
+#
+#   [effects]
+#   clear = "bleed"
+#
+# Kaydettiğin anda uygulanır. Hata satır numarasıyla bantta yazar ve efekt eski halinde kalır.
+# Hiçbir satır kod çalıştırmaz. Dosya en fazla 4 KB olabilir. Yazmadığın ayar varsayılandadır.
+# Uzunluklar hücre cinsindendir, "kendi süresi" bir harfin hareket ettiği süredir (0 ile 1 arası).
+
+# Süre, milisaniye: 50 ile 1000.
+duration_ms = 450
+
+# Kimin önce başlayacağı: together, top, bottom, left, right, center, random, drops (sütun sütun).
+order = "center"
+# Başlangıçların yayıldığı pay ve üstüne rastgele pay. Toplam en fazla 0.9.
+stagger = 0.35
+jitter = 0.1
+
+# Harfin vardığı yer: move_x, move_y (-100..100) ve rastgele sapma scatter_x, scatter_y (0..50).
+move_y = 9
+scatter_x = 1
+# Hız eğrisi: linear, in, out, in-out.
+ease = "in"
+# Kendi süresinin bu noktasından sonra solar (0..1).
+fade_from = 0.3
+
+# Renk, sonra döndüğü renk, rengi ne zaman tam aldığı (tint_at) ve
+# hareket başlamadan bütün resmin boyandığı an (soak).
+color = "#e0142b"
+then_color = "#3a0008"
+tint_at = 0.2
+soak = 0.15
+
+# Sütun boyunca akan iz, hücre cinsinden (0..20).
+trail = 6
+
+# İsteğe bağlı:
+# dust_from = 0.5              # bu noktadan sonra harf toz olur
+# ember = 0.2                  # tozların kor gibi parlayan payı
+# press_rows = [0.0, 0.5]      # sürenin bu parçasında orta satıra sıkışır
+# press_columns = [0.5, 0.9]   # sonra orta sütuna
+# line = "sweep"               # none, sweep (süpüren çizgi), beam, heartbeat

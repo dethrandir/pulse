@@ -102,6 +102,7 @@ env -i \
     HOME="$home" XDG_CONFIG_HOME="$home/.config" XDG_RUNTIME_DIR="$rt" \
     SHELL="$(command -v zsh)" LANG="${PT_LANG:-C.UTF-8}" USER=user LOGNAME=user GTK_A11Y=none \
     KWIN_WAYLAND_NO_PERMISSION_CHECKS=1 KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1 \
+    PULSE_EFFECT_SLOW="${PULSE_EFFECT_SLOW:-}" \
     PULSE_LIVE_RUN="$marker" PT_OUT="$out" PT_BIN="$bin" PT_SCENARIO="$scenario" PT_HERE="$here" \
     F="$build/fake" PT_WIDTH="${PT_WIDTH:-1280}" PT_HEIGHT="${PT_HEIGHT:-800}" PT_ARGS="${PT_ARGS:-}" \
     timeout -k 3 "$timeout_s" dbus-run-session --config-file="$rt/bus.conf" -- \
