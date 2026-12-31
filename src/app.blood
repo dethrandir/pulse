@@ -37,6 +37,8 @@ struct App {
     /// The picture of a pane that has just closed, and the neighbours that are moving into its place.
     gone: Option<pulse.ghost.Ghost> = .None
     slides: Vec<Slide> = []
+    /// The closed pane took its workspace along, and the one below comes out of the dark. A key lifts it.
+    veil: bool = false
     /// The window's last picture, and whether it is the only thing left to show.
     farewell: Option<pulse.ghost.Ghost> = .None
     closing: bool = false
@@ -240,7 +242,11 @@ fn close_pane(mut app: App, mut shells: Shells, mut sh: ui.Window, id: u64, now:
     app.settle(now, mut actions)
     app.gone = .None
     app.slides = []
-    if app.desk != desk { return }
+    if app.desk != desk {
+        app.veil = ghost is .Some(_)
+        app.gone = move ghost
+        return
+    }
     for s in from {
         if app.index(s.id) is .Some(i) && app.panes[i].shown { app.slides.push(Slide { id: s.id, from: s.from, to: app.panes[i].at }) }
     }
@@ -278,6 +284,7 @@ fn App.bring(mut app: App, n: u64) {
     app.desks[app.desk] = std.mem.replace(mut app.tiles, move next)
     app.desk = n
     app.gone = .None
+    app.veil = false
 }
 
 /// Sends the focused pane to another workspace and follows it.
@@ -335,6 +342,11 @@ priv fn draw(app: App, mut v: ui.View<u8>) {
             pulse.pane.draw(p, app.place(p), app.kit.pt, edge, pulse.keys.label(app.set.keys.back), app.menu.turkish, mut v)
         }
         if app.gone is .Some(g) {
+            if app.veil {
+                let dark = 1.0 - pulse.motion.ease(.InOut, pulse.motion.through(g.t, 0.35, 0.9))
+                let shade = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0, dark)) })
+                v.col("veil", ui.Box.fill().with_style(shade)) { mut _v => }
+            }
             v.col("gone", ui.Box { h: .Fill, pad: ui.Insets { left: g.area.x, top: g.area.y, right: 0.0, bottom: 0.0 } }) { mut v => pulse.ghost.draw(g, [], 0, mut v) }
         }
         pulse.digest.draw(app.digest, app.frame.w, app.frame.h, mut v)

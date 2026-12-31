@@ -2,6 +2,31 @@
 
 Everything Pulse does, in detail. The short version is in the [README](../README.md).
 
+## Cheat sheet
+
+| To do this | Press | Or with the mouse |
+|---|---|---|
+| Open a pane | `Alt+Q` | Right-click, New pane |
+| Close a pane | `Alt+Shift+Q`, or type `exit` | Right-click, Close pane |
+| Close the window | `Alt+F4` (the desktop's key), or `exit` in the last pane | The cross in the header bar |
+| Go to a pane | `Alt+arrows` | Click it |
+| Swap two panes | `Alt+Shift+arrows` | `Alt` and drag |
+| Resize panes | | Drag the gap, or `Alt` and right-drag |
+| Show one pane alone | `Alt+Z`, again to go back | |
+| Go to a workspace, or start one | `Alt+1` to `Alt+9` | Click a tab or `+` |
+| Take the pane to a workspace | `Alt+Shift+1` to `Alt+Shift+9` | |
+| Go to the news | `Alt+J` | Click it |
+| Copy, paste | `Ctrl+C` with a selection, `Ctrl+V` | Right-click |
+| Undo at the prompt, suspend a program | `Ctrl+Z` | |
+| Bring a suspended program back | `Ctrl+Shift+Z` | Click Bring back |
+| Find | `Ctrl+Shift+F` | Right-click, Find |
+| Jump to the command before or after | `Ctrl+Shift+Up`, `Ctrl+Shift+Down` | |
+| Open a link | | `Ctrl` and click |
+| Clear the screen | `Ctrl+L` | |
+| Change the settings | | Right-click, Settings |
+
+`exit` plays the same effects as the keys: a pane folds up, and the last one takes the window with it. When a workspace closes with its only pane, the next one appears behind it.
+
 ## Panes and tabs
 
 ![Three panes in one workspace, with a second workspace in the header bar](images/panes.png)

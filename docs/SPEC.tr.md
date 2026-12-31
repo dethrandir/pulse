@@ -159,6 +159,7 @@ Başka sekmeden haber gelince: [Ö]
 - Seçim yapılana kadar varsayılan: `drip`, `tv`, `flatline`. [Ö]
 - `clear` yalnız kabukta temizleyince oynar: `clear` / `reset` komutu ya da istemde Ctrl+L. Kendini yeniden çizen programlar (vim, less, Claude Code) tetiklemez. `c=clear` gibi takma adlar tanınmaz. [D]
 - Ctrl+L basılı tutulursa ilk efekt sürer.
+- `exit` de aynı efektleri oynatır. Çalışma alanı son paneliyle kapanırsa sıradaki alan karanlıktan belirir; bir tuşa basınca hemen görünür. [K: exit; Ö: belirme]
 - `close_window` en fazla 0,4 saniyedir. Kabuk hemen kapanır. Çizim takılsa da süreç kapanır. Süreç öldürülürse efekt yoktur.
 - `reduced_motion` açıkken hiçbiri oynamaz.
 - Kendi efektin: `~/.config/pulse-terminal/effects/<ad>.toml`, hazır efektlerle aynı model. Kod çalıştırmaz. Örnek: [effects/bleed.toml](effects/bleed.toml).

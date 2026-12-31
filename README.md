@@ -37,13 +37,14 @@ Nothing here delays a key or moves your real text, and an idle window draws noth
 
 | Key | What it does |
 |---|---|
-| `Alt+Q` / `Alt+Shift+Q` | Open / close a pane |
+| `Alt+Q` / `Alt+Shift+Q` | Open / close a pane, `exit` closes it too |
+| `Alt+F4` | Close the window |
 | `Alt+arrows` | Go to a pane |
 | `Alt+Z` | Show one pane alone |
 | `Alt+1` to `Alt+9` | Go to a workspace |
 | `Alt+J` | Go to the pane the news came from |
 
-Move the pointer to the top edge for the header bar. Right-click and choose Settings to change keys, font and effects; changes apply when you save. The [guide](docs/GUIDE.md) has the rest.
+Move the pointer to the top edge for the header bar. Right-click and choose Settings to change keys, font and effects; changes apply when you save. The [cheat sheet](docs/GUIDE.md#cheat-sheet) has every key.
 
 ## Speed
 

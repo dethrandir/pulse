@@ -402,6 +402,7 @@ priv fn route(ev: ui.engine.HostEvent, mut app: App, mut scene: ui.Scene<u8>, mu
         }
     }
     if ev.kind == ui.engine.EV_KEY || ev.kind == ui.engine.EV_TEXT {
+        if ev.mods & ui.engine.MOD_REPEAT == 0 { app.veil = false }
         let mods = ui.terminal.mods_from_host(ev.mods)
         let code = if ev.a != 0 { ev.a } else { ev.b }
         if pulse.keys.command(app.set.keys, code, mods, ev.mods & ui.engine.MOD_REPEAT != 0) is .Some(c) {
