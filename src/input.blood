@@ -589,12 +589,23 @@ priv fn to_pane(ev: ui.engine.HostEvent, mut p: pulse.pane.Pane, sh: ui.Window, 
         if pulse.host.native_frame() && mods.super_key {
             if !mods.ctrl && !mods.alt && !mods.shift {
                 if ev.a == 99 || ev.a == 67 {
-                    if p.state.selection is .Some(_) {
+                    if p.state.overlay is .Find(find) {
+                        out.push(.CopyText(find.query.clone()))
+                    } else if p.state.selection is .Some(_) {
                         p.state.handle_input(.Copy, now, mut out)
                         p.state.selection = .None
                         p.state.dirty = true
                     }
                 } else if ev.a == 118 || ev.a == 86 { out.push(.RequestPaste) }
+                else {
+                    let context = ui.terminal.InputContext {
+                        overlay_open: !(p.state.overlay is .None)
+                        has_selection: p.state.selection is .Some(_)
+                    }
+                    if ui.terminal.shortcut_from_host(ev.a, mods, context) is .Some(shortcut) {
+                        p.state.handle_input(shortcut, now, mut out)
+                    }
+                }
             }
             return
         }
