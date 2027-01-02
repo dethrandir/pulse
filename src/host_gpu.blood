@@ -8,6 +8,7 @@ const DEFER: u64 = 0
 const POLL: u64 = 1
 
 extern service GpuSys {
+    @target(os: "macos") fn mac_refresh(host: u64) -> u64 = "pulse_mac_refresh"
     @target(os: "linux") fn gpu(host: u64, op: u64) -> u64 = "blood_linux_gpu"
     @target(os: "linux") fn refresh(host: u64) -> u64 = "blood_linux_refresh"
     @target(os: "linux") fn pending(host: u64) -> u64 = "blood_linux_pending"
@@ -27,7 +28,7 @@ pub fn gpu(host: u64) -> State needs { GpuSys } {
 
 /// The refresh rate in mHz of the display the window is on, 0 when the compositor does not say.
 pub fn refresh(host: u64) -> u64 needs { GpuSys } {
-    if std.os.target() is .MacOs { 0 } else { GpuSys.refresh(host) }
+    if std.os.target() is .MacOs { GpuSys.mac_refresh(host) } else { GpuSys.refresh(host) }
 }
 
 /// Whether the compositor has yet to take the last frame, so that presenting now would wait for it.

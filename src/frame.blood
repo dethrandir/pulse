@@ -12,7 +12,13 @@ const BUTTON_W: f32 = 42.0
 const LINGER_NS: u64 = 350000000
 const AWAY_NS: u64 = 1500000000
 const BEAT_W: f32 = 69.0
-const TAB_X: f32 = BEAT_W + 9.0
+priv fn beat_width(f: Frame) -> f32 {
+    if !f.native { return BEAT_W }
+    let room = f.w - f.inset - PLUS_W - 9.0 - f.tabs.to_f32() * 18.0
+    std.num.clamp(room, 0.0, BEAT_W)
+}
+
+priv fn tab_x(f: Frame) -> f32 { f.inset + beat_width(f) + 9.0 }
 const TAB_W: f32 = 170.0
 const PLUS_W: f32 = 30.0
 /// A tab narrower than this has no room for its name and its cross.
@@ -43,6 +49,8 @@ pub struct Tab { pub desk: u64, pub name: str, pub here: bool, pub note: pulse.n
 @derive(Copy) pub struct Frame {
     /// Whether Pulse draws the frame. False leaves the compositor's own title bar alone.
     pub own: bool = false
+    pub native: bool = false
+    pub inset: f32 = 0.0
     pub w: f32 = 0.0
     pub h: f32 = 0.0
     pub hot: Part = .Pane
@@ -100,25 +108,25 @@ pub fn Frame.pin(mut f: Frame, on: bool, now: u64) -> bool {
 /// What is under the pointer. The bar wins over the edges below it, but not over the top corners.
 pub fn part_at(f: Frame, x: f32, y: f32) -> Part {
     if !f.own { return .Pane }
-    if !f.maximized && !f.drop {
+    if !f.maximized && !f.drop && !f.native {
         let e = edge_at(x, y, f.w, f.h)
         // The top edge itself calls the bar, so only its corners resize.
         if e != 0 && e != 1 { return .Edge(e) }
     }
     if y >= BAR_H * f.shown { return .Pane }
     let right = f.w - x
-    if right < BUTTON_W { return .Close }
-    if right < BUTTON_W * 2.0 { return if f.drop { .Stay } else { .Maximize } }
-    if right < BUTTON_W * 3.0 && !f.drop { return .Minimize }
+    if !f.native && right < BUTTON_W { return .Close }
+    if !f.native && right < BUTTON_W * 2.0 { return if f.drop { .Stay } else { .Maximize } }
+    if !f.native && right < BUTTON_W * 3.0 && !f.drop { return .Minimize }
     let each = tab_w(f)
-    if x < TAB_X { return .Bar }
-    let i = ((x - TAB_X) / each).to_u64()
+    if x < tab_x(f) { return .Bar }
+    let i = ((x - tab_x(f)) / each).to_u64()
     if i < f.tabs {
         // The gap between two tabs belongs to neither cross.
-        let left = TAB_X + each * (i + 1).to_f32() - 4.0 - x
+        let left = tab_x(f) + each * (i + 1).to_f32() - 4.0 - x
         return if crossed(f.tabs, each) && left > 0.0 && left <= CROSS_W { .Shut(i) } else { .Tab(i) }
     }
-    if x < TAB_X + each * f.tabs.to_f32() + PLUS_W { .Plus } else { .Bar }
+    if x < tab_x(f) + each * f.tabs.to_f32() + PLUS_W { .Plus } else { .Bar }
 }
 
 /// Whether tabs carry a cross. The only tab is closed with the window.
@@ -126,11 +134,11 @@ priv fn crossed(tabs: u64, each: f32) -> bool { tabs > 1 && each > ROOMY }
 
 /// Tabs share the bar evenly and stop growing at a comfortable width.
 priv fn tab_w(f: Frame) -> f32 {
-    let room = f.w - BUTTON_W * buttons(f) - TAB_X - PLUS_W
+    let room = f.w - BUTTON_W * buttons(f) - tab_x(f) - PLUS_W
     std.num.clamp(room / std.num.max(f.tabs, 1).to_f32(), 1.0, TAB_W)
 }
 
-priv fn buttons(f: Frame) -> f32 { if f.drop { 2.0 } else { 3.0 } }
+priv fn buttons(f: Frame) -> f32 { if f.native { 0.0 } else if f.drop { 2.0 } else { 3.0 } }
 
 /// Puts the bar away as if nothing had pointed at it, for a window that has just left the screen.
 pub fn Frame.let_go(mut f: Frame) {
@@ -267,7 +275,7 @@ pub fn Frame.press(mut f: Frame, x: f32, y: f32, now: u64) -> Act {
         .Pane => .None
         .Edge(e) => .Resize(e)
         // Nothing to move or to maximize.
-        .Bar if f.drop => .Taken
+        .Bar if f.drop || f.native => .Taken
         .Bar => {
             let double = f.last_click != 0 && now - std.num.min(now, f.last_click) < DOUBLE_NS
             f.last_click = if double { 0 } else { now }
@@ -279,7 +287,7 @@ pub fn Frame.press(mut f: Frame, x: f32, y: f32, now: u64) -> Act {
 
 /// Moving the window starts once the pointer travels, so a double click still reaches the bar.
 pub fn Frame.drag(mut f: Frame, x: f32, y: f32) -> Act {
-    if f.pressed != .Bar || f.drop { return .None }
+    if f.pressed != .Bar || f.drop || f.native { return .None }
     if std.f32.abs(x - f.down_x) + std.f32.abs(y - f.down_y) < 4.0 { return .None }
     f.pressed = .Pane
     f.last_click = 0
@@ -294,13 +302,18 @@ pub fn Frame.release(mut f: Frame) -> Act {
     match from { .Close => .Close, .Minimize => .Minimize, .Maximize => .Maximize, .Stay => .Stay, .Tab(i) => .Tab(i), .Shut(i) => .Shut(i), .Plus => .Plus, _ => .Taken }
 }
 
-pub fn Frame.claim(mut f: Frame, host: u64) needs { pulse.host.FrameSys } { f.own = pulse.host.frame_op(host, pulse.host.FRAME_OWN, 1) == 1 }
+pub fn Frame.claim(mut f: Frame, host: u64) needs { pulse.host.FrameSys } {
+    f.own = pulse.host.frame_op(host, pulse.host.FRAME_OWN, 1) == 1
+    f.native = f.own && pulse.host.native_frame()
+    if f.native { f.sync(host) }
+}
 
 /// Says how much of the screen the next show takes, in percent. False when it cannot be placed.
 pub fn place(host: u64, width: u64, height: u64) -> bool needs { pulse.host.FrameSys } { pulse.host.frame_op(host, pulse.host.FRAME_PLACE, (width << 16) | height) == 1 }
 
 pub fn Frame.sync(mut f: Frame, host: u64) needs { pulse.host.FrameSys } {
     if f.own { f.maximized = pulse.host.frame_op(host, pulse.host.FRAME_STATE, 0) & 3 != 0 }
+    if f.native { f.inset = pulse.host.frame_op(host, pulse.host.FRAME_NATIVE_BAR, if f.shown > 0.0 { 1 } else { 0 }).to_f32() }
 }
 
 pub fn send(host: u64, act: Act) needs { pulse.host.FrameSys } {
@@ -333,6 +346,7 @@ priv fn pt(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x, y) }
 /// The bar slides over the terminal, so no text row moves.
 pub fn draw<Msg>(f: Frame, tabs: [Tab], mut v: ui.View<Msg>) {
     if !f.own { return }
+    let f = Frame { tabs: tabs.len(), ..f }
     if f.shown <= 0.0 { marks(f, tabs, mut v); return }
     let clip = v.style(ui.Style { clip_children: true })
     // Pictures in a pane are drawn on the top layer, so what lies over panes must be there too.
@@ -353,7 +367,7 @@ priv fn marks<Msg>(f: Frame, tabs: [Tab], mut v: ui.View<Msg>) {
     for i in 0..tabs.len() {
         if tabs[i].note == .None { continue }
         let red = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(pulse.theme.BLOOD, if tabs[i].note == .Done { 0.6 } else { 1.0 })) })
-        v.col_ix(i, ui.Box { h: .Hug, pad: ui.Insets { left: TAB_X + each * i.to_f32(), top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.col_ix(i, ui.Box { h: .Hug, pad: ui.Insets { left: tab_x(f) + each * i.to_f32(), top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
             v.rect("mark", ui.Box { style: red, w: .Fixed { pt: std.num.min(each * 0.6, 40.0) }, h: .Fixed { pt: 2.0 } })
         }
     }
@@ -369,8 +383,9 @@ priv fn tab<Msg>(f: Frame, t: Tab, i: u64, each: f32, cross: bool, mut v: ui.Vie
     let l = if f.calm { pulse.news.still(t.note) } else { pulse.news.look(t.note, t.ms) }
     // Colours blend in linear light, so the square keeps a low glow dim.
     let clip = v.style(ui.Style { clip_children: true, radius: 6.0, bg: .Some(ui.Color.from_rgb(pulse.theme.BLOOD, l.glow * l.glow * 0.8)) })
-    v.row_ix(i, ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: TAB_X + each * i.to_f32() + l.dx, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-        let inner = ui.Insets { left: 8.0, top: 0.0, right: 6.0, bottom: 0.0 }
+    v.row_ix(i, ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: tab_x(f) + each * i.to_f32() + l.dx, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        let pad = if f.native { std.num.clamp((each - 14.0) / 2.0, 0.0, 8.0) } else { 8.0 }
+        let inner = ui.Insets { left: pad, top: 0.0, right: std.num.min(pad, 6.0), bottom: 0.0 }
         v.row("tab", ui.Box { style: clip, w: .Fixed { pt: each - 4.0 }, h: .Fixed { pt: 24.0 }, align: .Center, gap: 7.0, pad: inner }) { mut v =>
             v.text("number", "${t.desk + 1}", digit)
             if t.note == .Failed { v.text("sign", "!", digit) }
@@ -433,7 +448,7 @@ priv fn pin(f: Frame, x: f32, mid: f32, mut c: ui.canvas.Ctx) {
 
 priv fn paint(f: Frame, tabs: u64, mut c: ui.canvas.Ctx) {
     let base = BAR_H - 1.0
-    let end = f.w * f.shown
+    let end = f.inset + (f.w - f.inset) * f.shown
     let p = pulse_at(f.beat)
     let red = ui.canvas.StrokeStyle { width: 1.4, ink: ui.Color.from_rgb(pulse.theme.BLOOD, 1.0) }
     let hot = ui.canvas.StrokeStyle { width: 2.0, ink: ui.Color.from_rgb(0xFF5A68, p.glow) }
@@ -442,24 +457,29 @@ priv fn paint(f: Frame, tabs: u64, mut c: ui.canvas.Ctx) {
         pt(0.0, 0.0), pt(22.0, 0.0), pt(28.0, 5.0), pt(33.0, 0.0), pt(38.0, 0.0), pt(43.0, 22.0)
         pt(50.0, 0.0), pt(56.0, 0.0), pt(62.0, 6.0), pt(BEAT_W, 0.0)
     ]
-    let head = std.num.min(BEAT_W * p.drawn, end)
+    let width = beat_width(f)
+    let scale = width / BEAT_W
+    let head = std.num.min(width * p.drawn, end - f.inset)
     for i in 0..shape.len() - 1 {
         let (a, b) = (shape[i], shape[i + 1])
-        if a.x >= head { break }
-        let t = std.num.min((head - a.x) / (b.x - a.x), 1.0)
-        c.line(pt(a.x, base - a.y * p.height), pt(a.x + (b.x - a.x) * t, base - (a.y + (b.y - a.y) * t) * p.height), red)
+        let x = a.x * scale
+        let span = (b.x - a.x) * scale
+        if x >= head { break }
+        let t = std.num.min((head - x) / span, 1.0)
+        c.line(pt(f.inset + x, base - a.y * p.height), pt(f.inset + x + span * t, base - (a.y + (b.y - a.y) * t) * p.height), red)
     }
-    c.line(pt(head, base), pt(end, base), red)
+    c.line(pt(f.inset + head, base), pt(end, base), red)
     // Then the beat runs along the line to the other end and fades.
-    let front = BEAT_W + (f.w - BEAT_W) * p.run
-    if p.glow > 0.0 && front < end { c.line(pt(std.num.max(front - 110.0, BEAT_W), base), pt(front, base), hot) }
+    let front = f.inset + width + (f.w - f.inset - width) * p.run
+    if p.glow > 0.0 && front < end { c.line(pt(std.num.max(front - 110.0, f.inset + width), base), pt(front, base), hot) }
 
     let mid = BAR_H / 2.0 - 1.0
     let (close, max, min) = (f.w - BUTTON_W * 0.5, f.w - BUTTON_W * 1.5, f.w - BUTTON_W * 2.5)
     let r: f32 = 4.5
-    let plus = TAB_X + tab_w(Frame { tabs, ..f }) * tabs.to_f32() + PLUS_W / 2.0
+    let plus = tab_x(f) + tab_w(Frame { tabs, ..f }) * tabs.to_f32() + PLUS_W / 2.0
     c.line(pt(plus - 4.0, mid), pt(plus + 4.0, mid), icon_ink(f, .Plus))
     c.line(pt(plus, mid - 4.0), pt(plus, mid + 4.0), icon_ink(f, .Plus))
+    if f.native { return }
     if f.drop { pin(f, max, mid, mut c) } else {
         c.line(pt(min - r, mid), pt(min + r, mid), icon_ink(f, .Minimize))
         let sq = icon_ink(f, .Maximize)
@@ -573,9 +593,9 @@ test "the heart beats as often as it is told, and sleeps in between" {
 
 test "tabs share the bar and leave the buttons free" {
     let f = Frame { own: true, w: 900.0, h: 600.0, shown: 1.0, tabs: 3 }
-    assert part_at(f, TAB_X + 1.0, 15.0) == .Tab(0)
-    assert part_at(f, TAB_X + TAB_W * 2.5, 15.0) == .Tab(2)
-    assert part_at(f, TAB_X + TAB_W * 3.0 + 5.0, 15.0) == .Plus
+    assert part_at(f, tab_x(f) + 1.0, 15.0) == .Tab(0)
+    assert part_at(f, tab_x(f) + TAB_W * 2.5, 15.0) == .Tab(2)
+    assert part_at(f, tab_x(f) + TAB_W * 3.0 + 5.0, 15.0) == .Plus
     assert part_at(f, 700.0, 15.0) == .Bar
     f.tabs = 9
     assert part_at(f, 900.0 - BUTTON_W * 3.0 - PLUS_W - 1.0, 15.0) == .Tab(8)
@@ -584,7 +604,7 @@ test "tabs share the bar and leave the buttons free" {
 
 test "a tab has a cross at its right end, unless it is the only one or too narrow" {
     let f = Frame { own: true, w: 900.0, h: 600.0, shown: 1.0, tabs: 2 }
-    let end = TAB_X + TAB_W - 4.0
+    let end = tab_x(f) + TAB_W - 4.0
     assert part_at(f, end - 1.0, 15.0) == .Shut(0) && part_at(f, end + TAB_W - 10.0, 15.0) == .Shut(1)
     assert part_at(f, end - CROSS_W - 1.0, 15.0) == .Tab(0) && part_at(f, end + 2.0, 15.0) == .Tab(0)
     f.hot = .Shut(1)
@@ -592,7 +612,7 @@ test "a tab has a cross at its right end, unless it is the only one or too narro
     f.tabs = 1
     assert part_at(f, end - 1.0, 15.0) == .Tab(0)
     let g = Frame { own: true, w: 500.0, h: 600.0, shown: 1.0, tabs: 9 }
-    assert part_at(g, TAB_X + tab_w(g) - 5.0, 15.0) == .Tab(0)
+    assert part_at(g, tab_x(f) + tab_w(g) - 5.0, 15.0) == .Tab(0)
 }
 
 test "a pinned bar takes its place, beats slowly and is still without the keyboard" {

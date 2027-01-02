@@ -10,8 +10,8 @@ cp tools/mac/panel.blood src/mac_probe.blood
 python3 - <<'PY'
 from pathlib import Path
 path = Path("package.blood")
-manifest = path.read_text().replace('"pulse_mac_private_dir"]', '"pulse_mac_private_dir", "pulse_mac_probe_identity", "pulse_mac_probe_inspect"]')
-manifest = manifest.replace('"src/native/host_macos.c"]', '"src/native/host_macos.c", "tools/mac/panel.m"], c_flags: ["-fobjc-arc"]')
+manifest = path.read_text().replace('"pulse_mac_private_dir",', '"pulse_mac_private_dir", "pulse_mac_probe_identity", "pulse_mac_probe_inspect",')
+manifest = manifest.replace('"src/native/host_macos.m"]', '"src/native/host_macos.m", "tools/mac/panel.m"]')
 path.write_text(manifest)
 PY
 if [[ ${2:-} == ir ]]; then

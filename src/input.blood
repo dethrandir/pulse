@@ -93,7 +93,12 @@ priv fn frame_took(ev: ui.engine.HostEvent, mut app: App, mut sh: ui.Window, st:
     let act = app.frame.drag(st.x, st.y)
     if app.frame.point(st.x, st.y, now) { app.dirty = true }
     let _ = sh.set_cursor(pulse.frame.cursor(app.frame.hot))
-    if is_down(ev) && left { act = app.frame.press(st.x, st.y, now) }
+    if is_down(ev) && left {
+        act = app.frame.press(st.x, st.y, now)
+        if app.frame.native && app.frame.hot == .Bar {
+            let _ = pulse.host.frame_op(sh.host_handle(), pulse.host.FRAME_NATIVE_PRESS, 0)
+        }
+    }
     if is_up(ev) && left { act = app.frame.release() }
     pulse.frame.send(sh.host_handle(), act)
     // The drop-down's cross only puts it away.

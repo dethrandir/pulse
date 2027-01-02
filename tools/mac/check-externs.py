@@ -15,7 +15,7 @@ if not shards:
     sys.exit("No LLVM IR shards found")
 
 root = Path(__file__).resolve().parents[2]
-host_paths = [root / "src/native/host_macos.c"]
+host_paths = [root / "src/native/host_macos.m"]
 for path in ("pkg/ui/mac", "pkg/ui/linux/wayland_stubs.c", "pkg/ui/desktop/mac", "pkg/pty", "pkg/ui/terminal/kitty_transfer.c"):
     entry = fork / path
     host_paths.extend(entry.rglob("*") if entry.is_dir() else [entry])

@@ -1,0 +1,225 @@
+#include <errno.h>
+#include <stdint.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+int32_t pulse_mac_private_dir(const char *path) {
+    uid_t uid = geteuid();
+    struct stat info;
+    if (mkdir(path, 0700) != 0 && errno != EEXIST) {
+        return 0;
+    }
+    // Never use an existing symlink, another user's directory, or a shared directory.
+    return lstat(path, &info) == 0 && S_ISDIR(info.st_mode) &&
+           info.st_uid == uid && (info.st_mode & 07777) == 0700;
+}
+
+#import <AppKit/AppKit.h>
+#import <CoreText/CoreText.h>
+#include <fcntl.h>
+#include <math.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+extern void *blood_mac_nswindow(uint64_t host);
+extern uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b);
+
+static void titlebar_double_click(NSWindow *window, NSString *action) {
+    if ([action isEqualToString:@"Minimize"]) {
+        [window miniaturize:nil];
+        return;
+    }
+    if ([action isEqualToString:@"Fill"]) {
+        // Use AppKit's Window > Move & Resize > Fill action when available.
+        SEL fill = NSSelectorFromString(@"_zoomFill:");
+        if ([window respondsToSelector:fill] && [NSApp sendAction:fill to:window from:nil]) {
+            return;
+        }
+    }
+    if (!action || [action isEqualToString:@"Maximize"] || [action isEqualToString:@"Zoom"] ||
+        [action isEqualToString:@"Fill"]) {
+        [window performZoom:nil];
+    }
+}
+
+#ifdef PULSE_MAC_SCENARIO
+#include "scenario_macos.inc"
+#endif
+
+uint64_t pulse_mac_refresh(uint64_t host) {
+    @autoreleasepool {
+        NSWindow *window = (__bridge NSWindow *)blood_mac_nswindow(host);
+        return window.screen.maximumFramesPerSecond * 1000ULL;
+    }
+}
+
+void pulse_mac_raise(uint64_t host) {
+    @autoreleasepool {
+        NSWindow *window = (__bridge NSWindow *)blood_mac_nswindow(host);
+        if (window) {
+            [NSApp activate];
+            [window makeKeyAndOrderFront:nil];
+        }
+    }
+}
+
+uint64_t pulse_mac_fonts(uint8_t *buffer, uint64_t capacity) {
+    @autoreleasepool {
+        NSArray<NSString *> *families = CFBridgingRelease(CTFontManagerCopyAvailableFontFamilyNames());
+        NSMutableData *names = [NSMutableData data];
+        for (NSString *family in families) {
+            CTFontRef font = CTFontCreateWithName((__bridge CFStringRef)family, 12, NULL);
+            NSString *resolved = CFBridgingRelease(CTFontCopyFamilyName(font));
+            bool mono = (CTFontGetSymbolicTraits(font) & kCTFontMonoSpaceTrait) != 0;
+            CFRelease(font);
+            if (mono && [family isEqualToString:resolved] && [family rangeOfString:@"\n"].location == NSNotFound) {
+                [names appendData:[family dataUsingEncoding:NSUTF8StringEncoding]];
+                [names appendBytes:"\n" length:1];
+            }
+        }
+        if (names.length <= capacity) {
+            [names getBytes:buffer length:names.length];
+        }
+        return names.length;
+    }
+}
+
+@interface PulseVnodeWatch : NSObject
+@property(nonatomic) int fd;
+@property(nonatomic, strong) dispatch_source_t source;
+@end
+
+@implementation PulseVnodeWatch
+@end
+
+static NSMutableDictionary<NSString *, PulseVnodeWatch *> *watched_paths;
+static int watch_write_fd = -1;
+static NSEvent *bar_down;
+
+int32_t pulse_mac_watch_start(void) {
+    int fds[2];
+    if (pipe(fds) < 0) {
+        return -1;
+    }
+    for (int i = 0; i < 2; i++) {
+        if (fcntl(fds[i], F_SETFD, FD_CLOEXEC) < 0 || fcntl(fds[i], F_SETFL, O_NONBLOCK) < 0) {
+            close(fds[0]);
+            close(fds[1]);
+            return -1;
+        }
+    }
+    watched_paths = [NSMutableDictionary new];
+    watch_write_fd = fds[1];
+    return fds[0];
+}
+
+int32_t pulse_mac_watch_add(const char *path) {
+    @autoreleasepool {
+        int fd = open(path, O_EVTONLY | O_CLOEXEC);
+        if (fd < 0) {
+            return -1;
+        }
+        struct stat info;
+        if (fstat(fd, &info) != 0) {
+            close(fd);
+            return -1;
+        }
+        NSString *name = [[NSFileManager defaultManager] stringWithFileSystemRepresentation:path length:strlen(path)];
+        PulseVnodeWatch *existing = watched_paths[name];
+        if (existing) {
+            struct stat old;
+            if (fstat(existing.fd, &old) == 0 && old.st_dev == info.st_dev && old.st_ino == info.st_ino) {
+                close(fd);
+                return 0;
+            }
+        }
+
+        // Dispatch subscribes to kqueue vnode events. A pipe feeds the window's regular FD wake.
+        unsigned long mask = DISPATCH_VNODE_WRITE | DISPATCH_VNODE_EXTEND | DISPATCH_VNODE_ATTRIB |
+            DISPATCH_VNODE_DELETE | DISPATCH_VNODE_RENAME | DISPATCH_VNODE_REVOKE;
+        dispatch_source_t source = dispatch_source_create(DISPATCH_SOURCE_TYPE_VNODE,
+            (uintptr_t)fd, mask, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0));
+        if (!source) {
+            close(fd);
+            return -1;
+        }
+        int notify = watch_write_fd;
+        dispatch_source_set_event_handler(source, ^{
+            const char byte = 1;
+            // A full pipe already has a pending wake.
+            while (write(notify, &byte, 1) < 0 && errno == EINTR) {}
+        });
+        dispatch_source_set_cancel_handler(source, ^{ close(fd); });
+        if (existing) {
+            dispatch_source_cancel(existing.source);
+        }
+        PulseVnodeWatch *watch = [PulseVnodeWatch new];
+        watch.fd = fd;
+        watch.source = source;
+        watched_paths[name] = watch;
+        dispatch_activate(source);
+        return 0;
+    }
+}
+
+uint64_t pulse_mac_frame(uint64_t host, uint64_t op, uint64_t arg) {
+    @autoreleasepool {
+        NSWindow *window = (__bridge NSWindow *)blood_mac_nswindow(host);
+        if (!window) {
+            return 0;
+        }
+        bool fullscreen = (window.styleMask & NSWindowStyleMaskFullScreen) != 0;
+        switch (op) {
+        case 1: {
+            window.titleVisibility = NSWindowTitleHidden;
+            window.titlebarAppearsTransparent = YES;
+            window.movableByWindowBackground = NO;
+            __weak NSWindow *target = window;
+            [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown
+                handler:^NSEvent *(NSEvent *event) {
+                    if (target && event.window == target) {
+                        bar_down = event;
+                    }
+                    return event;
+                }];
+            [[NSNotificationCenter defaultCenter] addObserverForName:NSWindowDidChangeScreenNotification
+                object:window queue:nil usingBlock:^(NSNotification *note) {
+                    blood_ui_post_event(host, 1, 0, 0, 0);
+                }];
+#ifdef PULSE_MAC_SCENARIO
+            scenario_start(host, window);
+#endif
+            return 1;
+        }
+        case 6:
+            return fullscreen ? 1 : 0;
+        case 8: {
+            CGFloat right = 0;
+            for (NSNumber *kind in @[@(NSWindowCloseButton), @(NSWindowMiniaturizeButton), @(NSWindowZoomButton)]) {
+                NSButton *button = [window standardWindowButton:kind.unsignedIntegerValue];
+                button.hidden = !arg;
+                right = MAX(right, NSMaxX([button convertRect:button.bounds toView:nil]));
+            }
+            return fullscreen ? 0 : (uint64_t)ceil(right + 8);
+        }
+        case 9: {
+            NSEvent *event = bar_down;
+            bar_down = nil;
+            if (fullscreen || !event || event.window != window) {
+                return 0;
+            }
+            if (event.clickCount == 2) {
+                NSString *action = [[NSUserDefaults standardUserDefaults] stringForKey:@"AppleActionOnDoubleClick"];
+                titlebar_double_click(window, action);
+            } else if ((NSEvent.pressedMouseButtons & 1) != 0) {
+                [window performWindowDragWithEvent:event];
+            }
+            return 1;
+        }
+        default:
+            return 0;
+        }
+    }
+}
