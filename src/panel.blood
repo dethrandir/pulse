@@ -223,7 +223,7 @@ priv fn help(p: Panel, id: Id) -> str {
         .Autostart => match p.autostart {
             .NeedsApproval => p.say("Needs approval in System Settings → General → Login Items.", "Sistem Ayarları → Genel → Oturum Açma Öğeleri'nden onay gerekiyor.")
             .Unavailable => p.say("Unavailable outside Pulse.app.", "Pulse.app dışında kullanılamaz.")
-            .NotFound => p.say("Not registered with macOS yet (manage from Pulse.app).", "macOS henüz tanımıyor (Pulse.app içinden yönet).")
+            .ManagedInMain => p.say("Open Settings in Pulse.app to change this.", "Değiştirmek için Ayarlar'ı Pulse.app'te aç.")
             .Failed => p.say("Could not update Login Items.", "Oturum Açma Öğeleri güncellenemedi.")
             _ => p.say("Managed by macOS Login Items. Off until you turn it on.", "macOS Oturum Açma Öğeleri ile yönetilir. Siz açana kadar kapalıdır.")
         }
@@ -580,11 +580,15 @@ priv fn Sheet.fill(mut s: Sheet, p: Panel, set: pulse.settings.Settings) {
         }
     } else {
         if pulse.host.native_frame() {
-            let knob_on = p.autostart == .On
             let w = s.body.w
-            let knob = Piece { at: ui.Rect.new(w - 38.0, 5.0, 36.0, 20.0), look: .Switch, target: .Value(.Autostart), stop: true, on: knob_on }
-            let name = Piece { at: ui.Rect.new(0.0, 0.0, w - 46.0, LINE), look: .Text, text: label(p, .Autostart), target: .Value(.Autostart) }
-            s.line(LINE, [move name, move knob])
+            if p.autostart == .Unavailable || p.autostart == .ManagedInMain {
+                s.line(LINE, [piece(ui.Rect.new(0.0, 0.0, w, LINE), .Text, label(p, .Autostart))])
+            } else {
+                let knob_on = p.autostart == .On
+                let knob = Piece { at: ui.Rect.new(w - 38.0, 5.0, 36.0, 20.0), look: .Switch, target: .Value(.Autostart), stop: true, on: knob_on }
+                let name = Piece { at: ui.Rect.new(0.0, 0.0, w - 46.0, LINE), look: .Text, text: label(p, .Autostart), target: .Value(.Autostart) }
+                s.line(LINE, [move name, move knob])
+            }
             let look = if p.autostart == .NeedsApproval || p.autostart == .Failed { Look.Warn } else { Look.Dim }
             s.note(look, help(p, .Autostart))
             s.toggle(p, .DropEnabled, set.drop_down)
@@ -894,7 +898,7 @@ priv fn Panel.press_on(mut p: Panel, set: pulse.settings.Settings, t: Target) ->
         .More(id) => step(set, id, true)
         .Value(id) => {
             if id == .Autostart {
-                if p.autostart == .Unavailable { return .None }
+                if p.autostart == .Unavailable || p.autostart == .ManagedInMain { return .None }
                 return .Autostart(p.autostart != .On)
             }
             if id == .DropHotkey {
@@ -1118,7 +1122,7 @@ pub fn Panel.key(mut p: Panel, set: pulse.settings.Settings, s: Sheet, code: i32
             .Section(i) => { p.to_section((i + if right { 1 } else { SECTIONS - 1 }) % SECTIONS); p.focus = .Section(p.section); return .None }
             .Value(id) => {
                 if id == .Autostart {
-                    if p.autostart == .Unavailable { return .None }
+                    if p.autostart == .Unavailable || p.autostart == .ManagedInMain { return .None }
                     let want = right
                     if (p.autostart == .On) == want { return .None }
                     return .Autostart(want)

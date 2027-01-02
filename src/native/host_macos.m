@@ -215,11 +215,11 @@ int32_t pulse_mac_should_start_drop_helper(void) {
 
 int32_t pulse_mac_autostart(int32_t action) {
     @autoreleasepool {
-        if (![NSBundle.mainBundle.bundleURL.pathExtension isEqualToString:@"app"]) {
-            return 3;
-        }
         if ([NSBundle.mainBundle.bundleIdentifier isEqualToString:@"io.github.dethrandir.pulse.drop"]) {
             return 4;
+        }
+        if (!pulse_mac_helper_exists()) {
+            return 3;
         }
         SMAppService *service = [SMAppService loginItemServiceWithIdentifier:@"io.github.dethrandir.pulse.drop"];
         NSError *error = nil;
@@ -231,8 +231,13 @@ int32_t pulse_mac_autostart(int32_t action) {
                 }
             }
         } else if (action == 2) {
+            SMAppServiceStatus current = service.status;
+            if (current == SMAppServiceStatusNotRegistered || current == SMAppServiceStatusNotFound) {
+                return 0;
+            }
             if (![service unregisterAndReturnError:&error]) {
-                if (error && service.status != SMAppServiceStatusNotRegistered) {
+                if (error && service.status != SMAppServiceStatusNotRegistered &&
+                    service.status != SMAppServiceStatusNotFound) {
                     fprintf(stderr, "pulse: autostart unregister failed: %s\n", error.localizedDescription.UTF8String);
                     return -1;
                 }
@@ -240,13 +245,13 @@ int32_t pulse_mac_autostart(int32_t action) {
         }
         switch (service.status) {
         case SMAppServiceStatusNotRegistered:
+        case SMAppServiceStatusNotFound:
+            // An embedded helper that has never been registered reports NotFound before first use.
             return 0;
         case SMAppServiceStatusEnabled:
             return 1;
         case SMAppServiceStatusRequiresApproval:
             return 2;
-        case SMAppServiceStatusNotFound:
-            return 4;
         default:
             return 3;
         }

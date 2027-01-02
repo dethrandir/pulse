@@ -42,7 +42,8 @@ mkdir -p "$out"
 "$release" --autostart status > "$out/autostart-unbundled.log" 2>&1
 grep -Fi 'unavailable' "$out/autostart-unbundled.log"
 "$app/Contents/MacOS/pulse" --autostart status > "$out/autostart-bundled.log" 2>&1
-grep -Eq '^(off|on|needs approval in System Settings|unavailable \(login item not found by macOS\))$' "$out/autostart-bundled.log"
+grep -Eq '^(off|on|needs approval in System Settings)$' "$out/autostart-bundled.log"
+"$app/Contents/MacOS/pulse" --autostart off >> "$out/autostart-bundled.log" 2>&1
 # Probe raw SMAppService.status from inside Pulse.app (may return NotFound for unregistered ad-hoc bundles in /tmp).
 cat > "$work/autostart.scenario" <<'SCENARIO'
 autostart-info

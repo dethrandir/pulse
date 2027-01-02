@@ -963,7 +963,7 @@ priv fn run_autostart(action: str) -> u8 needs { std.os.Libc, pulse.host.Runtime
             .Off => "off\n"
             .NeedsApproval => "needs approval in System Settings\n"
             .Unavailable => "unavailable (not running from Pulse.app)\n"
-            .NotFound => "unavailable (login item not found by macOS)\n"
+            .ManagedInMain => "unavailable (manage from Pulse.app)\n"
             .Failed => "error\n"
         }
         let _ = try { std.os.print(label)?; true } catch { std.os.Errno { .. } => false }
@@ -983,8 +983,8 @@ priv fn run_autostart(action: str) -> u8 needs { std.os.Libc, pulse.host.Runtime
             std.os.write_stderr(std.bytes.of_str("pulse: login start is unavailable outside Pulse.app\n"))
             1
         }
-        .NotFound => {
-            std.os.write_stderr(std.bytes.of_str("pulse: login item not found by macOS\n"))
+        .ManagedInMain => {
+            std.os.write_stderr(std.bytes.of_str("pulse: run --autostart from Pulse.app, not PulseDrop.app\n"))
             1
         }
         .Failed => 1
