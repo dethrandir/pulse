@@ -1,6 +1,7 @@
 // Compiled only by the native window scenario build.
 extern uint64_t blood_ui_screenshot(uint64_t host, const uint8_t *path, uint64_t path_len);
 uint64_t pulse_mac_key_label(uint32_t vk, uint8_t *out, uint64_t capacity);
+int32_t pulse_mac_autostart(int32_t action);
 
 static EventHotKeyRef scenario_conflict_hk = NULL;
 
