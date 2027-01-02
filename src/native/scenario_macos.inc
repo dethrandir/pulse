@@ -3,7 +3,7 @@ extern uint64_t blood_ui_screenshot(uint64_t host, const uint8_t *path, uint64_t
 
 static void scenario_step(uint64_t host, NSWindow *window, NSArray<NSString *> *lines, NSUInteger index) {
     if (index == lines.count) {
-        blood_ui_post_event(host, 10, 0, 0, 0);
+        [window performClose:nil];
         return;
     }
     NSString *line = lines[index];

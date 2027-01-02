@@ -154,7 +154,7 @@ uint64_t pulse_mac_frame(uint64_t host, uint64_t op, uint64_t arg) {
         }
         bool fullscreen = (window.styleMask & NSWindowStyleMaskFullScreen) != 0;
         switch (op) {
-        case 1:
+        case 1: {
             window.titleVisibility = NSWindowTitleHidden;
             window.titlebarAppearsTransparent = YES;
             window.movableByWindowBackground = NO;
@@ -174,6 +174,7 @@ uint64_t pulse_mac_frame(uint64_t host, uint64_t op, uint64_t arg) {
             scenario_start(host, window);
 #endif
             return 1;
+        }
         case 6:
             return fullscreen ? 1 : 0;
         case 8: {
