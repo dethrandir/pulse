@@ -223,6 +223,7 @@ priv fn help(p: Panel, id: Id) -> str {
         .Autostart => match p.autostart {
             .NeedsApproval => p.say("Needs approval in System Settings → General → Login Items.", "Sistem Ayarları → Genel → Oturum Açma Öğeleri'nden onay gerekiyor.")
             .Unavailable => p.say("Unavailable outside Pulse.app.", "Pulse.app dışında kullanılamaz.")
+            .NotFound => p.say("Not registered with macOS yet (manage from Pulse.app).", "macOS henüz tanımıyor (Pulse.app içinden yönet).")
             .Failed => p.say("Could not update Login Items.", "Oturum Açma Öğeleri güncellenemedi.")
             _ => p.say("Managed by macOS Login Items. Off until you turn it on.", "macOS Oturum Açma Öğeleri ile yönetilir. Siz açana kadar kapalıdır.")
         }

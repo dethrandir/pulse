@@ -189,6 +189,9 @@ int32_t pulse_mac_autostart(int32_t action) {
         if (![NSBundle.mainBundle.bundleURL.pathExtension isEqualToString:@"app"]) {
             return 3;
         }
+        if ([NSBundle.mainBundle.bundleIdentifier isEqualToString:@"io.github.dethrandir.pulse.drop"]) {
+            return 4;
+        }
         SMAppService *service = [SMAppService loginItemServiceWithIdentifier:@"io.github.dethrandir.pulse.drop"];
         NSError *error = nil;
         if (action == 1) {
@@ -214,6 +217,7 @@ int32_t pulse_mac_autostart(int32_t action) {
         case SMAppServiceStatusRequiresApproval:
             return 2;
         case SMAppServiceStatusNotFound:
+            return 4;
         default:
             return 3;
         }

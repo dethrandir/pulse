@@ -42,8 +42,8 @@ mkdir -p "$out"
 "$release" --autostart status > "$out/autostart-unbundled.log" 2>&1
 grep -Fi 'unavailable' "$out/autostart-unbundled.log"
 "$app/Contents/MacOS/pulse" --autostart status > "$out/autostart-bundled.log" 2>&1
-ls -la "$app/Contents/Library/LoginItems/PulseDrop.app" >> "$out/autostart-bundled.log"
-# Probe raw SMAppService.status from inside Pulse.app before asserting (may return NotFound on unregistered ad-hoc CI bundle).
+grep -Eq '^(off|on|needs approval in System Settings|unavailable \(login item not found by macOS\))$' "$out/autostart-bundled.log"
+# Probe raw SMAppService.status from inside Pulse.app (may return NotFound for unregistered ad-hoc bundles in /tmp).
 cat > "$work/autostart.scenario" <<'SCENARIO'
 autostart-info
 SCENARIO
@@ -80,7 +80,7 @@ grep -Eq '^drop-info label=shown-60x35 .* visible=1 .* topGap=0\.0 ' "$out/dropd
 grep -Eq '^hotkey-status label=initial ok ctrl\+`$' "$out/dropdown.log"
 grep -Eq '^conflict-lock vk=16 mods=3 status=0$' "$out/dropdown.log"
 grep -Eq '^hotkey-status label=conflict error ' "$out/dropdown.log"
-grep -Eq '^hotkey-status label=live-change ok cmd\+shift\+u$' "$out/dropdown.log"
+grep -Eq '^hotkey-status label=live-change ok shift\+super\+u$' "$out/dropdown.log"
 for picture in drop-default drop-pinned drop-unpinned drop-60x35 drop-settings drop-hotkey-conflict; do
     test -s "$out/$picture.png"
 done

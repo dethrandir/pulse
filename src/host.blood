@@ -270,7 +270,7 @@ pub fn keys_for(mac: bool) -> pulse.keys.Keys {
 }
 
 @derive(Copy, Eq, Show)
-pub enum Autostart { Off, On, NeedsApproval, Unavailable, Failed }
+pub enum Autostart { Off, On, NeedsApproval, Unavailable, NotFound, Failed }
 
 pub fn autostart_from_code(code: i32) -> Autostart {
     match code {
@@ -278,6 +278,7 @@ pub fn autostart_from_code(code: i32) -> Autostart {
         1 => .On
         2 => .NeedsApproval
         3 => .Unavailable
+        4 => .NotFound
         _ => .Failed
     }
 }

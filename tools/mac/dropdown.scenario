@@ -45,7 +45,13 @@ wait 550
 drop-info shown-60x35
 drop-shot drop-60x35.png
 
-# Open Settings panel and switch to Drop-down tab via Shift+Tab then Left arrow (resolution-independent).
+# Restore 90x50 for a roomy Settings screenshot, then switch to the Drop-down tab (Shift+Tab then Left).
+drop-config 90 50 ctrl+`
+wait 1000
+hotkey-event 1
+wait 550
+hotkey-event 1
+wait 550
 event 7 1 44 0
 wait 400
 event 7 2 9 0
@@ -57,7 +63,7 @@ wait 200
 
 # Deliberately occupy Cmd+Shift+Y (kVK_ANSI_Y = 16, mods = cmd|shift = 3), then switch hotkey to it live.
 hotkey-conflict-lock 16 3
-drop-config 60 35 cmd+shift+y
+drop-config 90 50 cmd+shift+y
 wait 1000
 drop-status conflict
 event 7 1 44 0

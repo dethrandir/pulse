@@ -146,7 +146,7 @@ priv fn read_hotkey_error(app: App) -> str needs { std.sys.Fs } {
     pulse.hotkey.parse_status_error(text) ?? ""
 }
 
-priv fn sync_drop_hotkey(mut app: App, mut sh: ui.Window) needs { ui.WindowHost, std.sys.Fs } {
+priv fn sync_drop_hotkey(mut app: App, mut sh: ui.Window) needs { ui.WindowHost, std.sys.Fs, pulse.host.RuntimeSys } {
     if app.drop is .None || !pulse.host.native_frame() { return }
     let _ = sh.unregister_hotkey(pulse.hotkey.HOTKEY_ID)
     let turkish = app.menu.turkish
@@ -157,11 +157,12 @@ priv fn sync_drop_hotkey(mut app: App, mut sh: ui.Window) needs { ui.WindowHost,
         }
         .Some(c) => {
             let spelled = pulse.keys.spelled(c)
+            let shown = pulse.hotkey.display_label(.Some(c), hotkey_keycap(.Some(c)))
             let ok = match pulse.hotkey.vk_of(c.code) {
                 .Some(vk) => sh.register_hotkey(pulse.hotkey.HOTKEY_ID, vk, pulse.hotkey.to_ui_mods(c))
                 .None => false
             }
-            app.hotkey_fault = if ok { "" } else { pulse.hotkey.fault_message(spelled, turkish) }
+            app.hotkey_fault = if ok { "" } else { pulse.hotkey.fault_message(if shown.len() > 0 { shown } else { spelled.clone() }, turkish) }
             pulse.hotkey.format_status(ok, spelled, turkish)
         }
     }
@@ -943,6 +944,7 @@ priv fn run_autostart(action: str) -> u8 needs { std.os.Libc, pulse.host.Runtime
             .Off => "off\n"
             .NeedsApproval => "needs approval in System Settings\n"
             .Unavailable => "unavailable (not running from Pulse.app)\n"
+            .NotFound => "unavailable (login item not found by macOS)\n"
             .Failed => "error\n"
         }
         let _ = try { std.os.print(label)?; true } catch { std.os.Errno { .. } => false }
@@ -960,6 +962,10 @@ priv fn run_autostart(action: str) -> u8 needs { std.os.Libc, pulse.host.Runtime
         }
         .Unavailable => {
             std.os.write_stderr(std.bytes.of_str("pulse: login start is unavailable outside Pulse.app\n"))
+            1
+        }
+        .NotFound => {
+            std.os.write_stderr(std.bytes.of_str("pulse: login item not found by macOS\n"))
             1
         }
         .Failed => 1
