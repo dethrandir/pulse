@@ -160,9 +160,12 @@ Başka sekmeden haber gelince: [Ö]
 Çalışıyor (2026-12-31).
 
 - **Dosya:** `~/.config/pulse-terminal/pulse.toml` (`XDG_CONFIG_HOME` varsa orada). `pulse` klasörü PulseAudio'nun olduğu için kullanılmaz. Dosya yoksa her şey varsayılandır.
-- **Açmak:** sağ tık, Ayarlar. Dosya yoksa açıklamalı bir örnek yazılır ve varsayılan düzenleyicide açılır.
+- **Açmak:** sağ tık, Ayarlar ya da Ctrl+, (`settings`). Pencerenin içinde, uçbirimin üstünde bir ayar paneli açılır; açılır uçbirimde de aynıdır.
+- **Panel:** bütün ayarlar dört bölümdedir: Genel, Efektler, Tuşlar, Açılır uçbirim. Fareyle ya da Tab, oklar, Enter ve boşlukla kullanılır; Esc veya Ctrl+, kapatır. Açıkken yazılan hiçbir şey programa gitmez, programlar arkada çalışmayı sürdürür. Odak gidince kapanmaz. Açılır uçbirim gizlenip dönünce panel yerindedir.
+- **Tek kaynak dosyadır:** paneldeki her değişiklik `pulse.toml`'da yalnız o satırı değiştirir ve hemen uygulanır; yorumlar, sıra, boşluklar ve tanınmayan anahtarlar aynen kalır. Yazmadan hemen önce dosya yeniden okunur. Varsayılana dönen ayarın satırı yoruma çevrilir (`#border = true`). Güvenle değiştirilemiyorsa (ör. TOML bozuksa) hiçbir şey yazılmaz, panel nedenini söyler.
+- **Metin dosyası:** paneldeki "Metin dosyasını aç" düğmesi eskisi gibidir: dosya yoksa açıklamalı bir örnek yazılır ve varsayılan düzenleyicide açılır.
 - **Ayarlar:** `notifications`, `reduced_motion`, `font`, `font_size` (6-72), `max_fps` (0 ya da 10-1000). [K: bildirim, hareket, boyut, tuşlar; Ö: font]
-- **`[keys]`:** `new_pane`, `close_pane`, `zoom`, `latest_news`; oklarla `focus` ve `move`; 1-9 ile `workspace` ve `send`. `""` tuşu kapatır. Ctrl, Alt veya Super içermeyen tuş kabul edilmez (F1-F12 hariç), yoksa o harf yazılamaz.
+- **`[keys]`:** `new_pane`, `close_pane`, `zoom`, `latest_news`, `bring_back`, `pin`, `settings`; oklarla `focus` ve `move`; 1-9 ile `workspace` ve `send`. `""` tuşu kapatır. `settings` için Ctrl+, seçildi: klasik uçbirimde kendine ait bir kodu yoktur, kabuklar ona iş vermez. Ctrl, Alt veya Super içermeyen tuş kabul edilmez (F1-F12 hariç), yoksa o harf yazılamaz.
 - **Uygulanması:** Pulse dosyaya yarım saniyede bir bakar ve art arda iki bakışta aynı olan yeni içeriği uygular. Böylece yarım kaydedilmiş dosya okunmaz. Açık paneller kapanmaz.
 - **Hata:** satır numarasıyla bantta yazar, Pulse arkadaysa bildirim de gelir. Yanlış ayar eski değerinde kalır, diğerleri uygulanır. TOML bozuksa hiçbir şey değişmez. Dosya düzelince mesaj kalkar.
 - **Az hareket:** kayma, titreme, nabız, nefes alma ve menünün açılışı yoktur. Banda sığmayan haberler 5 saniyede bir sırayla gösterilir.

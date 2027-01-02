@@ -49,8 +49,9 @@ Press `F12` and a terminal comes down from the top of the screen you are on, lik
 | `Alt+Z` | Show one pane alone |
 | `Alt+1` to `Alt+9` | Go to a workspace |
 | `Alt+J` | Go to the pane the news came from |
+| `Ctrl+,` | Settings |
 
-Move the pointer to the top edge for the header bar. Right-click and choose Settings to change keys, font and effects; changes apply when you save. The [cheat sheet](docs/GUIDE.md#cheat-sheet) has every key.
+Move the pointer to the top edge for the header bar. Press `Ctrl+,`, or right-click and choose Settings, to change keys, font and effects in a panel or in [the text file](docs/GUIDE.md#settings) behind it. The [cheat sheet](docs/GUIDE.md#cheat-sheet) has every key.
 
 ## Speed
 

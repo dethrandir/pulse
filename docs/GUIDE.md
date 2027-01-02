@@ -23,7 +23,7 @@ Everything Pulse does, in detail. The short version is in the [README](../README
 | Jump to the command before or after | `Ctrl+Shift+Up`, `Ctrl+Shift+Down` | |
 | Open a link | | `Ctrl` and click |
 | Clear the screen | `Ctrl+L` | |
-| Change the settings | | Right-click, Settings |
+| Change the settings | `Ctrl+,` | Right-click, Settings |
 | Show or hide the drop-down | `F12`, or `pulse toggle` | |
 | Keep the drop-down open | `Ctrl+Shift+P`, in the drop-down | The pin in its header bar |
 
@@ -110,7 +110,11 @@ A line break at the very end is dropped, so a copied single line does not run by
 
 ## Settings
 
-Right-click and choose Settings. Pulse writes `~/.config/pulse-terminal/pulse.toml` with every setting explained, and opens it in your editor. If the file is from an older version, the settings it lacks are added, switched off; your own lines stay as they are. Changes apply as soon as you save.
+Right-click and choose Settings, or press `Ctrl+,`. A panel opens inside the window, over the terminal; programs keep running behind it, and nothing you type reaches them until it closes. It has every setting, in four parts: General, Effects, Keys and Drop-down. Use the mouse, or `Tab`, the arrows, `Enter` and `Space`; `Esc` or `Ctrl+,` closes it. To give a key, click it and press the new one (`Esc` cancels). A key that another Pulse key already has is marked.
+
+The panel has no settings of its own. Each change is written to `~/.config/pulse-terminal/pulse.toml` and applied at once, in every running Pulse. Only the line concerned changes: your comments, order and spacing stay. A setting put back to its default is turned into a comment (`#border = true`), and that line is used again next time. Where the panel cannot change the file safely, for example because it is not valid TOML, it writes nothing and says why.
+
+**Open the text file**, in the panel, writes the file with every setting explained if there is none and opens it in your editor. If the file is from an older version, the settings it lacks are added, switched off; your own lines stay as they are. Changes apply as soon as you save.
 
 ```toml
 notifications = false        # no desktop notifications
@@ -139,7 +143,7 @@ open_window = "tv"           # "heartbeat" (default), "tv" or "none"
 
 Pulse draws as often as the display the window is on refreshes, also after you move it to another one. `max_fps` (10 to 1000) lowers that, for example to save power. Keys, clicks and their echo do not wait for the limit, and effects last as long at any rate.
 
-The other keys are `close_pane`, `latest_news`, `bring_back`, `focus` and `move` (with the arrows) and `send` (with 1 to 9). A mistake shows up on the strip at the bottom with its line number, and the old value stays in use.
+The other keys are `close_pane`, `latest_news`, `bring_back`, `pin`, `settings` (`"ctrl+,"`), `focus` and `move` (with the arrows) and `send` (with 1 to 9). A terminal has no code of its own for `Ctrl+,`, so shells do not use it; if a program of yours does, give `settings` another key or `""`. A mistake shows up on the strip at the bottom with its line number, and the old value stays in use.
 
 ## Effects
 
@@ -205,7 +209,7 @@ height = 50        # percent of the screen, 20 to 100
 pin = "ctrl+shift+p"
 ```
 
-A new size takes effect the next time it shows. Turning it off does not end one that is already running; that one still answers until you log out. The same goes for an upgrade: the running one keeps the old version.
+A new size takes effect the next time it shows. An open settings panel is still there when a hidden drop-down comes back; opening the text file closes it. Turning it off does not end one that is already running; that one still answers until you log out. The same goes for an upgrade: the running one keeps the old version.
 
 **The key.** `install.sh` asks KDE Plasma for `F12` and starts the drop-down hidden at login (`--no-autostart` leaves that out). If `F12` already belongs to another program, Pulse does not take it: free it in System Settings under Keyboard, Shortcuts and run `install.sh` again, or add the command `~/.local/bin/pulse toggle` there with a key of your choice. On other desktops, bind that command yourself.
 
