@@ -158,18 +158,21 @@ pub fn new_window(dir: str) needs { std.sys.Fs, std.os.Libc, std.sys.Process } {
 }
 
 pub fn turkish() -> bool needs { std.sys.Env, RuntimeSys } {
-    if native_frame() { return RuntimeSys.mac_turkish() != 0 }
+    if std.os.target() is .MacOs { return RuntimeSys.mac_turkish() != 0 }
     (std.sys.Env.var("LC_ALL") ?? std.sys.Env.var("LANG") ?? "").starts_with("tr")
 }
 
 pub fn shell_locale() -> Option<str> needs { std.sys.Env, RuntimeSys } {
-    if !native_frame() || (std.sys.Env.var("LANG") ?? "").len() != 0 { return .None }
-    let size = 128u64
-    let buf = std.buf.filled<u8>(size, 0)
-    let into = std.buf.slice_mut<u8>(mut buf, 0, size)
-    let len = RuntimeSys.mac_locale(mut into)
-    if len > size { return .None }
-    (try std.text.from_utf8_slice(std.buf.slice<u8>(buf, 0, len))).ok()
+    if std.os.target() is .MacOs {
+        if (std.sys.Env.var("LANG") ?? "").len() != 0 { return .None }
+        let size = 128u64
+        let buf = std.buf.filled<u8>(size, 0)
+        let into = std.buf.slice_mut<u8>(mut buf, 0, size)
+        let len = RuntimeSys.mac_locale(mut into)
+        if len > size { return .None }
+        return (try std.text.from_utf8_slice(std.buf.slice<u8>(buf, 0, len))).ok()
+    }
+    .None
 }
 
 pub fn runtime_dir() -> Option<str> needs { std.sys.Env, RuntimeSys } {

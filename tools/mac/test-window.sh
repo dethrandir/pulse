@@ -48,3 +48,27 @@ for pinned in false true; do
     done
     wait "$pid"
 done
+
+for shell in zsh bash; do
+    mkdir -p "$work/$shell-home"
+    shell_out="$out/$shell-input"
+    mkdir -p "$shell_out"
+    (
+        cd "$shell_out"
+        # The terminal starts its own PTY in HOME, so write evidence there.
+        env -i HOME="$work/$shell-home" SHELL="/bin/$shell" TMPDIR="$work" \
+            PULSE_MAC_SCENARIO="$root/tools/mac/input.scenario" "$work/pulse-scenario" > input.log 2>&1
+    )
+    cp "$work/$shell-home/startup" "$work/$shell-home/input-bytes" "$shell_out/"
+    grep -Eq '^[[:alnum:]_.-]*UTF-8$' "$shell_out/startup"
+    grep -Fx "$work/$shell-home" "$shell_out/startup"
+    grep -Eq '(^|:)/usr/bin:/bin(:|$)' "$shell_out/startup"
+    grep -Eq 'interrupted:13[0-9]' "$shell_out/startup"
+    grep -Eq '^ +40 1b 71' "$shell_out/input-bytes"
+    for picture in close-question input-settings quit-question; do
+        test -s "$shell_out/$picture.png"
+    done
+done
+grep -F '_pulse_line_init' "$out/zsh-input/startup"
+grep -F '__blood_term_arm' "$out/bash-input/startup"
+grep -Fx '#new_pane = "cmd+d"' "$work/zsh-home/.config/pulse-terminal/pulse.toml"

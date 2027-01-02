@@ -384,8 +384,8 @@ priv fn name_window(mut app: App, sh: ui.Window) needs { ui.WindowHost } {
 priv fn open_link(target: ui.terminal.LinkTarget) needs { std.sys.Process, ui.desktop.Host } {
     let address = match target { .Url(uri) => uri.clone(), .File { path, .. } => path.clone() }
     if !address.starts_with("/") && !address.starts_with("https://") && !address.starts_with("http://") && !address.starts_with("mailto:") { return }
-    if pulse.host.native_frame() {
-        let _ = if address.starts_with("/") { try ui.desktop.reveal_file(address) } else { try ui.desktop.open_url(address) }
+    if pulse.host.native_frame() && !address.starts_with("/") {
+        let _ = try ui.desktop.open_url(address)
     } else { pulse.host.open_address(address) }
 }
 
@@ -408,6 +408,7 @@ priv fn run(opts: Options, move door: Vec<pulse.drop.Claim>) -> u8
     start.unset = unset
     let turkish = pulse.host.turkish()
     let file = pulse.settings.file(home)
+    if pulse.host.native_frame() && !((try std.sys.Fs.exists(file.path)).ok() ?? false) { let _ = file.ready(turkish) }
     let pulse.settings.Reading { set, faults } = pulse.settings.read(file.first(), pulse.settings.Settings {}, turkish)
     let face = match face_for(set.font, ui.FACE_USER, mut sh) {
         .Some(f) => f
@@ -494,7 +495,7 @@ priv fn mac_input(app: App, mut sh: ui.Window) needs { pulse.host.FrameSys, ui.W
 }
 
 priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mut api: pulse.api.Api, mut ctl: pulse.api.Api, mut shells: Shells, mut alerts: pulse.alert.Alerts, mut app: App, mut guard: Vec<std.sys.Thread<bool>>, mut hunting: Vec<std.sys.Thread<Vec<str>>>, mut sh: ui.Window)
-    needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Process, std.sys.Threads, std.sys.Fs, std.sys.Clock, pulse.host.FrameSys, pulse.host.RaiseSys, ui.terminal.KittyTransferSys, pulse.host.NotifySys, pulse.host.GpuSys, pulse.host.FontSys, ui.desktop.Host } fails { std.sys.IoError }
+    needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Process, std.sys.Threads, std.sys.Fs, std.sys.Clock, pulse.host.FrameSys, pulse.host.RaiseSys, ui.terminal.KittyTransferSys, pulse.host.NotifySys, pulse.host.GpuSys, pulse.host.FontSys, ui.desktop.Host, pulse.api.SelfSys } fails { std.sys.IoError }
 {
     let scene = ui.Scene.open<u8>(512, 960.0, 600.0)
     scene.prefer(.Instant)
@@ -600,7 +601,7 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
             if app.drop is .Some(was) { let d = was; d.show(now); app.drop = .Some(d) }
             if app.index(c.pane) is .Some(_) { visit(c.pane, mut app, now, mut asked) }
         }
-        if pulse.host.native_frame() && app.awake { alerts.withdraw(.None); app.wishes.clear() }
+        if pulse.host.native_frame() && app.awake { app.wishes.clear() }
         pulse.pane.sweep(mut shells.leaving)
         for id in app.leftovers() { close_pane(mut app, mut shells, mut sh, id, now, mut asked) }
         name_window(mut app, sh)

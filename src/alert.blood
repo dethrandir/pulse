@@ -33,11 +33,11 @@ pub fn words(pane: u64, desk: u64, note: pulse.news.Note, command: str, ran_ns: 
 priv fn plain(text: str) -> str { text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") }
 
 /// Shows a notification. A pane has one at a time.
-pub fn Alerts.raise(mut a: Alerts, w: Wish, sh: ui.Window, turkish: bool) needs { ui.WindowHost, pty.PtySys, std.os.Libc, ui.desktop.Host } {
+pub fn Alerts.raise(mut a: Alerts, w: Wish, sh: ui.Window, turkish: bool) needs { ui.WindowHost, pty.PtySys, std.os.Libc, ui.desktop.Host, pulse.api.SelfSys } {
     a.withdraw(.Some(w.pane))
     if pulse.host.native_frame() {
         a.serial += 1
-        let id = "${sh.host_handle()}-${w.pane}-${a.serial}"
+        let id = "${pulse.api.SelfSys.getpid()}-${w.pane}-${a.serial}"
         let sent = try { ui.desktop.notify(ui.desktop.Notification { title: w.title.clone(), body: w.body.clone(), identifier: .Some(id.clone()) })?; true }
             catch { _ => false }
         if sent { a.mac.push((w.pane, id)) }
