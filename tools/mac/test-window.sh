@@ -72,6 +72,7 @@ for shell in zsh bash; do
             PULSE_MAC_SCENARIO="$root/tools/mac/input.scenario" "$work/pulse-scenario" > input.log 2>&1
     )
     cp "$shell_home/startup" "$shell_home/input-bytes" "$shell_home/profile-order" "$shell_out/"
+    cp "$shell_home/history" "$shell_out/"
     if [ "$shell" = zsh ]; then
         printf '%s\n' zshenv zprofile zshrc zlogin 'global typeset' | diff - "$shell_out/profile-order"
     else

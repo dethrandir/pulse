@@ -1,4 +1,6 @@
 # EV_KEY and EV_TEXT enter through the Blood window inbox.
+text printf "history:%s\\n" "$HISTFILE" > history
+event 7 0 13 0
 text printf '%s\n' "$LANG" "$PWD" "$PATH" > startup; typeset -f __blood_term_arm _pulse_line_init >> startup 2>/dev/null; echo ready >> startup
 event 7 0 13 0
 wait 500
