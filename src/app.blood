@@ -111,9 +111,7 @@ struct Shells { lines: Vec<pulse.pane.Line> = [], leaving: Vec<std.sys.Thread<bo
 fn App.area(app: App) -> ui.Rect {
     let strip = if app.digest.any() { pulse.digest.STRIP_H } else { 0.0 }
     let top = app.frame.top()
-    // The drop-down's line rests under the panes.
-    let foot = if app.drop is .Some(_) { pulse.drop.FOOT } else { 0.0 }
-    ui.Rect.new(0.0, top, app.frame.w, std.num.max(app.frame.h - strip - top - foot, 0.0))
+    ui.Rect.new(0.0, top, app.frame.w, std.num.max(app.frame.h - strip - top, 0.0))
 }
 
 /// The workspace a pane is in.
@@ -385,22 +383,25 @@ priv fn draw(app: App, mut v: ui.View<u8>) {
         v.stack("root", ui.Box.fill().with_style(black)) { mut v => content(app, mut v) }
         return
     }
-    // Whatever is not painted here is see-through. The terminal hangs from the line, so it comes
-    // down from above the screen.
-    let (w, h) = (app.frame.w, app.frame.h)
+    // Whatever is not painted here is see-through. The terminal comes down from above the
+    // screen.
+    let h = app.frame.h
     let down = h * pulse.drop.reveal(d.p)
     let clip = v.style(ui.Style { clip_children: true })
-    let top = v.style(ui.Style { overlay: true })
     v.stack("drop", ui.Box.fill()) { mut v =>
         if down > 0.0 {
             v.col("pull", ui.Box { style: clip, h: .Fixed { pt: down }, justify: .End }) { mut v =>
                 v.stack("root", ui.Box { style: black, w: .Fill, h: .Fixed { pt: h } }) { mut v => content(app, mut v) }
             }
         }
-        v.col("line", ui.Box.fill().with_style(top)) { mut v =>
-            v.canvas("line", ui.Size { w, h }, |mut c, _| pulse.drop.paint(d, w, h, mut c))
-        }
     }
+}
+
+/// The window's border: red while the window has the keyboard, grey without it. Around several panes
+/// it is darker, so that the focused pane stands out.
+priv fn rim(awake: bool, many: bool) -> ui.Color {
+    if !awake { return ui.Color.from_rgb(0x3A3A3A, 1.0) }
+    ui.Color.from_rgb(pulse.theme.BLOOD, if many { 0.4 } else { 0.9 })
 }
 
 priv fn content(app: App, mut v: ui.View<u8>) {
@@ -413,7 +414,7 @@ priv fn content(app: App, mut v: ui.View<u8>) {
     for p in app.panes {
         if !p.shown { continue }
         let edge: Option<ui.Color> = if !many { .None } else if app.target == .Some(p.id) { .Some(ui.Color.from_rgb(0xFF5A68, 1.0)) }
-            else if p.id == app.tiles.focus { .Some(ui.Color.from_rgb(pulse.theme.BLOOD, 0.85)) } else { .Some(ui.Color.from_rgb(0x242424, 1.0)) }
+            else if p.id == app.tiles.focus { .Some(ui.Color.from_rgb(pulse.theme.BLOOD, if app.awake { 0.85 } else { 0.3 })) } else { .Some(ui.Color.from_rgb(0x242424, 1.0)) }
         pulse.pane.draw(p, app.place(p), app.kit.pt, edge, pulse.keys.label(app.set.keys.back), app.menu.turkish, mut v)
     }
     if app.gone is .Some(g) {
@@ -428,5 +429,10 @@ priv fn content(app: App, mut v: ui.View<u8>) {
     pulse.menu.draw(app.menu, app.set.keys, mut v)
     if app.ask is .Some(a) { pulse.paste.draw(a, app.frame.w, app.frame.h, app.kit.face, app.menu.turkish, mut v) }
     pulse.frame.draw(app.frame, app.tabs(), mut v)
+    if app.set.border && app.frame.bordered() {
+        // Pictures are drawn on the top layer, and the border lies over them.
+        let line = v.style(ui.Style { border_w: 1.0, border: .Some(rim(app.awake, many)), overlay: true })
+        v.rect("rim", ui.Box.fill().with_style(line))
+    }
     if app.dawn is .Some(d) { pulse.dawn.draw(d, app.frame.w, app.frame.h, mut v) }
 }

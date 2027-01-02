@@ -116,6 +116,7 @@ Right-click and choose Settings. Pulse writes `~/.config/pulse-terminal/pulse.to
 notifications = false        # no desktop notifications
 reduced_motion = true        # still marks instead of sliding, shaking and beating
 always_show_bar = true       # the header bar stays in view
+border = false               # no thin line around the window
 font = "Hack"
 font_size = 12.5
 max_fps = 100               # 0 (default) follows the display
@@ -167,6 +168,8 @@ With `reduced_motion` no effect plays, a failed command gets a red bar beside it
 ## Header bar and menu
 
 The header bar is Pulse's own. It stays hidden until the pointer comes near the top edge, then slides over the terminal without moving a row. The line under it is a live heartbeat. With `always_show_bar = true` it stays, and the terminal begins below it. This works on Wayland. On X11 you get the desktop's title bar.
+
+A thin border surrounds windows and the drop-down: red while the window has the keyboard, grey otherwise. A maximized window has none. `border = false` turns it off.
 
 Right-click for copy, paste, find, open link, copy last output, and to open or close a pane. In a program that uses the mouse, hold Shift. The menu follows your system language, English or Turkish.
 

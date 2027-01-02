@@ -91,6 +91,9 @@ pub fn new(w: f32, h: f32) -> Frame { Frame { w, h } }
 /// How much of the window's top a pinned bar takes from the panes.
 pub fn Frame.top(f: Frame) -> f32 { if f.own && f.pinned { BAR_H } else { 0.0 } }
 
+/// Whether the window has edges of its own to outline. A maximized one ends with the screen.
+pub fn Frame.bordered(f: Frame) -> bool { f.own && !f.maximized }
+
 /// Pinned and in place, with nobody at it and no news to show.
 priv fn Frame.rests(f: Frame) -> bool { f.pinned && !f.want && f.shown >= 1.0 }
 
