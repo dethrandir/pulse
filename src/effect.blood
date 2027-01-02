@@ -2,7 +2,8 @@
 namespace pulse.effect
 
 const LONG_NS: u64 = 10000000000
-const GAP_NS: u64 = 1000000000
+/// Longer than a glitch, so each one is seen to its end, and never more than three a second.
+const GAP_NS: u64 = 350000000
 /// How long a still mark stays.
 const MARK_MS: u64 = 1200
 
@@ -99,7 +100,7 @@ pub fn Effect.observe(mut e: Effect, t: vt.Terminal, now: u64) {
     }
 }
 
-/// A failure glitches at most once a second. A long success beats.
+/// Every failure glitches, unless the last glitch has barely ended. A long success beats.
 pub fn Effect.finish(mut e: Effect, code: i32, quiet: bool, ran_ns: u64, now: u64) {
     let kind: Kind = if pulse.feedback.is_failure(code, quiet) { .Glitch } else if ran_ns >= LONG_NS && code == 0 { .Beat } else { .None }
     if kind == .None { return }
@@ -303,12 +304,12 @@ test "a command that ran ten seconds beats, a short one does not" {
     assert !s.active()
 }
 
-test "failures in a row glitch at most once a second" {
+test "failures typed in a row all glitch, but not more than three a second" {
     let e = Effect {}
     e.finish(1, false, 0, 1000)
     let _ = e.step(1000 + 300000000)
-    e.finish(1, false, 0, 1000 + 400000000)
+    e.finish(1, false, 0, 1000 + 330000000)
     assert !e.active()
-    e.finish(1, false, 0, 2000 + GAP_NS)
+    e.finish(1, false, 0, 1000 + 400000000)
     assert e.kind == .Glitch
 }
