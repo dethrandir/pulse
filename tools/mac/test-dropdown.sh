@@ -244,9 +244,12 @@ printf 'always_show_bar = true\nborder = true\n[drop_down]\nenabled = true\nwidt
     "$app/Contents/MacOS/pulse" >"$work/main3.out" 2>"$work/main3.err" &
     main3_pid=$!
     sleep 2.5
-    helper_count_off=$(pgrep -f "PulseDrop.app/Contents/MacOS/pulse" | wc -l | tr -d ' ')
-    echo "enabled-false count=$helper_count_off"
-    test "$helper_count_off" -eq 0
+    if pgrep -f "PulseDrop.app/Contents/MacOS/pulse" >/dev/null 2>&1; then
+        echo "enabled-false FAILED: helper started"
+        ps aux | grep -i '[p]ulse' || true
+        exit 1
+    fi
+    echo "enabled-false count=0"
     test ! -e "$real_run/drop-down-mac.ctl"
     kill "$main3_pid" 2>/dev/null || true
     wait "$main3_pid" 2>/dev/null || true

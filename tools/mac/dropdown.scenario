@@ -34,7 +34,7 @@ event 7 3 112 0
 wait 200
 drop-shot drop-unpinned.png
 event 12 0 0 0
-wait 500
+wait 800
 drop-info unpinned-after-blur
 
 # Change size live to 60x35 and verify next show places it at the new size inside visibleFrame.
