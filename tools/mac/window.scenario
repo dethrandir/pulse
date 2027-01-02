@@ -6,11 +6,19 @@ shot revealed.png
 # Hover the plus and click through to the next workspace twice.
 event 3 0 5440 256
 shot plus-hover.png
+text echo First tab
+event 7 0 13 0
 event 4 0 5440 256
 event 5 0 5440 256
+wait 400
+text echo Second tab
+event 7 0 13 0
 event 3 0 8160 256
 event 4 0 8160 256
 event 5 0 8160 256
+wait 400
+text echo Third tab
+event 7 0 13 0
 shot tabs.png
 event 3 0 3520 256
 shot tab-hover.png
@@ -19,6 +27,11 @@ event 5 0 3520 256
 # Input in the region AppKit reserves for the window controls.
 event 4 0 240 256
 event 5 0 240 256
+# Offer a drag through Pulse's input path. A physical AppKit drag needs a held mouse button.
+event 4 0 12800 256
+event 3 0 13600 320
+event 5 0 13600 320
+shot drag-probe.png
 event 3 0 6400 2400
 wait 600
 shot hidden-again.png
@@ -29,7 +42,7 @@ wait 1000
 shot pinned.png
 event 7 4 113 0
 wait 400
-text printf 'Türkçe şğİı 😀\\n'
+text echo Türkçe şğİı 😀
 event 7 0 13 0
 wait 500
 shot panes.png
@@ -38,7 +51,9 @@ wait 600
 shot settings.png
 event 4 0 10720 5952
 event 5 0 10720 5952
+wait 3000
 shot fonts.png
+event 7 0 27 0
 event 7 0 27 0
 resize 80 50
 wait 400

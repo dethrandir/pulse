@@ -557,11 +557,13 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
             }
         }
         let restless = eye.restless(watched(file, app.book).view_of(), now)
-        if file.changed(now) is .Some(text) {
-            apply(text, mut app, mut sh, now, mut asked)
-            if !app.set.notifications { alerts.withdraw(.None) }
+        if pulse.host.read_settings(restless) {
+            if file.changed(now) is .Some(text) {
+                apply(text, mut app, mut sh, now, mut asked)
+                if !app.set.notifications { alerts.withdraw(.None) }
+            }
+            if app.book.look(now, app.menu.turkish) { complain(mut app, sh, now, mut asked) }
         }
-        if app.book.look(now, app.menu.turkish) { complain(mut app, sh, now, mut asked) }
         if app.digest.age(app.awake, now) { app.settle(now, mut asked) }
         if app.events.len() > 0 {
             api.tell(app.events.view_of())

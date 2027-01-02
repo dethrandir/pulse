@@ -63,3 +63,6 @@ pub fn Eye.restless(mut e: Eye, paths: [str], now: u64) -> bool needs { NotifySy
     if std.os.target() is .MacOs { let _ = wake.rearm() }
     fresh
 }
+
+/// Darwin's vnode notifications gate reads. Linux keeps its existing sampling cadence.
+pub fn read_settings(fresh: bool) -> bool { fresh || !(std.os.target() is .MacOs) }
