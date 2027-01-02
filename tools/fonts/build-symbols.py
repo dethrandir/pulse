@@ -50,7 +50,6 @@ ICON_SCALE = 0.57
 ICON_Y_PAD = 22
 POWERLINE_ICON_SCALE = 0.72
 
-# Must match src/symbols.blood.
 INCLUDED_RANGES: list[tuple[str, int, int]] = [
     ("Pomicons", 0xE000, 0xE00A),
     ("Powerline Symbols (branch/ln/lock)", 0xE0A0, 0xE0A2),

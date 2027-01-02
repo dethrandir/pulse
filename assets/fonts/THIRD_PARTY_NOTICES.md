@@ -4,7 +4,7 @@
 
 ## Combined font license and modifications
 
-Because this combined font incorporates SIL Open Font License 1.1 font components (Font Awesome Free, Pomicons, Weather Icons), `PulseSymbols-Regular.ttf` as a whole is licensed under the **SIL Open Font License, Version 1.1** (`licenses/sil-ofl-1.1.txt`), separate from Pulse's GPL-3.0 source code. It is renamed to **Pulse Symbols** (`PulseSymbols-Regular`) to respect all Reserved Font Names (`Font Awesome`, `Pomicons`, `Bitstream`, `Vera`) and to distinguish it from upstream Nerd Fonts.
+Because this combined font incorporates SIL Open Font License 1.1 font components (Font Awesome Free, Pomicons, Weather Icons), `PulseSymbols-Regular.ttf` as a whole is licensed under the **SIL Open Font License, Version 1.1** (`licenses/sil-ofl-1.1.txt`), separate from Pulse's GPL-3.0 source code. The symbols taken from the other sets also keep the licenses in the table below, and their notices must stay with the font. It is renamed to **Pulse Symbols** (`PulseSymbols-Regular`) to respect all Reserved Font Names (`Font Awesome`, `Pomicons`, `Bitstream`, `Vera`) and to distinguish it from upstream Nerd Fonts.
 
 Modifications made by `tools/fonts/build-symbols.py`:
 - Removed all Font Logos glyphs (`U+F300..U+F385`) and all 14 non-PUA glyphs.
