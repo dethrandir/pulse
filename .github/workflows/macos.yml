@@ -42,6 +42,11 @@ jobs:
       - name: Exercise the macOS drop-down and bundles
         run: bash tools/mac/test-dropdown.sh "$RUNNER_TEMP/pulse-release" artifacts
         timeout-minutes: 5
+      - name: Package and test install, upgrade and uninstall
+        run: |
+          bash tools/mac/package.sh "$RUNNER_TEMP/pulse-release" artifacts/package
+          bash tools/mac/test-package.sh artifacts/package artifacts
+        timeout-minutes: 5
       - name: Probe native windows and bundles
         if: always()
         run: |

@@ -1,6 +1,6 @@
 # Pulse
 
-A terminal with a heartbeat, for Linux on Wayland. Written in [Blood](https://blood-lang.org).
+A terminal with a heartbeat, for Linux on Wayland and macOS (beta). Written in [Blood](https://blood-lang.org).
 
 ![Typing clear turns the text on screen blood red and makes it run down](docs/images/drip.gif)
 
@@ -66,7 +66,57 @@ Medians from one machine, in a hidden KWin session, with default settings. Launc
 
 ## Install
 
-Pulse is young and has no ready-made package yet, so you build it. You need Linux, [Blood](https://github.com/anomalyco/blood) 0.0.28 and what its [`ui` package needs](https://github.com/anomalyco/blood/tree/v0.0.28/pkg/ui), including `wgpu-native` v29 in `/usr/local`. Colour emoji also need cairo 1.18 and a colour emoji font.
+### macOS (beta)
+
+You need Apple Silicon (`arm64`) and macOS 15 or later; there is no Intel build. The macOS build is a beta. So far it has only run on test machines, and until the first beta package is published the line below says that there is none yet.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/dethrandir/pulse/main/install.sh | bash
+```
+
+This downloads the newest release package (prereleases included), checks its SHA-256, installs `Pulse.app` into `/Applications` (or `~/Applications` if `/Applications` is not writable without `sudo`), and adds a `~/.local/bin/pulse` launcher for it. It never uses `sudo`. If `~/.local/bin` is not in your `PATH`, it prints the line to add without editing your shell files.
+
+To install a package file you already have:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/dethrandir/pulse/main/install.sh | bash -s -- --archive /path/to/pulse-macos-arm64.tar.gz
+```
+
+To remove Pulse and keep your settings in `~/.config/pulse-terminal`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/dethrandir/pulse/main/install.sh | bash -s -- --uninstall
+```
+
+If you download `pulse-macos-arm64.tar.gz` in a browser instead of using `curl`, macOS blocks the first launch because the app is ad-hoc signed and not notarized. Try to open Pulse once and dismiss the warning dialog (**Done** or **OK**), then open **Apple menu > System Settings > Privacy & Security**, scroll to **Security**, click **Open Anyway**, and enter your password. (Control-click > Open was removed in macOS 15.)
+
+| Key | What it does |
+|---|---|
+| `Cmd+D` / `Cmd+W` | Open / close a pane |
+| `Cmd+Shift+Enter` | Show one pane alone |
+| `Cmd+Option+arrows` | Go to a pane |
+| `Ctrl+Cmd+arrows` | Move a pane |
+| `Cmd+1` to `Cmd+9` | Go to a workspace |
+| `Ctrl+Cmd+1` to `Ctrl+Cmd+9` | Send the pane to a workspace |
+| `Cmd+J` | Go to the pane the news came from |
+| `Cmd+,` | Settings |
+| `Cmd+C` / `Cmd+V` | Copy / paste |
+| `Cmd+N` / `Cmd+Q` | New window / quit |
+| `Ctrl+Shift+Z` | Bring back a suspended program |
+| ``Ctrl+` `` | Show or hide the drop-down (physical key below `Esc`) |
+| `Cmd+Shift+P` | Pin the drop-down |
+
+Option types characters as usual; set `option_as_alt = "left"`, `"right"`, or `"both"` if you want Option as Alt. Login start for the drop-down is in **Settings > Drop-down** (or `pulse --autostart on|off|status`).
+
+Not there yet on macOS:
+- Each window has its own Dock icon.
+- Prompt symbols need a Nerd Font installed (no bundled symbol font yet).
+- macOS may ask for permission the first time your shell reads Desktop or Documents; that is expected.
+- For manual testing on a Mac, see [docs/mac-beta.md](docs/mac-beta.md).
+
+### Linux
+
+Pulse has no ready-made Linux package yet, so you build it. You need Linux, [Blood](https://github.com/anomalyco/blood) 0.0.28 and what its [`ui` package needs](https://github.com/anomalyco/blood/tree/v0.0.28/pkg/ui), including `wgpu-native` v29 in `/usr/local`. Colour emoji also need cairo 1.18 and a colour emoji font.
 
 ```sh
 git clone https://github.com/dethrandir/pulse && cd pulse

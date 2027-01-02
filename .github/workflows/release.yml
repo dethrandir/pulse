@@ -1,0 +1,75 @@
+name: Release
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check tag matches package.blood version
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          ver=$(sed -n 's/^[[:space:]]*version:[[:space:]]*"\([^"]*\)".*/\1/p' package.blood | head -n 1)
+          if [ "$tag" != "v$ver" ] && [ "${tag%%-*}" != "v$ver" ]; then
+            echo "tag $tag does not match package.blood version $ver" >&2
+            exit 1
+          fi
+      - run: bash tools/mac/install-blood.sh macos-arm64
+      - run: blood build --dev -o "$RUNNER_TEMP/pulse"
+      - run: blood test
+      - run: bash tools/mac/test-host.sh "$RUNNER_TEMP/pulse"
+        timeout-minutes: 2
+      - name: Build release binary and run native tests
+        run: |
+          blood build --release -o "$RUNNER_TEMP/pulse-release"
+          mkdir -p artifacts/package
+          bash tools/mac/test-window.sh "$RUNNER_TEMP/pulse-release" artifacts
+          bash tools/mac/test-dropdown.sh "$RUNNER_TEMP/pulse-release" artifacts
+        timeout-minutes: 10
+      - name: Package and verify install flow
+        run: |
+          bash tools/mac/package.sh "$RUNNER_TEMP/pulse-release" artifacts/package
+          bash tools/mac/test-package.sh artifacts/package artifacts
+        timeout-minutes: 5
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pulse-macos-arm64
+          path: |
+            artifacts/package/pulse-macos-arm64.tar.gz
+            artifacts/package/pulse-macos-arm64.tar.gz.sha256
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: pulse-macos-arm64
+          path: dist
+      - name: Publish prerelease
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            dist/pulse-macos-arm64.tar.gz \
+            dist/pulse-macos-arm64.tar.gz.sha256 \
+            --repo "$GITHUB_REPOSITORY" \
+            --prerelease \
+            --verify-tag \
+            --generate-notes

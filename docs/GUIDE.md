@@ -65,7 +65,7 @@ The bar comes in for a moment to show the news. After that a short red line stay
 
 The same news slides in along the bottom like a ticker, with the command and how long it ran. Click an item to go to its pane, or press `Alt+J` for the oldest one. The band stops under the pointer, and the cross clears it. The strip takes its room from the panes, so it never covers your prompt, and it is gone when there is no news.
 
-When another window has the keyboard, the same news comes as a desktop notification. Click it and Pulse comes forward with the right pane open. Questions stay up until you come back, and everything goes away once you do. This needs `notify-send`.
+When another window has the keyboard, the same news comes as a desktop notification. Click it and Pulse comes forward with the right pane open. Questions stay up until you come back, and everything goes away once you do. On Linux this needs `notify-send`. On macOS it uses system notifications when run from `Pulse.app`.
 
 ### Telling Pulse something
 
@@ -214,7 +214,7 @@ A new size takes effect the next time it shows. An open settings panel is still 
 
 **The key.** `install.sh` asks KDE Plasma for `F12` and starts the drop-down hidden at login (`--no-autostart` leaves that out). If `F12` already belongs to another program, Pulse does not take it: free it in System Settings under Keyboard, Shortcuts and run `install.sh` again, or add the command `~/.local/bin/pulse toggle` there with a key of your choice. On other desktops, bind that command yourself.
 
-It needs Wayland with the layer-shell protocol, which KDE Plasma, Sway and Hyprland have and GNOME does not. Without it Pulse says so and opens nothing.
+On Linux, it needs Wayland with the layer-shell protocol, which KDE Plasma, Sway and Hyprland have and GNOME does not. Without it Pulse says so and opens nothing. On macOS (beta), it uses a floating panel with a global shortcut (default ``Ctrl+` ``, configured with `[drop_down] hotkey`) and optional login start managed through `pulse --autostart on|off|status` or the settings panel.
 
 ## Narrowing a pane
 

@@ -10,6 +10,8 @@
     <string>pulse</string>
     <key>CFBundleIdentifier</key>
     <string>io.github.dethrandir.pulse</string>
+    <key>CFBundleIconFile</key>
+    <string>Pulse</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
