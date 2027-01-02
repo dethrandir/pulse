@@ -1,0 +1,195 @@
+/// Anti-aliased Pulse tray icon rasterizer matching `assets/pulse.svg`.
+/// Produces ARGB32 network-byte-order pixmaps for StatusNotifierItem `IconPixmap`
+/// so the icon works from both installed packages and clone builds without icon-theme lookup.
+namespace pulse.tray_icon
+
+pub struct Pixmap {
+    pub w: i32
+    pub h: i32
+    /// Big-endian ARGB32 pixels (`w * h * 4` bytes), per StatusNotifierItem spec.
+    pub argb: Vec<u8>
+}
+
+pub struct IconSet {
+    pub p16: Pixmap
+    pub p22: Pixmap
+    pub p32: Pixmap
+}
+
+priv struct Seg { x1: f32, y1: f32, x2: f32, y2: f32 }
+
+/// The Pulse ECG waveform from `assets/pulse.svg` (`M6 35 H19 L26 14 L36 50 L43 35 H58`).
+const WAVE: [Seg; 6] = [
+    Seg { x1: 6.0, y1: 35.0, x2: 19.0, y2: 35.0 },
+    Seg { x1: 19.0, y1: 35.0, x2: 26.0, y2: 14.0 },
+    Seg { x1: 26.0, y1: 14.0, x2: 36.0, y2: 50.0 },
+    Seg { x1: 36.0, y1: 50.0, x2: 43.0, y2: 35.0 },
+    Seg { x1: 43.0, y1: 35.0, x2: 58.0, y2: 35.0 },
+    Seg { x1: 58.0, y1: 35.0, x2: 58.0, y2: 35.0 },
+]
+
+/// Signed distance to an axis-aligned rounded rectangle centered at `(cx, cy)`.
+priv fn sd_round_rect(px: f32, py: f32, cx: f32, cy: f32, hw: f32, hh: f32, r: f32) -> f32 {
+    let dx = std.f32.abs(px - cx) - (hw - r)
+    let dy = std.f32.abs(py - cy) - (hh - r)
+    let ox = std.num.max(dx, 0.0)
+    let oy = std.num.max(dy, 0.0)
+    std.f32.sqrt(ox * ox + oy * oy) + std.num.min(std.num.max(dx, dy), 0.0) - r
+}
+
+priv fn dist_seg(px: f32, py: f32, s: Seg) -> f32 {
+    let vx = s.x2 - s.x1
+    let vy = s.y2 - s.y1
+    let len2 = vx * vx + vy * vy
+    if len2 <= 0.0001 {
+        let dx = px - s.x1
+        let dy = py - s.y1
+        return std.f32.sqrt(dx * dx + dy * dy)
+    }
+    let t = std.num.clamp(((px - s.x1) * vx + (py - s.y1) * vy) / len2, 0.0, 1.0)
+    let dx = px - (s.x1 + vx * t)
+    let dy = py - (s.y1 + vy * t)
+    std.f32.sqrt(dx * dx + dy * dy)
+}
+
+priv fn dist_wave(px: f32, py: f32) -> f32 {
+    let best = 1000.0f32
+    for s in WAVE {
+        let d = dist_seg(px, py, s)
+        if d < best { best = d }
+    }
+    best
+}
+
+priv fn clamp_u8(v: f32) -> u8 {
+    if v <= 0.0 { 0u8 } else if v >= 255.0 { 255u8 } else { (v + 0.5).to_u8() }
+}
+
+/// Blends straight RGB source over premultiplied RGBA accumulator.
+priv fn over(src_r: f32, src_g: f32, src_b: f32, src_a: f32, mut dst_r: f32, mut dst_g: f32, mut dst_b: f32, mut dst_a: f32) {
+    let inv = 1.0 - src_a
+    dst_r = src_r * src_a + dst_r * inv
+    dst_g = src_g * src_a + dst_g * inv
+    dst_b = src_b * src_a + dst_b * inv
+    dst_a = src_a + dst_a * inv
+}
+
+/// Renders one square icon at `size x size` pixels (16, 22, or 32 recommended).
+pub fn render(size: i32, paused: bool) -> Pixmap {
+    let n = size.to_u64()
+    let argb: Vec<u8> = []
+    let inv_size = 64.0 / size.to_f32()
+    // Slightly thicker stroke at 16 px keeps the peak crisp.
+    let stroke_r: f32 = if size <= 16 { 4.1 } else if size <= 22 { 3.7 } else { 3.4 }
+    let rim_w: f32 = if size <= 16 { 2.8 } else { 2.4 }
+    let sub: i32 = 4
+    let sub_f = sub.to_f32()
+    let inv_samples = 1.0 / (sub_f * sub_f)
+
+    // Colors: crisp dark tile with subtle light-grey rim for visibility on both light and dark panels.
+    let (bg_r, bg_g, bg_b) = (13.0f32, 13.0f32, 16.0f32)
+    let (rim_r, rim_g, rim_b) = if paused { (92.0f32, 92.0f32, 100.0f32) } else { (112.0f32, 112.0f32, 122.0f32) }
+    let (wv_r, wv_g, wv_b) = if paused { (142.0f32, 142.0f32, 152.0f32) } else { (236.0f32, 29.0f32, 53.0f32) }
+
+    for py in 0..n {
+        for px in 0..n {
+            let acc_r = 0.0f32
+            let acc_g = 0.0f32
+            let acc_b = 0.0f32
+            let acc_a = 0.0f32
+            for sy in 0..sub {
+                for sx in 0..sub {
+                    let x = (px.to_f32() + (sx.to_f32() + 0.5) / sub_f) * inv_size
+                    let y = (py.to_f32() + (sy.to_f32() + 0.5) / sub_f) * inv_size
+                    let (sr, sg, sb, sa) = (0.0f32, 0.0f32, 0.0f32, 0.0f32)
+
+                    let d_box = sd_round_rect(x, y, 32.0, 32.0, 29.0, 29.0, 13.0)
+                    if d_box <= 0.0 {
+                        if d_box >= -rim_w {
+                            sr = rim_r; sg = rim_g; sb = rim_b; sa = 1.0
+                        } else {
+                            sr = bg_r; sg = bg_g; sb = bg_b; sa = 1.0
+                        }
+                        if dist_wave(x, y) <= stroke_r {
+                            sr = wv_r; sg = wv_g; sb = wv_b; sa = 1.0
+                        }
+                    }
+
+                    // Subtle pause badge in bottom-right corner when paused.
+                    if paused {
+                        let d_badge = sd_round_rect(x, y, 49.0, 49.0, 13.0, 13.0, 5.5)
+                        if d_badge <= 0.0 {
+                            if d_badge >= -2.2 {
+                                sr = 120.0; sg = 120.0; sb = 130.0; sa = 1.0
+                            } else {
+                                sr = 13.0; sg = 13.0; sb = 16.0; sa = 1.0
+                            }
+                            let left_bar = sd_round_rect(x, y, 45.2, 49.0, 2.2, 6.2, 1.0)
+                            let right_bar = sd_round_rect(x, y, 52.8, 49.0, 2.2, 6.2, 1.0)
+                            if left_bar <= 0.0 || right_bar <= 0.0 {
+                                sr = 238.0; sg = 238.0; sb = 242.0; sa = 1.0
+                            }
+                        }
+                    }
+
+                    acc_r += sr * sa
+                    acc_g += sg * sa
+                    acc_b += sb * sa
+                    acc_a += sa
+                }
+            }
+            let a = acc_a * inv_samples
+            if a <= 0.0001 {
+                argb.push(0)
+                argb.push(0)
+                argb.push(0)
+                argb.push(0)
+            } else {
+                // Convert back to straight ARGB32 (standard SNI IconPixmap convention across Qt/Plasma).
+                let r = acc_r / acc_a
+                let g = acc_g / acc_a
+                let b = acc_b / acc_a
+                argb.push(clamp_u8(a * 255.0))
+                argb.push(clamp_u8(r))
+                argb.push(clamp_u8(g))
+                argb.push(clamp_u8(b))
+            }
+        }
+    }
+    Pixmap { w: size, h: size, argb }
+}
+
+pub fn render_set(paused: bool) -> IconSet {
+    IconSet {
+        p16: render(16, paused),
+        p22: render(22, paused),
+        p32: render(32, paused),
+    }
+}
+
+test "tray icons have valid ARGB dimensions and distinguish normal from paused" {
+    for sz in [16i32, 22, 32] {
+        let normal = render(sz, false)
+        let paused = render(sz, true)
+        let expect_len = (sz * sz * 4).to_u64()
+        assert normal.w == sz && normal.h == sz && normal.argb.len() == expect_len
+        assert paused.w == sz && paused.h == sz && paused.argb.len() == expect_len
+        // Rounded corner pixel is transparent.
+        assert normal.argb[0] == 0
+        // Center area contains opaque pixels.
+        let mid = ((sz / 2) * sz + (sz / 2)) * 4
+        assert normal.argb[mid.to_u64()] == 255
+        // Normal icon has bright red pixels; paused icon differs clearly.
+        let red_pixels = 0u64
+        let diffs = 0u64
+        for i in 0..(sz * sz).to_u64() {
+            let k = i * 4
+            if normal.argb[k + 1] > 180 && normal.argb[k + 2] < 80 { red_pixels += 1 }
+            if normal.argb[k] != paused.argb[k] || normal.argb[k + 1] != paused.argb[k + 1] || normal.argb[k + 2] != paused.argb[k + 2] {
+                diffs += 1
+            }
+        }
+        assert red_pixels >= 8
+        assert diffs >= red_pixels
+    }
+}
