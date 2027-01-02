@@ -584,6 +584,7 @@ priv fn to_pane(ev: ui.engine.HostEvent, mut p: pulse.pane.Pane, sh: ui.Window, 
     needs { ui.WindowHost }
 {
     if p.state.has_pending_snapshot() { p.state.flush_snapshot() }
+    if pulse.host.native_frame() && ev.kind == ui.engine.EV_KEY_UP && ui.terminal.mods_from_host(ev.mods).super_key { return }
     if ev.kind == ui.engine.EV_KEY || (pulse.host.native_frame() && ev.kind == ui.engine.EV_TEXT) {
         let mods = ui.terminal.mods_from_host(ev.mods)
         if pulse.host.native_frame() && mods.super_key {
