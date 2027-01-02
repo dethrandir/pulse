@@ -1,0 +1,162 @@
+name: Linux
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            blood_arch: linux-x86_64
+            runner: ubuntu-22.04
+          - arch: aarch64
+            blood_arch: linux-arm64
+            runner: ubuntu-22.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang-18 lld-18 patchelf unzip curl ca-certificates git binutils \
+            libwayland-dev wayland-protocols libxkbcommon-dev \
+            libcairo2-dev libxcb1-dev libxcb-randr0-dev \
+            libharfbuzz-dev libfontconfig1-dev libfreetype-dev libdbus-1-dev
+      - name: Install Blood 0.0.28 and wgpu-native v29.0.1.1
+        env:
+          WGPU_INSTALL_SYSTEM: "1"
+        run: |
+          bash tools/linux/install-blood.sh "${{ matrix.blood_arch }}"
+          bash tools/linux/install-wgpu.sh "${{ matrix.arch }}"
+      - name: Check, test, and build release binary
+        env:
+          PULSE_CLANG: clang-18
+        run: |
+          export BLOOD_CC="$PWD/tools/linux/cc-wrapper.sh"
+          blood check
+          blood test
+          blood build --release -o "$RUNNER_TEMP/pulse-release"
+      - name: Package
+        run: |
+          mkdir -p artifacts/package
+          bash tools/linux/package.sh "$RUNNER_TEMP/pulse-release" "$WGPU_DIR" artifacts/package "${{ matrix.arch }}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pulse-linux-${{ matrix.arch }}
+          path: |
+            artifacts/package/pulse-linux-${{ matrix.arch }}.tar.gz
+            artifacts/package/pulse-linux-${{ matrix.arch }}.tar.gz.sha256
+
+  container-test:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: ubuntu-22.04
+            image: ubuntu:22.04
+            runner: ubuntu-24.04
+            arch: x86_64
+            family: debian
+          - name: ubuntu-24.04
+            image: ubuntu:24.04
+            runner: ubuntu-24.04
+            arch: x86_64
+            family: debian
+          - name: debian-12
+            image: debian:12
+            runner: ubuntu-24.04
+            arch: x86_64
+            family: debian
+          - name: debian-13
+            image: debian:13
+            runner: ubuntu-24.04
+            arch: x86_64
+            family: debian
+          - name: fedora
+            image: fedora:43
+            runner: ubuntu-24.04
+            arch: x86_64
+            family: fedora
+          - name: arch
+            image: archlinux:latest
+            runner: ubuntu-24.04
+            arch: x86_64
+            family: arch
+          - name: ubuntu-24.04-arm64
+            image: ubuntu:24.04
+            runner: ubuntu-24.04-arm
+            arch: aarch64
+            family: debian
+    runs-on: ${{ matrix.runner }}
+    container:
+      image: ${{ matrix.image }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: pulse-linux-${{ matrix.arch }}
+          path: dist
+      - name: Install minimal tools (no GUI libs) and verify missing-library check
+        run: |
+          case "${{ matrix.family }}" in
+            debian)
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update
+              apt-get install -y --no-install-recommends curl ca-certificates python3 tar gzip coreutils findutils gawk sed grep
+              ;;
+            fedora)
+              dnf install -y --setopt=install_weak_deps=False curl-minimal ca-certificates python3 tar gzip coreutils findutils gawk sed grep which
+              ;;
+            arch)
+              pacman -Syu --noconfirm --needed curl ca-certificates python tar gzip coreutils findutils gawk sed grep which
+              ;;
+          esac
+          mkdir -p artifacts
+          bash tools/linux/test-package.sh dist artifacts --missing-libs-only
+      - name: Install runtime libraries, wget, and headless weston
+        run: |
+          case "${{ matrix.family }}" in
+            debian)
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get install -y --no-install-recommends \
+                wget libwayland-client0 libxkbcommon0 libcairo2 libxcb1 libxcb-randr0 \
+                libharfbuzz0b libfontconfig1 libfreetype6 libvulkan1 mesa-vulkan-drivers \
+                fonts-dejavu-core weston
+              ;;
+            fedora)
+              dnf install -y --setopt=install_weak_deps=False \
+                wget2-wget libwayland-client libxkbcommon cairo libxcb harfbuzz fontconfig \
+                freetype vulkan-loader mesa-vulkan-drivers dejavu-sans-mono-fonts weston
+              ;;
+            arch)
+              pacman -S --noconfirm --needed \
+                wget wayland libxkbcommon cairo libxcb harfbuzz fontconfig freetype2 \
+                vulkan-icd-loader vulkan-swrast ttf-dejavu weston
+              ;;
+          esac
+      - name: Run full install, render, upgrade, and uninstall tests
+        run: bash tools/linux/test-package.sh dist artifacts
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: pulse-linux-test-${{ matrix.name }}
+          path: artifacts
