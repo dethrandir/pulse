@@ -371,7 +371,7 @@ env HOME="$clean_home" "$clean_home/.local/bin/pulse" toggle
 } > "$out/autostart-applications.log"
 cat "$out/autostart-applications.log" >> "$log"
 
-note "Upgrade over running copy: main window stays alive, helper stops, settings kept"
+note "Upgrade over running copy: main window and drop-down stay alive, settings kept"
 cp "$clean_home/.config/pulse-terminal/pulse.toml" "$work/settings.before"
 curl -fsSL "http://127.0.0.1:$port/install.sh" | env HOME="$clean_home" PATH="/usr/bin:/bin" \
     PULSE_RELEASE_API="http://127.0.0.1:$port/releases-good.json" \
@@ -379,15 +379,20 @@ curl -fsSL "http://127.0.0.1:$port/install.sh" | env HOME="$clean_home" PATH="/u
 cat "$work/upgrade.out" | tee -a "$log"
 kill -0 "$main_pid"
 echo "main window still running after upgrade: OK (pid=$main_pid)" | tee -a "$log"
-if kill -0 "$helper_pid" 2>/dev/null; then
-    echo "expected old drop-down helper (pid=$helper_pid) to stop on upgrade" >&2
-    exit 1
-fi
-echo "old helper ended on upgrade: OK (pid=$helper_pid)" | tee -a "$log"
+kill -0 "$helper_pid"
+echo "drop-down still running after upgrade: OK (pid=$helper_pid)" | tee -a "$log"
 cmp -s "$work/settings.before" "$clean_home/.config/pulse-terminal/pulse.toml"
 echo "settings preserved across upgrade: OK" | tee -a "$log"
 
-# Toggle again starts a fresh helper PID.
+# The running drop-down still answers, and a new one starts once it is gone.
+env HOME="$clean_home" "$clean_home/.local/bin/pulse" toggle
+sleep 0.5
+test "$(pgrep -f 'PulseDrop\.app/Contents/MacOS/pulse' | head -n 1)" = "$helper_pid"
+kill "$helper_pid"
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+    kill -0 "$helper_pid" 2>/dev/null || break
+    sleep 0.3
+done
 env HOME="$clean_home" "$clean_home/.local/bin/pulse" toggle
 sleep 0.5
 new_helper_pid=$(pgrep -f 'PulseDrop\.app/Contents/MacOS/pulse' | head -n 1 || true)
@@ -402,6 +407,10 @@ note "Uninstall twice and list remaining files"
 env HOME="$clean_home" /bin/bash "$root/install.sh" --uninstall | tee -a "$log"
 test ! -e /Applications/Pulse.app
 test ! -e "$clean_home/.local/bin/pulse"
+if pgrep -f 'PulseDrop\.app/Contents/MacOS/pulse' >/dev/null; then
+    echo "the drop-down is still running after uninstall" >&2
+    exit 1
+fi
 test -f "$clean_home/.config/pulse-terminal/pulse.toml"
 {
     echo "-- remaining under clean_home --"

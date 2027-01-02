@@ -192,10 +192,6 @@ mac_uninstall() {
         done
     fi
 
-    if [ "${#found_apps[@]}" -gt 0 ] || pgrep -f 'PulseDrop\.app/Contents/MacOS/pulse' >/dev/null 2>&1; then
-        mac_stop_helper
-    fi
-
     if [ "${#found_apps[@]}" -gt 0 ]; then
         for candidate in "${found_apps[@]}"; do
             rm -rf -- "$candidate"
@@ -232,9 +228,12 @@ mac_uninstall() {
 
     if [ "$removed_any" -eq 0 ]; then
         echo "Pulse is not installed."
-        return 0
+    else
+        echo "Your settings in $config/pulse-terminal are kept."
     fi
-    echo "Your settings in $config/pulse-terminal are kept."
+    # Last, because this script may be running in the drop-down and ends with it.
+    trap '' HUP
+    mac_stop_helper
 }
 
 mac_main() {
@@ -287,12 +286,17 @@ mac_main() {
     mac_work=$(mktemp -d "${TMPDIR:-/tmp}/pulse-install.XXXXXX")
     mac_stage=
     mac_backup=
+    mac_dest=$dest
     cleanup_mac() {
         if [ -n "${mac_work:-}" ]; then
             rm -rf -- "$mac_work"
         fi
         if [ -n "${mac_stage:-}" ] && [ -d "$mac_stage" ]; then
             rm -rf -- "$mac_stage"
+        fi
+        # Cut short between the two renames: the old version goes back.
+        if [ -n "${mac_backup:-}" ] && [ -d "$mac_backup" ] && [ ! -e "$mac_dest" ]; then
+            mv -- "$mac_backup" "$mac_dest"
         fi
     }
     trap cleanup_mac EXIT
@@ -345,10 +349,7 @@ EOF
         mac_backup="$apps/.Pulse.app.old.$$"
         rm -rf -- "$mac_backup"
         mv -- "$dest" "$mac_backup"
-        if ! mv -- "$new_app" "$dest"; then
-            mv -- "$mac_backup" "$dest" || true
-            die "could not replace $dest"
-        fi
+        mv -- "$new_app" "$dest" || die "could not replace $dest"
         rm -rf -- "$mac_backup"
     else
         mv -- "$new_app" "$dest"
@@ -358,17 +359,11 @@ EOF
 
     mac_write_launcher "$bin" "$dest/Contents/MacOS/pulse"
 
-    # End any running drop-down helper so the next toggle uses the new version.
-    # Open normal Pulse windows keep running untouched.
-    if [ "$upgrading" -eq 1 ]; then
-        mac_stop_helper
-    fi
-
     echo "installed $dest"
     echo "installed $bin"
 
     if [ "$upgrading" -eq 1 ]; then
-        echo "note: open Pulse windows keep the old version until you close them."
+        echo "note: open Pulse windows and the drop-down keep the old version until you close them or log in again."
     fi
 
     case :$PATH: in
@@ -401,7 +396,7 @@ linux_main() {
     if [ -n "$src" ]; then
         repo=$(cd -- "$(dirname -- "$src")" && pwd)
     fi
-    if [ "$mode" = install ] && [ -z "$binary" ] && { [ -z "$repo" ] || [ ! -f "$repo/package.blood" ] || [ ! -f "$repo/assets/pulse.svg" ]; }; then
+    if [ "$mode" = install ] && { [ -z "$repo" ] || [ ! -f "$repo/package.blood" ] || [ ! -f "$repo/assets/pulse.svg" ]; }; then
         die "there is no Linux package yet; clone https://github.com/dethrandir/pulse and run ./install.sh"
     fi
     # The XDG spec ignores a relative XDG_DATA_HOME.

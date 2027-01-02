@@ -68,7 +68,7 @@ Medians from one machine, in a hidden KWin session, with default settings. Launc
 
 ### macOS (beta)
 
-You need Apple Silicon (`arm64`) and macOS 15 or later; there is no Intel build. The macOS build is a beta and has not yet been tried on many Macs.
+You need Apple Silicon (`arm64`) and macOS 15 or later; there is no Intel build. The macOS build is a beta. So far it has only run on test machines, and until the first beta package is published the line below says that there is none yet.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/dethrandir/pulse/main/install.sh | bash
