@@ -24,7 +24,7 @@ export PULSE_MAC_SCENARIO="$root/tools/mac/window.scenario"
 mkdir -p "$HOME" "$(dirname "$PULSE_SCENARIO_CONFIG")"
 cd "$out"
 "$work/pulse-scenario" >window.log 2>&1
-for picture in hidden revealed plus-hover tabs tab-hover drag-probe hidden-again pinned panes settings fonts minimum no-border fullscreen restored; do
+for picture in hidden revealed plus-hover tabs tab-hover drag-probe hidden-again pinned panes settings fonts minimum no-border filled fullscreen restored; do
     test -s "$picture.png"
 done
 grep -Eq '^hidden.png .*hidden=1.*hidden=1.*hidden=1' window.log
@@ -32,6 +32,7 @@ grep -Eq '^revealed.png .*hidden=0.*hidden=0.*hidden=0' window.log
 grep -Eq '^hidden-again.png .*hidden=1.*hidden=1.*hidden=1' window.log
 grep -Eq '^pinned.png .*hidden=0.*hidden=0.*hidden=0' window.log
 grep -Eq '^minimum.png window=[^ ]+ 240x140 ' window.log
+awk '/^filled.png / {split($3, size, "x"); filled = size[1] >= 800 && size[2] >= 500} END {exit !filled}' window.log
 grep -Eq '^fullscreen.png .*fullscreen=1' window.log
 grep -Eq '^restored.png .*fullscreen=0' window.log
 

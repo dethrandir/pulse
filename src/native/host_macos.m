@@ -26,6 +26,24 @@ int32_t pulse_mac_private_dir(const char *path) {
 extern void *blood_mac_nswindow(uint64_t host);
 extern uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b);
 
+static void titlebar_double_click(NSWindow *window, NSString *action) {
+    if ([action isEqualToString:@"Minimize"]) {
+        [window miniaturize:nil];
+        return;
+    }
+    if ([action isEqualToString:@"Fill"]) {
+        // Use AppKit's Window > Move & Resize > Fill action when available.
+        SEL fill = NSSelectorFromString(@"_zoomFill:");
+        if ([window respondsToSelector:fill] && [NSApp sendAction:fill to:window from:nil]) {
+            return;
+        }
+    }
+    if (!action || [action isEqualToString:@"Maximize"] || [action isEqualToString:@"Zoom"] ||
+        [action isEqualToString:@"Fill"]) {
+        [window performZoom:nil];
+    }
+}
+
 #ifdef PULSE_MAC_SCENARIO
 #include "scenario_macos.inc"
 #endif
@@ -194,13 +212,7 @@ uint64_t pulse_mac_frame(uint64_t host, uint64_t op, uint64_t arg) {
             }
             if (event.clickCount == 2) {
                 NSString *action = [[NSUserDefaults standardUserDefaults] stringForKey:@"AppleActionOnDoubleClick"];
-                if ([action isEqualToString:@"Minimize"]) {
-                    [window miniaturize:nil];
-                } else if ([action isEqualToString:@"Fill"] && [window respondsToSelector:@selector(performZoom:)]) {
-                    [window performZoom:nil];
-                } else if (!action || [action isEqualToString:@"Maximize"] || [action isEqualToString:@"Zoom"]) {
-                    [window performZoom:nil];
-                }
+                titlebar_double_click(window, action);
             } else if ((NSEvent.pressedMouseButtons & 1) != 0) {
                 [window performWindowDragWithEvent:event];
             }

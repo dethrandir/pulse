@@ -24,6 +24,8 @@ static void scenario_step(uint64_t host, NSWindow *window, NSArray<NSString *> *
     } else if ([command isEqualToString:@"resize"] && fields.count == 3) {
         [window setContentSize:NSMakeSize(MAX(window.contentMinSize.width, fields[1].doubleValue),
                                          MAX(window.contentMinSize.height, fields[2].doubleValue))];
+    } else if ([command isEqualToString:@"titlebar-action"] && fields.count == 2) {
+        titlebar_double_click(window, fields[1]);
     } else if ([command isEqualToString:@"fullscreen"] && fields.count == 1) {
         [window toggleFullScreen:nil];
     } else if ([command isEqualToString:@"shot"] && fields.count == 2) {

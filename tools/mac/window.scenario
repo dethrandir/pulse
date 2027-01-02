@@ -61,6 +61,9 @@ shot minimum.png
 config true false
 wait 1000
 shot no-border.png
+titlebar-action Fill
+wait 600
+shot filled.png
 resize 840 520
 fullscreen
 wait 1600
