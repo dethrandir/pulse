@@ -57,6 +57,8 @@ for shell in zsh bash; do
             printf '[ -z "${__BLOOD_TERM_INTEGRATION:-}" ] && printf "%%s\\n" %s >> "$HOME/profile-order"\n' \
                 "$startup" > "$shell_home/.$startup"
         done
+        printf 'typeset PULSE_PROFILE_GLOBAL=kept\n' >> "$shell_home/.zprofile"
+        printf '[ "$PULSE_PROFILE_GLOBAL" = kept ] && printf "global typeset\\n" >> "$HOME/profile-order"\n' >> "$shell_home/.zlogin"
     else
         printf '[ -z "${__BLOOD_TERM_INTEGRATION:-}" ] && printf "bash_profile\\n" >> "$HOME/profile-order"\n' \
             > "$shell_home/.bash_profile"
@@ -71,7 +73,7 @@ for shell in zsh bash; do
     )
     cp "$shell_home/startup" "$shell_home/input-bytes" "$shell_home/profile-order" "$shell_out/"
     if [ "$shell" = zsh ]; then
-        printf '%s\n' zshenv zprofile zshrc zlogin | diff - "$shell_out/profile-order"
+        printf '%s\n' zshenv zprofile zshrc zlogin 'global typeset' | diff - "$shell_out/profile-order"
     else
         grep -Fx bash_profile "$shell_out/profile-order"
     fi
