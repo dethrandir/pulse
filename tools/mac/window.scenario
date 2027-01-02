@@ -36,6 +36,9 @@ shot panes.png
 event 7 8 44 0
 wait 600
 shot settings.png
+event 4 65536 10720 5952
+event 5 65536 10720 5952
+shot fonts.png
 event 7 0 27 0
 resize 80 50
 wait 400

@@ -17,7 +17,11 @@ int32_t pulse_mac_private_dir(const char *path) {
 #import <AppKit/AppKit.h>
 #import <CoreText/CoreText.h>
 #include <fcntl.h>
-#include <sys/event.h>
+#include <math.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 extern void *blood_mac_nswindow(uint64_t host);
 extern uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b);
@@ -64,65 +68,82 @@ uint64_t pulse_mac_fonts(uint8_t *buffer, uint64_t capacity) {
     }
 }
 
+@interface PulseVnodeWatch : NSObject
+@property(nonatomic) int fd;
+@property(nonatomic, strong) dispatch_source_t source;
+@end
+
+@implementation PulseVnodeWatch
+@end
+
+static NSMutableDictionary<NSString *, PulseVnodeWatch *> *watched_paths;
+static int watch_write_fd = -1;
+static NSEvent *bar_down;
+
 int32_t pulse_mac_watch_start(void) {
-    int fd = kqueue();
-    if (fd >= 0) {
-        fcntl(fd, F_SETFD, FD_CLOEXEC);
+    int fds[2];
+    if (pipe(fds) < 0) {
+        return -1;
     }
-    return fd;
+    for (int i = 0; i < 2; i++) {
+        if (fcntl(fds[i], F_SETFD, FD_CLOEXEC) < 0 || fcntl(fds[i], F_SETFL, O_NONBLOCK) < 0) {
+            close(fds[0]);
+            close(fds[1]);
+            return -1;
+        }
+    }
+    watched_paths = [NSMutableDictionary new];
+    watch_write_fd = fds[1];
+    return fds[0];
 }
 
-static int32_t watch_add(int32_t queue, const char *path) {
-    int fd = open(path, O_EVTONLY | O_CLOEXEC);
-    if (fd < 0) {
-        return -1;
-    }
-    struct stat info;
-    if (fstat(fd, &info) != 0) {
-        close(fd);
-        return -1;
-    }
-
-    // Reuse an existing vnode registration. Its pathname can change between editor saves.
-    static NSMutableDictionary<NSNumber *, NSString *> *paths;
-    if (!paths) {
-        paths = [NSMutableDictionary new];
-    }
-    NSString *name = [[NSFileManager defaultManager] stringWithFileSystemRepresentation:path length:strlen(path)];
-    for (NSNumber *key in paths.allKeys) {
-        if (![paths[key] isEqualToString:name]) {
-            continue;
-        }
-        struct stat old;
-        int previous = key.intValue;
-        if (fstat(previous, &old) == 0 && old.st_dev == info.st_dev && old.st_ino == info.st_ino) {
-            close(fd);
-            return 0;
-        }
-        close(previous);
-        [paths removeObjectForKey:key];
-    }
-    struct kevent change;
-    EV_SET(&change, fd, EVFILT_VNODE, EV_ADD | EV_CLEAR,
-           NOTE_WRITE | NOTE_EXTEND | NOTE_ATTRIB | NOTE_DELETE | NOTE_RENAME | NOTE_REVOKE, 0, NULL);
-    if (kevent(queue, &change, 1, NULL, 0, NULL) < 0) {
-        close(fd);
-        return -1;
-    }
-    paths[@(fd)] = name;
-    return 0;
-}
-
-int32_t pulse_mac_watch_add(int32_t queue, const char *path) {
+int32_t pulse_mac_watch_add(const char *path) {
     @autoreleasepool {
-        return watch_add(queue, path);
-    }
-}
+        int fd = open(path, O_EVTONLY | O_CLOEXEC);
+        if (fd < 0) {
+            return -1;
+        }
+        struct stat info;
+        if (fstat(fd, &info) != 0) {
+            close(fd);
+            return -1;
+        }
+        NSString *name = [[NSFileManager defaultManager] stringWithFileSystemRepresentation:path length:strlen(path)];
+        PulseVnodeWatch *existing = watched_paths[name];
+        if (existing) {
+            struct stat old;
+            if (fstat(existing.fd, &old) == 0 && old.st_dev == info.st_dev && old.st_ino == info.st_ino) {
+                close(fd);
+                return 0;
+            }
+        }
 
-int32_t pulse_mac_watch_drain(int32_t queue) {
-    struct kevent events[16];
-    const struct timespec immediate = {0, 0};
-    return kevent(queue, NULL, 0, events, 16, &immediate);
+        // Dispatch subscribes to kqueue vnode events. A pipe feeds the window's regular FD wake.
+        unsigned long mask = DISPATCH_VNODE_WRITE | DISPATCH_VNODE_EXTEND | DISPATCH_VNODE_ATTRIB |
+            DISPATCH_VNODE_DELETE | DISPATCH_VNODE_RENAME | DISPATCH_VNODE_REVOKE;
+        dispatch_source_t source = dispatch_source_create(DISPATCH_SOURCE_TYPE_VNODE,
+            (uintptr_t)fd, mask, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0));
+        if (!source) {
+            close(fd);
+            return -1;
+        }
+        int notify = watch_write_fd;
+        dispatch_source_set_event_handler(source, ^{
+            const char byte = 1;
+            // A full pipe already has a pending wake.
+            while (write(notify, &byte, 1) < 0 && errno == EINTR) {}
+        });
+        dispatch_source_set_cancel_handler(source, ^{ close(fd); });
+        if (existing) {
+            dispatch_source_cancel(existing.source);
+        }
+        PulseVnodeWatch *watch = [PulseVnodeWatch new];
+        watch.fd = fd;
+        watch.source = source;
+        watched_paths[name] = watch;
+        dispatch_activate(source);
+        return 0;
+    }
 }
 
 uint64_t pulse_mac_frame(uint64_t host, uint64_t op, uint64_t arg) {
@@ -137,6 +158,14 @@ uint64_t pulse_mac_frame(uint64_t host, uint64_t op, uint64_t arg) {
             window.titleVisibility = NSWindowTitleHidden;
             window.titlebarAppearsTransparent = YES;
             window.movableByWindowBackground = NO;
+            __weak NSWindow *target = window;
+            [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown
+                handler:^NSEvent *(NSEvent *event) {
+                    if (target && event.window == target) {
+                        bar_down = event;
+                    }
+                    return event;
+                }];
             [[NSNotificationCenter defaultCenter] addObserverForName:NSWindowDidChangeScreenNotification
                 object:window queue:nil usingBlock:^(NSNotification *note) {
                     blood_ui_post_event(host, 1, 0, 0, 0);
@@ -157,8 +186,9 @@ uint64_t pulse_mac_frame(uint64_t host, uint64_t op, uint64_t arg) {
             return fullscreen ? 0 : (uint64_t)ceil(right + 8);
         }
         case 9: {
-            NSEvent *event = NSApp.currentEvent;
-            if (fullscreen || event.window != window || event.type != NSEventTypeLeftMouseDown) {
+            NSEvent *event = bar_down;
+            bar_down = nil;
+            if (fullscreen || !event || event.window != window) {
                 return 0;
             }
             if (event.clickCount == 2) {
@@ -170,7 +200,7 @@ uint64_t pulse_mac_frame(uint64_t host, uint64_t op, uint64_t arg) {
                 } else if (!action || [action isEqualToString:@"Maximize"] || [action isEqualToString:@"Zoom"]) {
                     [window performZoom:nil];
                 }
-            } else {
+            } else if ((NSEvent.pressedMouseButtons & 1) != 0) {
                 [window performWindowDragWithEvent:event];
             }
             return 1;

@@ -4,8 +4,7 @@ namespace pulse.host
 
 extern service NotifySys {
     @target(os: "macos") fn mac_start() -> i32 = "pulse_mac_watch_start"
-    @target(os: "macos") fn mac_add(fd: i32, @ptr path: [u8]) -> i32 = "pulse_mac_watch_add"
-    @target(os: "macos") fn mac_drain(fd: i32) -> i32 = "pulse_mac_watch_drain"
+    @target(os: "macos") fn mac_add(@ptr path: [u8]) -> i32 = "pulse_mac_watch_add"
     @target(os: "linux") fn init(flags: i32) -> i32 = "inotify_init1"
     @target(os: "linux") fn add(fd: i32, @ptr path: [u8], mask: u32) -> i32 = "inotify_add_watch"
     fn read(fd: i32, mut into: [u8]) -> i64 = "read"
@@ -37,7 +36,7 @@ priv fn Eye.cover(e: Eye, path: str) needs { NotifySys } {
     let at = path.clone()
     while at.len() > 0 {
         let name = std.bytes.of_str("$at\0")
-        let added = if std.os.target() is .MacOs { NotifySys.mac_add(e.fd, name) } else { NotifySys.add(e.fd, name, MASK) }
+        let added = if std.os.target() is .MacOs { NotifySys.mac_add(name) } else { NotifySys.add(e.fd, name, MASK) }
         if added >= 0 { return }
         let cut = 0u64
         for i in 0..at.len() { if at.byte(i) == 47u8 { cut = i } }
@@ -53,7 +52,7 @@ pub fn Eye.restless(mut e: Eye, paths: [str], now: u64) -> bool needs { NotifySy
     let heard = false
     loop {
         let into = std.buf.slice_mut<u8>(mut buf, 0, 4096)
-        let got = if std.os.target() is .MacOs { NotifySys.mac_drain(e.fd).to_i64() } else { NotifySys.read(e.fd, mut into) }
+        let got = NotifySys.read(e.fd, mut into)
         if got <= 0 { break }
         heard = true
     }

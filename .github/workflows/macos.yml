@@ -35,7 +35,9 @@ jobs:
           test -s artifacts/pulse.png
         timeout-minutes: 2
       - name: Exercise the native Pulse window
-        run: bash tools/mac/test-window.sh "$RUNNER_TEMP/pulse" artifacts
+        run: |
+          blood build --release -o "$RUNNER_TEMP/pulse-release"
+          bash tools/mac/test-window.sh "$RUNNER_TEMP/pulse-release" artifacts
         timeout-minutes: 5
       - name: Probe native windows and bundles
         if: always()
