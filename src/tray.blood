@@ -1,0 +1,1023 @@
+/// Linux drop-down system tray icon (StatusNotifierItem + com.canonical.dbusmenu)
+/// and KDE Plasma `kglobalaccel` shortcut pause/release over `pulse.dbus`.
+///
+/// Design for the KDE shortcut trap:
+///   KDE grabs F12 via `~/.local/share/applications/pulse-toggle.desktop` (`X-KDE-Shortcuts=F12`,
+///   `Exec=pulse toggle`). Simply quitting the drop-down leaves F12 grabbed by KDE, so pressing F12
+///   restarts Pulse instead of reaching a game.
+///   On Plasma 6, `org.kde.KGlobalAccel.setInactive(actionId)` releases the grab in memory WITHOUT
+///   modifying `kglobalshortcutsrc`, and `setShortcutKeys(actionId, [], 2 /* SetPresent */)` restores
+///   it using the user's configured key verbatim.
+///   Therefore:
+///   - Pause calls `setInactive` (F12 passes straight through to games; shells keep running).
+///   - Unpause calls `setShortcutKeys(actionId, [], 2)`.
+///   - Quit calls `setInactive` (F12 passes through and does not restart Pulse).
+///   - Crash, kill, or power loss leaves `kglobalshortcutsrc` intact, so the key works again at the
+///     next login — including for `--no-autostart` installs.
+///   - Starting the drop-down via `pulse toggle` (or the app-menu action) restores the shortcut.
+namespace pulse.tray
+
+pub const WAKE: u32 = 0x5058
+
+const SNI_PATH: str = "/StatusNotifierItem"
+const SNI_IFACE: str = "org.kde.StatusNotifierItem"
+const MENU_PATH: str = "/MenuBar"
+const MENU_IFACE: str = "com.canonical.dbusmenu"
+const WATCHER_NAME: str = "org.kde.StatusNotifierWatcher"
+const WATCHER_PATH: str = "/StatusNotifierWatcher"
+const WATCHER_IFACE: str = "org.kde.StatusNotifierWatcher"
+const KGA_NAME: str = "org.kde.kglobalaccel"
+const KGA_PATH: str = "/kglobalaccel"
+const KGA_IFACE: str = "org.kde.KGlobalAccel"
+const KGA_DESKTOP: str = "pulse-toggle.desktop"
+const KGA_SET_PRESENT: u32 = 2u32
+const KGA_TIMEOUT_MS: i32 = 300
+
+const DBUS_NAME: str = "org.freedesktop.DBus"
+const DBUS_PATH: str = "/org/freedesktop/DBus"
+const DBUS_PROPS: str = "org.freedesktop.DBus.Properties"
+const DBUS_INTROSPECT: str = "org.freedesktop.DBus.Introspectable"
+const DBUS_PEER: str = "org.freedesktop.DBus.Peer"
+
+const MATCH_RULE: str = "type='signal',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='org.kde.StatusNotifierWatcher'"
+
+// Menu item IDs for com.canonical.dbusmenu.
+pub const ID_ROOT: i32 = 0
+pub const ID_SHOW: i32 = 1
+pub const ID_NEW_WINDOW: i32 = 2
+pub const ID_SETTINGS: i32 = 3
+pub const ID_SEP1: i32 = 4
+pub const ID_PAUSE: i32 = 5
+pub const ID_SEP2: i32 = 6
+pub const ID_QUIT: i32 = 7
+
+pub fn event_kind() -> u32 { WAKE }
+
+@derive(Copy, Eq, Show)
+pub enum Action {
+    None
+    Toggle
+    NewWindow
+    Settings
+    SetPaused(bool)
+    Quit
+}
+
+pub struct MenuState {
+    pub visible: bool = false
+    pub paused: bool = false
+    pub shortcut_key: str = ""
+    pub has_shortcut: bool = false
+    pub turkish: bool = false
+}
+
+pub fn show_label(visible: bool, turkish: bool) -> str {
+    if visible {
+        if turkish { "Gizle" } else { "Hide" }
+    } else {
+        if turkish { "Göster" } else { "Show" }
+    }
+}
+
+pub fn new_window_label(turkish: bool) -> str {
+    if turkish { "Yeni pencere" } else { "New window" }
+}
+
+pub fn settings_label(turkish: bool) -> str {
+    if turkish { "Ayarlar" } else { "Settings" }
+}
+
+pub fn pause_label(shortcut_key: str, turkish: bool) -> str {
+    let base = if turkish { "Kısayolu duraklat" } else { "Pause shortcut" }
+    if shortcut_key.len() > 0 { "$base ($shortcut_key)" } else { base }
+}
+
+pub fn quit_label(turkish: bool) -> str {
+    if turkish { "Çıkış" } else { "Quit" }
+}
+
+pub fn tooltip_subtitle(paused: bool, shortcut_key: str, turkish: bool) -> str {
+    if !paused { return "" }
+    if shortcut_key.len() > 0 {
+        if turkish { "Kısayol duraklatıldı ($shortcut_key)" } else { "Shortcut paused ($shortcut_key)" }
+    } else {
+        if turkish { "Kısayol duraklatıldı" } else { "Shortcut paused" }
+    }
+}
+
+pub fn action_for_item(id: i32, current_paused: bool, has_shortcut: bool) -> Action {
+    match id {
+        1 => .Toggle
+        2 => .NewWindow
+        3 => .Settings
+        5 => if has_shortcut { .SetPaused(!current_paused) } else { .None }
+        7 => .Quit
+        _ => .None
+    }
+}
+
+/// Converts a Qt `QKeySequence` integer from `org.kde.KGlobalAccel.shortcutKeys` into a label.
+/// Modifier bits match Qt::KeyboardModifier: Shift=0x02000000, Ctrl=0x04000000, Alt=0x08000000, Meta=0x10000000.
+pub fn qt_key_label(code: i32) -> str {
+    let raw = code.to_u32()
+    if raw == 0 { return "" }
+    let shift = (raw & 0x02000000u32) != 0
+    let ctrl = (raw & 0x04000000u32) != 0
+    let alt = (raw & 0x08000000u32) != 0
+    let meta = (raw & 0x10000000u32) != 0
+    let key = raw & 0x01ffffffu32
+    let name = qt_base_key(key)
+    if name.len() == 0 { return "" }
+    let out = ""
+    if meta { out = "${out}Meta+" }
+    if ctrl { out = "${out}Ctrl+" }
+    if alt { out = "${out}Alt+" }
+    if shift { out = "${out}Shift+" }
+    "$out$name"
+}
+
+priv fn qt_base_key(key: u32) -> str {
+    // Function keys F1..F35: Qt::Key_F1 = 0x01000030.
+    if key >= 0x01000030u32 && key <= 0x01000052u32 {
+        return "F${key - 0x01000030u32 + 1}"
+    }
+    // Printable ASCII letters/digits/symbols (uppercase in Qt).
+    if key >= 33 && key <= 126 {
+        return std.text.from_scalar(key)
+    }
+    match key {
+        0x20u32 => "Space"
+        0x01000000u32 => "Esc"
+        0x01000001u32 => "Tab"
+        0x01000003u32 => "Backspace"
+        0x01000004u32 => "Return"
+        0x01000005u32 => "Enter"
+        0x01000006u32 => "Insert"
+        0x01000007u32 => "Delete"
+        0x01000008u32 => "Pause"
+        0x01000009u32 => "Print"
+        0x01000010u32 => "Home"
+        0x01000011u32 => "End"
+        0x01000012u32 => "Left"
+        0x01000013u32 => "Up"
+        0x01000014u32 => "Right"
+        0x01000015u32 => "Down"
+        0x01000016u32 => "PgUp"
+        0x01000017u32 => "PgDown"
+        _ => ""
+    }
+}
+
+priv fn same_menu_state(a: MenuState, b: MenuState) -> bool {
+    a.visible == b.visible && a.paused == b.paused && a.shortcut_key == b.shortcut_key &&
+        a.has_shortcut == b.has_shortcut && a.turkish == b.turkish
+}
+
+// --- XML introspection documents -----------------------------------------------------------------
+
+const SNI_XML: str = r##"<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+"http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<node>
+  <interface name="org.kde.StatusNotifierItem">
+    <property name="Category" type="s" access="read"/>
+    <property name="Id" type="s" access="read"/>
+    <property name="Title" type="s" access="read"/>
+    <property name="Status" type="s" access="read"/>
+    <property name="IconName" type="s" access="read"/>
+    <property name="IconPixmap" type="a(iiay)" access="read"/>
+    <property name="AttentionIconName" type="s" access="read"/>
+    <property name="OverlayIconName" type="s" access="read"/>
+    <property name="ToolTip" type="(sa(iiay)ss)" access="read"/>
+    <property name="ItemIsMenu" type="b" access="read"/>
+    <property name="Menu" type="o" access="read"/>
+    <property name="WindowId" type="i" access="read"/>
+    <method name="Activate"><arg name="x" type="i" direction="in"/><arg name="y" type="i" direction="in"/></method>
+    <method name="SecondaryActivate"><arg name="x" type="i" direction="in"/><arg name="y" type="i" direction="in"/></method>
+    <method name="ContextMenu"><arg name="x" type="i" direction="in"/><arg name="y" type="i" direction="in"/></method>
+    <method name="Scroll"><arg name="delta" type="i" direction="in"/><arg name="orientation" type="s" direction="in"/></method>
+    <signal name="NewTitle"/>
+    <signal name="NewIcon"/>
+    <signal name="NewToolTip"/>
+    <signal name="NewStatus"><arg name="status" type="s"/></signal>
+  </interface>
+  <interface name="org.freedesktop.DBus.Properties">
+    <method name="Get"><arg name="interface_name" type="s" direction="in"/><arg name="property_name" type="s" direction="in"/><arg name="value" type="v" direction="out"/></method>
+    <method name="Set"><arg name="interface_name" type="s" direction="in"/><arg name="property_name" type="s" direction="in"/><arg name="value" type="v" direction="out"/></method>
+    <method name="GetAll"><arg name="interface_name" type="s" direction="in"/><arg name="values" type="a{sv}" direction="out"/></method>
+  </interface>
+  <interface name="org.freedesktop.DBus.Introspectable">
+    <method name="Introspect"><arg name="xml_data" type="s" direction="out"/></method>
+  </interface>
+  <interface name="org.freedesktop.DBus.Peer">
+    <method name="Ping"/>
+  </interface>
+</node>
+"##
+
+const MENU_XML: str = r##"<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+"http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<node>
+  <interface name="com.canonical.dbusmenu">
+    <property name="Version" type="u" access="read"/>
+    <property name="TextDirection" type="s" access="read"/>
+    <property name="Status" type="s" access="read"/>
+    <property name="IconThemePath" type="as" access="read"/>
+    <method name="GetLayout">
+      <arg name="parentId" type="i" direction="in"/>
+      <arg name="recursionDepth" type="i" direction="in"/>
+      <arg name="propertyNames" type="as" direction="in"/>
+      <arg name="revision" type="u" direction="out"/>
+      <arg name="layout" type="(ia{sv}av)" direction="out"/>
+    </method>
+    <method name="GetGroupProperties">
+      <arg name="ids" type="ai" direction="in"/>
+      <arg name="propertyNames" type="as" direction="in"/>
+      <arg name="properties" type="a(ia{sv})" direction="out"/>
+    </method>
+    <method name="GetProperty">
+      <arg name="id" type="i" direction="in"/>
+      <arg name="name" type="s" direction="in"/>
+      <arg name="value" type="v" direction="out"/>
+    </method>
+    <method name="Event">
+      <arg name="id" type="i" direction="in"/>
+      <arg name="eventId" type="s" direction="in"/>
+      <arg name="data" type="v" direction="in"/>
+      <arg name="timestamp" type="u" direction="in"/>
+    </method>
+    <method name="EventGroup">
+      <arg name="events" type="a(isvu)" direction="in"/>
+      <arg name="idErrors" type="ai" direction="out"/>
+    </method>
+    <method name="AboutToShow">
+      <arg name="id" type="i" direction="in"/>
+      <arg name="needUpdate" type="b" direction="out"/>
+    </method>
+    <method name="AboutToShowGroup">
+      <arg name="ids" type="ai" direction="in"/>
+      <arg name="updatesNeeded" type="ai" direction="out"/>
+      <arg name="idErrors" type="ai" direction="out"/>
+    </method>
+    <signal name="LayoutUpdated">
+      <arg name="revision" type="u"/>
+      <arg name="parent" type="i"/>
+    </signal>
+  </interface>
+  <interface name="org.freedesktop.DBus.Properties">
+    <method name="Get"><arg name="interface_name" type="s" direction="in"/><arg name="property_name" type="s" direction="in"/><arg name="value" type="v" direction="out"/></method>
+    <method name="GetAll"><arg name="interface_name" type="s" direction="in"/><arg name="values" type="a{sv}" direction="out"/></method>
+  </interface>
+  <interface name="org.freedesktop.DBus.Introspectable">
+    <method name="Introspect"><arg name="xml_data" type="s" direction="out"/></method>
+  </interface>
+  <interface name="org.freedesktop.DBus.Peer">
+    <method name="Ping"/>
+  </interface>
+</node>
+"##
+
+// --- Property & dbusmenu payload builders --------------------------------------------------------
+
+priv fn write_pixmap(mut w: pulse.dbus.Writer, p: pulse.tray_icon.Pixmap) {
+    w.struct_start()
+    w.i32(p.w)
+    w.i32(p.h)
+    w.byte_array(p.argb.view_of())
+}
+
+priv fn write_icon_pixmaps(mut w: pulse.dbus.Writer, set: pulse.tray_icon.IconSet) {
+    let at = w.begin_array(8)
+    write_pixmap(mut w, set.p16)
+    write_pixmap(mut w, set.p22)
+    write_pixmap(mut w, set.p32)
+    w.end_array_aligned(at, 8)
+}
+
+priv fn write_tooltip(mut w: pulse.dbus.Writer, st: MenuState) {
+    w.struct_start()
+    w.str("") // icon name
+    let icons = w.begin_array(8)
+    w.end_array_aligned(icons, 8)
+    w.str("Pulse")
+    w.str(tooltip_subtitle(st.paused, st.shortcut_key, st.turkish))
+}
+
+priv fn write_dict_str(mut w: pulse.dbus.Writer, key: str, val: str) {
+    w.struct_start()
+    w.str(key)
+    w.variant_str(val)
+}
+
+priv fn write_dict_obj(mut w: pulse.dbus.Writer, key: str, val: str) {
+    w.struct_start()
+    w.str(key)
+    w.variant_obj_path(val)
+}
+
+priv fn write_dict_bool(mut w: pulse.dbus.Writer, key: str, val: bool) {
+    w.struct_start()
+    w.str(key)
+    w.variant_bool(val)
+}
+
+priv fn write_dict_i32(mut w: pulse.dbus.Writer, key: str, val: i32) {
+    w.struct_start()
+    w.str(key)
+    w.variant_i32(val)
+}
+
+priv fn write_dict_u32(mut w: pulse.dbus.Writer, key: str, val: u32) {
+    w.struct_start()
+    w.str(key)
+    w.variant_u32(val)
+}
+
+priv fn write_sni_prop_value(mut w: pulse.dbus.Writer, name: str, st: MenuState, icons: pulse.tray_icon.IconSet) -> bool {
+    match name {
+        "Category" => { w.variant_str("ApplicationStatus"); true }
+        "Id" => { w.variant_str("pulse-drop-down"); true }
+        "Title" => { w.variant_str("Pulse"); true }
+        "Status" => { w.variant_str("Active"); true }
+        "IconName" => { w.variant_str(""); true }
+        "AttentionIconName" => { w.variant_str(""); true }
+        "OverlayIconName" => { w.variant_str(""); true }
+        "IconThemePath" => { w.variant_str(""); true }
+        "IconPixmap" => { w.sig("a(iiay)"); write_icon_pixmaps(mut w, icons); true }
+        "ToolTip" => { w.sig("(sa(iiay)ss)"); write_tooltip(mut w, st); true }
+        "ItemIsMenu" => { w.variant_bool(false); true }
+        "Menu" => { w.variant_obj_path(MENU_PATH); true }
+        "WindowId" => { w.variant_i32(0); true }
+        _ => false
+    }
+}
+
+priv fn write_sni_all_props(mut w: pulse.dbus.Writer, st: MenuState, icons: pulse.tray_icon.IconSet) {
+    let at = w.begin_array(8)
+    for name in ["Category", "Id", "Title", "Status", "IconName", "AttentionIconName", "OverlayIconName", "IconPixmap", "ToolTip", "ItemIsMenu", "Menu", "WindowId"] {
+        w.struct_start()
+        w.str(name)
+        let _ = write_sni_prop_value(mut w, name, st, icons)
+    }
+    w.end_array_aligned(at, 8)
+}
+
+priv fn write_menu_prop_value(mut w: pulse.dbus.Writer, name: str) -> bool {
+    match name {
+        "Version" => { w.variant_u32(3u32); true }
+        "TextDirection" => { w.variant_str("ltr"); true }
+        "Status" => { w.variant_str("normal"); true }
+        "IconThemePath" => { w.variant_str_array([]); true }
+        _ => false
+    }
+}
+
+priv fn write_menu_item_props(mut w: pulse.dbus.Writer, id: i32, st: MenuState) {
+    let at = w.begin_array(8)
+    match id {
+        0 => {
+            write_dict_str(mut w, "children-display", "submenu")
+        }
+        1 => {
+            write_dict_str(mut w, "label", show_label(st.visible, st.turkish))
+            write_dict_bool(mut w, "enabled", true)
+            write_dict_bool(mut w, "visible", true)
+        }
+        2 => {
+            write_dict_str(mut w, "label", new_window_label(st.turkish))
+            write_dict_bool(mut w, "enabled", true)
+            write_dict_bool(mut w, "visible", true)
+        }
+        3 => {
+            write_dict_str(mut w, "label", settings_label(st.turkish))
+            write_dict_bool(mut w, "enabled", true)
+            write_dict_bool(mut w, "visible", true)
+        }
+        4 | 6 => {
+            write_dict_str(mut w, "type", "separator")
+            write_dict_bool(mut w, "visible", true)
+        }
+        5 => {
+            write_dict_str(mut w, "label", pause_label(st.shortcut_key, st.turkish))
+            write_dict_str(mut w, "toggle-type", "checkmark")
+            write_dict_i32(mut w, "toggle-state", if st.paused { 1 } else { 0 })
+            write_dict_bool(mut w, "enabled", st.has_shortcut)
+            write_dict_bool(mut w, "visible", true)
+        }
+        7 => {
+            write_dict_str(mut w, "label", quit_label(st.turkish))
+            write_dict_bool(mut w, "enabled", true)
+            write_dict_bool(mut w, "visible", true)
+        }
+        _ => {}
+    }
+    w.end_array_aligned(at, 8)
+}
+
+priv fn write_menu_node(mut w: pulse.dbus.Writer, id: i32, st: MenuState, include_children: bool) {
+    w.struct_start()
+    w.i32(id)
+    write_menu_item_props(mut w, id, st)
+    let kids = w.begin_array(1)
+    if include_children && id == ID_ROOT {
+        for child_id in [ID_SHOW, ID_NEW_WINDOW, ID_SETTINGS, ID_SEP1, ID_PAUSE, ID_SEP2, ID_QUIT] {
+            w.sig("(ia{sv}av)")
+            write_menu_node(mut w, child_id, st, false)
+        }
+    }
+    w.end_array(kids)
+}
+
+pub fn encode_get_layout(revision: u32, parent_id: i32, depth: i32, st: MenuState) -> Vec<u8> {
+    let w = pulse.dbus.writer()
+    w.u32(revision)
+    let include_children = parent_id == ID_ROOT && depth != 0
+    write_menu_node(mut w, parent_id, st, include_children)
+    w.buf
+}
+
+// --- Runtime Tray controller ---------------------------------------------------------------------
+
+pub struct Tray {
+    conn: Vec<pulse.dbus.Conn> = []
+    /// We only try to connect once per enable cycle so missing D-Bus never retries in a loop.
+    tried: bool = false
+    enabled: bool = false
+    bus_name: str = ""
+    registered: bool = false
+    revision: u32 = 1
+    state: MenuState = MenuState {}
+    icon_normal: pulse.tray_icon.IconSet
+    icon_paused: pulse.tray_icon.IconSet
+    /// KDE kglobalaccel action ID for `pulse-toggle.desktop` (4 strings when discovered).
+    kga_action: Vec<str> = []
+    kga_present: bool = false
+    /// Unsolicited messages buffered during synchronous kglobalaccel calls.
+    pending: Vec<pulse.dbus.Msg> = []
+}
+
+pub fn new(turkish: bool) -> Tray {
+    Tray {
+        state: MenuState { turkish },
+        icon_normal: pulse.tray_icon.render_set(false),
+        icon_paused: pulse.tray_icon.render_set(true),
+    }
+}
+
+pub fn Tray.active(t: Tray) -> bool { t.conn.len() > 0 && !t.conn[0].dead }
+
+pub fn Tray.is_paused(t: Tray) -> bool { t.state.paused }
+
+pub fn Tray.shortcut_key(t: Tray) -> str { t.state.shortcut_key.clone() }
+
+priv fn Tray.icons(t: Tray) -> pulse.tray_icon.IconSet {
+    if t.state.paused { t.icon_paused.clone() } else { t.icon_normal.clone() }
+}
+
+priv fn Tray.disconnect(mut t: Tray) needs { ui.WindowHost, std.os.Libc } {
+    t.registered = false
+    t.bus_name = ""
+    t.kga_action = []
+    t.kga_present = false
+    t.pending = []
+    while t.conn.len() > 0 {
+        if move t.conn.try_remove(0) is .Some(c) {
+            pulse.dbus.close(move c)
+        }
+    }
+}
+
+/// Ensures D-Bus connection exists (one-shot per session unless re-enabled).
+/// Used for both the tray icon and kglobalaccel shortcut control on Quit.
+priv fn Tray.ensure_connected(mut t: Tray, mut sh: ui.Window) -> bool
+    needs { ui.WindowHost, std.os.Libc, std.sys.Env, pulse.host.RuntimeSys, pulse.api.SelfSys }
+{
+    if t.active() { return true }
+    if t.conn.len() > 0 { t.disconnect() }
+    if t.tried { return false }
+    t.tried = true
+    if std.os.target() is .MacOs { return false }
+    let addr = std.sys.Env.var("DBUS_SESSION_BUS_ADDRESS") ?? ""
+    if addr.len() == 0 { return false }
+    let uid = pulse.host.RuntimeSys.uid()
+    let .Some(c) = pulse.dbus.connect(addr, uid, WAKE, mut sh) else { return false }
+    t.conn.push(move c)
+    t.discover_kga()
+    true
+}
+
+/// Starts the tray icon (and restores the KDE shortcut after a previous Quit).
+pub fn Tray.start(mut t: Tray, want_tray: bool, visible: bool, mut sh: ui.Window)
+    needs { ui.WindowHost, std.os.Libc, std.sys.Env, pulse.host.RuntimeSys, pulse.api.SelfSys }
+{
+    t.state.visible = visible
+    t.enabled = want_tray
+    if std.os.target() is .MacOs { return }
+    if !t.ensure_connected(mut sh) { return }
+    // A fresh drop-down started via `pulse toggle` or app-menu action restores a shortcut
+    // that a previous Quit left inactive, without touching kglobalshortcutsrc.
+    t.restore_kga_if_bound()
+    if want_tray { t.claim_sni() }
+    else if !t.kga_present { t.disconnect() }
+}
+
+/// Applies `[drop_down] tray` live. Turning the tray off unpauses the shortcut so the user
+/// is never left with a paused key and no tray icon to unpause it.
+pub fn Tray.set_enabled(mut t: Tray, want_tray: bool, mut sh: ui.Window)
+    needs { ui.WindowHost, std.os.Libc, std.sys.Env, pulse.host.RuntimeSys, pulse.api.SelfSys }
+{
+    if std.os.target() is .MacOs { return }
+    if want_tray == t.enabled { return }
+    t.enabled = want_tray
+    if want_tray {
+        t.tried = false
+        if t.ensure_connected(mut sh) { t.claim_sni() }
+    } else {
+        if t.state.paused { t.set_paused(false) }
+        t.release_sni()
+    }
+}
+
+priv fn Tray.claim_sni(mut t: Tray) needs { ui.WindowHost, std.os.Libc, pulse.api.SelfSys } {
+    if !t.active() || t.bus_name.len() > 0 { return }
+    let pid = pulse.api.SelfSys.getpid()
+    let name = "org.kde.StatusNotifierItem-$pid-1"
+    // Subscribe to watcher restarts (NameOwnerChanged) so plasmashell/bar restarts re-register.
+    let mw = pulse.dbus.writer()
+    mw.str(MATCH_RULE)
+    let _ = t.conn[0].call_sync_with_pending(DBUS_NAME, DBUS_PATH, DBUS_NAME, "AddMatch", "s", mw.buf.view_of(), KGA_TIMEOUT_MS, mut t.pending)
+
+    // Request well-known StatusNotifierItem name (best effort; unique name also works).
+    let rw = pulse.dbus.writer()
+    rw.str(name)
+    rw.u32(4u32) // DBUS_NAME_FLAG_DO_NOT_QUEUE
+    let reply = t.conn[0].call_sync_with_pending(DBUS_NAME, DBUS_PATH, DBUS_NAME, "RequestName", "su", rw.buf.view_of(), KGA_TIMEOUT_MS, mut t.pending)
+    let claimed = false
+    if reply is .Some(m) && m.msg_type == pulse.dbus.MSG_METHOD_RETURN {
+        let br = m.body_reader()
+        if br.u32() == .Some(1u32) { claimed = true }
+    }
+    t.bus_name = if claimed { name } else { t.conn[0].unique_name.clone() }
+    t.register_with_watcher()
+}
+
+priv fn Tray.release_sni(mut t: Tray) needs { ui.WindowHost, std.os.Libc } {
+    if t.active() && t.bus_name.starts_with("org.kde.StatusNotifierItem-") {
+        let rw = pulse.dbus.writer()
+        rw.str(t.bus_name)
+        let _ = t.conn[0].call_sync_with_pending(DBUS_NAME, DBUS_PATH, DBUS_NAME, "ReleaseName", "s", rw.buf.view_of(), KGA_TIMEOUT_MS, mut t.pending)
+    }
+    t.bus_name = ""
+    t.registered = false
+}
+
+priv fn Tray.register_with_watcher(mut t: Tray) needs { ui.WindowHost, std.os.Libc } {
+    if !t.active() || !t.enabled || t.bus_name.len() == 0 { return }
+    let w = pulse.dbus.writer()
+    w.str(t.bus_name)
+    let serial = t.conn[0].take_serial()
+    // On Plasma, kded6 owns org.kde.StatusNotifierWatcher and expects either the bus name
+    // or object path; passing the bus name registers as `<name>/StatusNotifierItem`.
+    // If no StatusNotifierWatcher exists (GNOME/Sway without bar), ServiceUnknown is silently ignored.
+    t.conn[0].send(pulse.dbus.encode_method_call(serial, WATCHER_NAME, WATCHER_PATH, WATCHER_IFACE, "RegisterStatusNotifierItem", "s", w.buf.view_of()))
+    t.registered = true
+}
+
+/// Discovers `pulse-toggle.desktop`'s `_launch` action and its current user-configured key in kglobalacceld.
+priv fn Tray.discover_kga(mut t: Tray) needs { ui.WindowHost, std.os.Libc } {
+    t.kga_action = []
+    t.kga_present = false
+    t.state.has_shortcut = false
+    t.state.shortcut_key = ""
+    if !t.active() { return }
+    let w = pulse.dbus.writer()
+    w.str_array([KGA_DESKTOP, "", "", ""])
+    let .Some(reply) = t.conn[0].call_sync_with_pending(KGA_NAME, KGA_PATH, KGA_IFACE, "allActionsForComponent", "as", w.buf.view_of(), KGA_TIMEOUT_MS, mut t.pending) else { return }
+    if reply.msg_type != pulse.dbus.MSG_METHOD_RETURN || reply.sig != "aas" { return }
+    let br = reply.body_reader()
+    let .Some(outer_len_u32) = br.u32() else { return }
+    let outer_len = outer_len_u32.to_u64()
+    if outer_len > pulse.dbus.MAX_ARRAY || !br.align(4) || br.pos + outer_len > br.len() { return }
+    let end = br.pos + outer_len
+    let found: Vec<str> = []
+    while br.pos < end {
+        let .Some(act) = br.str_array() else { break }
+        if act.len() >= 2 && act[1] == "_launch" {
+            found = move act
+            break
+        }
+    }
+    if found.len() < 4 { return }
+    t.kga_action = move found
+    t.kga_present = true
+    t.refresh_kga_key()
+}
+
+/// Reads the user's current key binding for `pulse-toggle.desktop` without modifying it.
+priv fn Tray.refresh_kga_key(mut t: Tray) needs { ui.WindowHost, std.os.Libc } {
+    if !t.active() || !t.kga_present { return }
+    let w = pulse.dbus.writer()
+    w.str_array(t.kga_action.view_of())
+    let .Some(reply) = t.conn[0].call_sync_with_pending(KGA_NAME, KGA_PATH, KGA_IFACE, "shortcutKeys", "as", w.buf.view_of(), KGA_TIMEOUT_MS, mut t.pending) else { return }
+    if reply.msg_type != pulse.dbus.MSG_METHOD_RETURN || reply.sig != "a(ai)" { return }
+    let br = reply.body_reader()
+    let .Some(outer_len_u32) = br.u32() else { return }
+    let outer_len = outer_len_u32.to_u64()
+    if outer_len > pulse.dbus.MAX_ARRAY || !br.align(8) || br.pos + outer_len > br.len() { return }
+    let end = br.pos + outer_len
+    let label = ""
+    let has = false
+    while br.pos < end {
+        if !br.align(8) { break }
+        let .Some(seq) = br.i32_array() else { break }
+        if seq.len() > 0 && seq[0] != 0 {
+            has = true
+            let lbl = qt_key_label(seq[0])
+            if lbl.len() > 0 { label = lbl; break }
+        }
+    }
+    t.state.has_shortcut = has
+    t.state.shortcut_key = label
+}
+
+priv fn Tray.restore_kga_if_bound(mut t: Tray) needs { ui.WindowHost, std.os.Libc } {
+    if !t.active() || !t.kga_present || !t.state.has_shortcut { return }
+    let w = pulse.dbus.writer()
+    w.str_array(t.kga_action.view_of())
+    let empty = w.begin_array(8)
+    w.end_array_aligned(empty, 8)
+    w.u32(KGA_SET_PRESENT)
+    let _ = t.conn[0].call_sync_with_pending(KGA_NAME, KGA_PATH, KGA_IFACE, "setShortcutKeys", "asa(ai)u", w.buf.view_of(), KGA_TIMEOUT_MS, mut t.pending)
+}
+
+priv fn Tray.deactivate_kga(mut t: Tray) needs { ui.WindowHost, std.os.Libc } {
+    if !t.active() || !t.kga_present { return }
+    let w = pulse.dbus.writer()
+    w.str_array(t.kga_action.view_of())
+    let _ = t.conn[0].call_sync_with_pending(KGA_NAME, KGA_PATH, KGA_IFACE, "setInactive", "as", w.buf.view_of(), KGA_TIMEOUT_MS, mut t.pending)
+}
+
+/// Pauses or resumes the KDE global shortcut and updates the icon + menu.
+pub fn Tray.set_paused(mut t: Tray, paused: bool) needs { ui.WindowHost, std.os.Libc } {
+    if paused == t.state.paused { return }
+    if !t.kga_present || !t.state.has_shortcut { return }
+    if paused {
+        t.deactivate_kga()
+    } else {
+        t.restore_kga_if_bound()
+    }
+    t.state.paused = paused
+    t.emit_icon_and_tooltip()
+    t.emit_layout_updated()
+}
+
+/// Updates menu state when drop-down visibility changes.
+pub fn Tray.set_visible(mut t: Tray, visible: bool) needs { ui.WindowHost, std.os.Libc } {
+    if t.state.visible == visible { return }
+    t.state.visible = visible
+    t.emit_layout_updated()
+}
+
+priv fn Tray.emit_icon_and_tooltip(mut t: Tray) needs { ui.WindowHost, std.os.Libc } {
+    if !t.active() || !t.enabled { return }
+    let s1 = t.conn[0].take_serial()
+    t.conn[0].send(pulse.dbus.encode_signal(s1, SNI_PATH, SNI_IFACE, "NewIcon", "", []))
+    let s2 = t.conn[0].take_serial()
+    t.conn[0].send(pulse.dbus.encode_signal(s2, SNI_PATH, SNI_IFACE, "NewToolTip", "", []))
+}
+
+priv fn Tray.emit_layout_updated(mut t: Tray) needs { ui.WindowHost, std.os.Libc } {
+    t.revision += 1
+    if !t.active() || !t.enabled { return }
+    let w = pulse.dbus.writer()
+    w.u32(t.revision)
+    w.i32(ID_ROOT)
+    let serial = t.conn[0].take_serial()
+    t.conn[0].send(pulse.dbus.encode_signal(serial, MENU_PATH, MENU_IFACE, "LayoutUpdated", "ui", w.buf.view_of()))
+}
+
+priv fn Tray.reply_ok(mut t: Tray, m: pulse.dbus.Msg, sig: str, body: [u8]) needs { std.os.Libc } {
+    if m.flags & pulse.dbus.FLAG_NO_REPLY_EXPECTED != 0 { return }
+    let serial = t.conn[0].take_serial()
+    t.conn[0].send(pulse.dbus.encode_method_return(serial, m.sender, m.serial, sig, body))
+}
+
+priv fn Tray.reply_err(mut t: Tray, m: pulse.dbus.Msg, name: str, text: str) needs { std.os.Libc } {
+    if m.flags & pulse.dbus.FLAG_NO_REPLY_EXPECTED != 0 { return }
+    let serial = t.conn[0].take_serial()
+    t.conn[0].send(pulse.dbus.encode_error(serial, m.sender, m.serial, name, text))
+}
+
+/// Processes any incoming D-Bus messages without blocking and returns tray actions to run.
+pub fn Tray.hear(mut t: Tray) -> Vec<Action> needs { ui.WindowHost, std.os.Libc } {
+    let acts: Vec<Action> = []
+    if !t.active() { return acts }
+    let incoming: Vec<pulse.dbus.Msg> = []
+    for p in move std.mem.replace(mut t.pending, Vec.new<pulse.dbus.Msg>()) {
+        incoming.push(move p)
+    }
+    for m in move t.conn[0].pump() {
+        incoming.push(move m)
+    }
+    for m in move incoming {
+        let a = t.dispatch(m)
+        if a != .None { acts.push(a) }
+    }
+    if t.conn.len() > 0 && t.conn[0].dead { t.disconnect() }
+    acts
+}
+
+priv fn Tray.dispatch(mut t: Tray, m: pulse.dbus.Msg) -> Action needs { ui.WindowHost, std.os.Libc } {
+    if m.msg_type == pulse.dbus.MSG_SIGNAL {
+        if m.iface == DBUS_NAME && m.member == "NameOwnerChanged" && m.sig == "sss" {
+            let br = m.body_reader()
+            let .Some(name) = br.str() else { return .None }
+            let .Some(_old_owner) = br.str() else { return .None }
+            let .Some(new_owner) = br.str() else { return .None }
+            if name == WATCHER_NAME && new_owner.len() > 0 && t.enabled {
+                t.register_with_watcher()
+            }
+        }
+        return .None
+    }
+    if m.msg_type != pulse.dbus.MSG_METHOD_CALL { return .None }
+    if m.iface == DBUS_PEER && m.member == "Ping" {
+        t.reply_ok(m, "", [])
+        return .None
+    }
+    if m.iface == DBUS_INTROSPECT && m.member == "Introspect" {
+        let xml = if m.path == MENU_PATH { MENU_XML } else if m.path == SNI_PATH { SNI_XML } else {
+            t.reply_err(m, "org.freedesktop.DBus.Error.UnknownObject", "unknown object")
+            return .None
+        }
+        let w = pulse.dbus.writer()
+        w.str(xml)
+        t.reply_ok(m, "s", w.buf.view_of())
+        return .None
+    }
+    if m.path == SNI_PATH { return t.handle_sni(m) }
+    if m.path == MENU_PATH { return t.handle_menu(m) }
+    t.reply_err(m, "org.freedesktop.DBus.Error.UnknownObject", "unknown object")
+    .None
+}
+
+priv fn Tray.handle_sni(mut t: Tray, m: pulse.dbus.Msg) -> Action needs { std.os.Libc } {
+    if m.iface == DBUS_PROPS {
+        if m.member == "Get" && m.sig == "ss" {
+            let br = m.body_reader()
+            let .Some(iface) = br.str() else { t.reply_err(m, "org.freedesktop.DBus.Error.InvalidArgs", "bad args"); return .None }
+            let .Some(prop) = br.str() else { t.reply_err(m, "org.freedesktop.DBus.Error.InvalidArgs", "bad args"); return .None }
+            if iface != SNI_IFACE {
+                t.reply_err(m, "org.freedesktop.DBus.Error.UnknownInterface", "unknown interface")
+                return .None
+            }
+            let w = pulse.dbus.writer()
+            if write_sni_prop_value(mut w, prop, t.state, t.icons()) {
+                t.reply_ok(m, "v", w.buf.view_of())
+            } else {
+                t.reply_err(m, "org.freedesktop.DBus.Error.UnknownProperty", "unknown property")
+            }
+            return .None
+        }
+        if m.member == "GetAll" && m.sig == "s" {
+            let br = m.body_reader()
+            let .Some(iface) = br.str() else { t.reply_err(m, "org.freedesktop.DBus.Error.InvalidArgs", "bad args"); return .None }
+            let w = pulse.dbus.writer()
+            if iface == SNI_IFACE || iface.len() == 0 {
+                write_sni_all_props(mut w, t.state, t.icons())
+            } else {
+                let empty = w.begin_array(8)
+                w.end_array_aligned(empty, 8)
+            }
+            t.reply_ok(m, "a{sv}", w.buf.view_of())
+            return .None
+        }
+        t.reply_err(m, "org.freedesktop.DBus.Error.UnknownMethod", "unknown method")
+        return .None
+    }
+    if m.iface == SNI_IFACE {
+        if m.member == "Activate" {
+            t.reply_ok(m, "", [])
+            return .Toggle
+        }
+        if m.member == "SecondaryActivate" || m.member == "ContextMenu" || m.member == "Scroll" {
+            t.reply_ok(m, "", [])
+            return .None
+        }
+    }
+    t.reply_err(m, "org.freedesktop.DBus.Error.UnknownMethod", "unknown method")
+    .None
+}
+
+priv fn Tray.handle_menu(mut t: Tray, m: pulse.dbus.Msg) -> Action needs { ui.WindowHost, std.os.Libc } {
+    if m.iface == DBUS_PROPS {
+        if m.member == "Get" && m.sig == "ss" {
+            let br = m.body_reader()
+            let .Some(iface) = br.str() else { t.reply_err(m, "org.freedesktop.DBus.Error.InvalidArgs", "bad args"); return .None }
+            let .Some(prop) = br.str() else { t.reply_err(m, "org.freedesktop.DBus.Error.InvalidArgs", "bad args"); return .None }
+            if iface != MENU_IFACE {
+                t.reply_err(m, "org.freedesktop.DBus.Error.UnknownInterface", "unknown interface")
+                return .None
+            }
+            let w = pulse.dbus.writer()
+            if write_menu_prop_value(mut w, prop) {
+                t.reply_ok(m, "v", w.buf.view_of())
+            } else {
+                t.reply_err(m, "org.freedesktop.DBus.Error.UnknownProperty", "unknown property")
+            }
+            return .None
+        }
+        if m.member == "GetAll" && m.sig == "s" {
+            let w = pulse.dbus.writer()
+            let at = w.begin_array(8)
+            for name in ["Version", "TextDirection", "Status", "IconThemePath"] {
+                w.struct_start()
+                w.str(name)
+                let _ = write_menu_prop_value(mut w, name)
+            }
+            w.end_array_aligned(at, 8)
+            t.reply_ok(m, "a{sv}", w.buf.view_of())
+            return .None
+        }
+        t.reply_err(m, "org.freedesktop.DBus.Error.UnknownMethod", "unknown method")
+        return .None
+    }
+    if m.iface != MENU_IFACE {
+        t.reply_err(m, "org.freedesktop.DBus.Error.UnknownInterface", "unknown interface")
+        return .None
+    }
+    if m.member == "GetLayout" && m.sig == "iias" {
+        let br = m.body_reader()
+        let .Some(parent_id) = br.i32() else { t.reply_err(m, "org.freedesktop.DBus.Error.InvalidArgs", "bad args"); return .None }
+        let .Some(depth) = br.i32() else { t.reply_err(m, "org.freedesktop.DBus.Error.InvalidArgs", "bad args"); return .None }
+        let _ = br.skip_one("as", 0, 0)
+        let body = encode_get_layout(t.revision, parent_id, depth, t.state)
+        t.reply_ok(m, "u(ia{sv}av)", body.view_of())
+        return .None
+    }
+    if m.member == "GetGroupProperties" && m.sig == "aias" {
+        let br = m.body_reader()
+        let .Some(ids) = br.i32_array() else { t.reply_err(m, "org.freedesktop.DBus.Error.InvalidArgs", "bad args"); return .None }
+        let w = pulse.dbus.writer()
+        let at = w.begin_array(8)
+        for id in ids {
+            w.struct_start()
+            w.i32(id)
+            write_menu_item_props(mut w, id, t.state)
+        }
+        w.end_array_aligned(at, 8)
+        t.reply_ok(m, "a(ia{sv})", w.buf.view_of())
+        return .None
+    }
+    if m.member == "GetProperty" && m.sig == "is" {
+        let br = m.body_reader()
+        let .Some(id) = br.i32() else { t.reply_err(m, "org.freedesktop.DBus.Error.InvalidArgs", "bad args"); return .None }
+        let .Some(name) = br.str() else { t.reply_err(m, "org.freedesktop.DBus.Error.InvalidArgs", "bad args"); return .None }
+        let w = pulse.dbus.writer()
+        if id == ID_PAUSE && name == "toggle-state" {
+            w.variant_i32(if t.state.paused { 1 } else { 0 })
+        } else if name == "label" {
+            let lbl = match id {
+                1 => show_label(t.state.visible, t.state.turkish)
+                2 => new_window_label(t.state.turkish)
+                3 => settings_label(t.state.turkish)
+                5 => pause_label(t.state.shortcut_key, t.state.turkish)
+                7 => quit_label(t.state.turkish)
+                _ => ""
+            }
+            w.variant_str(lbl)
+        } else if name == "enabled" {
+            w.variant_bool(if id == ID_PAUSE { t.state.has_shortcut } else { true })
+        } else if name == "visible" {
+            w.variant_bool(true)
+        } else {
+            t.reply_err(m, "org.freedesktop.DBus.Error.UnknownProperty", "unknown property")
+            return .None
+        }
+        t.reply_ok(m, "v", w.buf.view_of())
+        return .None
+    }
+    if m.member == "AboutToShow" && m.sig == "i" {
+        let before = MenuState {
+            visible: t.state.visible,
+            paused: t.state.paused,
+            shortcut_key: t.state.shortcut_key.clone(),
+            has_shortcut: t.state.has_shortcut,
+            turkish: t.state.turkish,
+        }
+        if t.kga_present { t.refresh_kga_key() }
+        let changed = !same_menu_state(before, t.state)
+        if changed { t.revision += 1 }
+        let w = pulse.dbus.writer()
+        w.bool(changed)
+        t.reply_ok(m, "b", w.buf.view_of())
+        return .None
+    }
+    if m.member == "AboutToShowGroup" && m.sig == "ai" {
+        let w = pulse.dbus.writer()
+        let a = w.begin_array(4); w.end_array(a)
+        let b = w.begin_array(4); w.end_array(b)
+        t.reply_ok(m, "aiai", w.buf.view_of())
+        return .None
+    }
+    if m.member == "Event" && m.sig == "isvu" {
+        let br = m.body_reader()
+        let .Some(id) = br.i32() else { t.reply_err(m, "org.freedesktop.DBus.Error.InvalidArgs", "bad args"); return .None }
+        let .Some(ev_id) = br.str() else { t.reply_err(m, "org.freedesktop.DBus.Error.InvalidArgs", "bad args"); return .None }
+        t.reply_ok(m, "", [])
+        if ev_id != "clicked" { return .None }
+        return action_for_item(id, t.state.paused, t.state.has_shortcut)
+    }
+    if m.member == "EventGroup" && m.sig == "a(isvu)" {
+        let br = m.body_reader()
+        let .Some(outer_len_u32) = br.u32() else { t.reply_err(m, "org.freedesktop.DBus.Error.InvalidArgs", "bad args"); return .None }
+        let outer_len = outer_len_u32.to_u64()
+        if outer_len > pulse.dbus.MAX_ARRAY || !br.align(8) || br.pos + outer_len > br.len() {
+            t.reply_err(m, "org.freedesktop.DBus.Error.InvalidArgs", "bad args")
+            return .None
+        }
+        let end = br.pos + outer_len
+        let act = Action.None
+        while br.pos < end {
+            if !br.align(8) { break }
+            let .Some(id) = br.i32() else { break }
+            let .Some(ev_id) = br.str() else { break }
+            let .Some(_) = br.skip_one("v", 0, 0) else { break }
+            let .Some(_) = br.u32() else { break }
+            if ev_id == "clicked" && act == .None {
+                act = action_for_item(id, t.state.paused, t.state.has_shortcut)
+            }
+        }
+        let w = pulse.dbus.writer()
+        let errs = w.begin_array(4)
+        w.end_array(errs)
+        t.reply_ok(m, "ai", w.buf.view_of())
+        return act
+    }
+    t.reply_err(m, "org.freedesktop.DBus.Error.UnknownMethod", "unknown method")
+    .None
+}
+
+/// Closes the tray connection. When `release_shortcut` is true (user chose Quit),
+/// calls `org.kde.KGlobalAccel.setInactive` first so the global key immediately reaches games
+/// and does not restart Pulse.
+pub fn close(move t: Tray, release_shortcut: bool) needs { ui.WindowHost, std.os.Libc } {
+    if release_shortcut && t.active() && t.kga_present {
+        t.deactivate_kga()
+        if t.conn.len() > 0 { t.conn[0].flush() }
+    }
+    let Tray { conn, .. } = move t
+    for c in move conn { pulse.dbus.close(move c) }
+}
+
+// --- Tests ---------------------------------------------------------------------------------------
+
+test "qt_key_label formats function keys and modifiers from kglobalaccel" {
+    assert qt_key_label(16777275) == "F12"
+    assert qt_key_label(285212729) == "Meta+F10"
+    assert qt_key_label(0x04000000 | 0x02000000 | 0x54) == "Ctrl+Shift+T"
+    assert qt_key_label(0x08000000 | 0x01000004) == "Alt+Return"
+    assert qt_key_label(0) == ""
+}
+
+test "menu labels and actions match English and Turkish tone" {
+    assert show_label(false, false) == "Show"
+    assert show_label(true, false) == "Hide"
+    assert show_label(false, true) == "Göster"
+    assert show_label(true, true) == "Gizle"
+    assert new_window_label(false) == "New window"
+    assert new_window_label(true) == "Yeni pencere"
+    assert settings_label(false) == "Settings"
+    assert settings_label(true) == "Ayarlar"
+    assert pause_label("F12", false) == "Pause shortcut (F12)"
+    assert pause_label("Meta+F10", true) == "Kısayolu duraklat (Meta+F10)"
+    assert pause_label("", true) == "Kısayolu duraklat"
+    assert quit_label(false) == "Quit"
+    assert quit_label(true) == "Çıkış"
+    assert tooltip_subtitle(false, "F12", false) == ""
+    assert tooltip_subtitle(true, "F12", false) == "Shortcut paused (F12)"
+    assert tooltip_subtitle(true, "F12", true) == "Kısayol duraklatıldı (F12)"
+
+    assert action_for_item(ID_SHOW, false, true) == .Toggle
+    assert action_for_item(ID_NEW_WINDOW, false, true) == .NewWindow
+    assert action_for_item(ID_SETTINGS, false, true) == .Settings
+    assert action_for_item(ID_SEP1, false, true) == .None
+    assert action_for_item(ID_PAUSE, false, true) == .SetPaused(true)
+    assert action_for_item(ID_PAUSE, true, true) == .SetPaused(false)
+    assert action_for_item(ID_PAUSE, false, false) == .None
+    assert action_for_item(ID_QUIT, false, true) == .Quit
+    assert action_for_item(999, false, true) == .None
+}
+
+test "encode_get_layout produces valid dbusmenu message payload" {
+    let st = MenuState { visible: true, paused: true, shortcut_key: "F12", has_shortcut: true, turkish: false }
+    let body = encode_get_layout(3u32, ID_ROOT, -1, st)
+    let msg = pulse.dbus.encode_method_return(1u32, ":1.1", 5u32, "u(ia{sv}av)", body.view_of())
+    let .Some(decoded) = pulse.dbus.decode_message(msg.view_of()) else { assert false; return }
+    let r = decoded.body_reader()
+    assert r.u32() == .Some(3u32)
+    assert r.align(8)
+    assert r.i32() == .Some(ID_ROOT)
+    assert r.skip_one("a{sv}av", 0, 0) == .Some(5)
+    assert r.skip_one("a{sv}av", 5, 0) == .Some(7)
+    assert r.pos == r.len()
+}
