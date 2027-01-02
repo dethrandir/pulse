@@ -28,6 +28,7 @@ pub struct Settings {
     pub size: f32 = 14.0
     /// The most frames a second, 0 to follow the display.
     pub max_fps: u64 = 0
+    pub option_as_alt: str = "off"
     pub keys: pulse.keys.Keys = pulse.host.default_keys()
     /// The effect for each event, by name, or "none".
     pub clear: str = "drip"
@@ -136,6 +137,14 @@ pub fn read(text: str, old: Settings, turkish: bool) -> Reading {
                 _ => {
                     r.set.font = old.font.clone()
                     r.faults.push(if turkish { "$at: font tırnak içinde bir ad olmalı" } else { "$at: font must be a name in quotes" })
+                }
+            }
+        } else if e.key == "option_as_alt" && pulse.host.native_frame() {
+            match e.value {
+                .Str { v } if (v == "off" || v == "left" || v == "right" || v == "both") => r.set.option_as_alt = v.clone()
+                _ => {
+                    r.set.option_as_alt = old.option_as_alt.clone()
+                    r.faults.push(if turkish { "$at: option_as_alt off, left, right ya da both olmalı" } else { "$at: option_as_alt must be off, left, right or both" })
                 }
             }
         } else if e.key == "font_size" {
@@ -330,7 +339,7 @@ pub fn complete(text: str, turkish: bool) -> Option<str> {
     if !valid(text) { return .None }
     let mine = parts(text)
     let added = false
-    for want in parts(if turkish { TEMPLATE_TR } else { TEMPLATE }) {
+    for want in parts(template(turkish)) {
         let at: Option<u64> = .None
         for i in 0..mine.len() { if mine[i].head == want.head { at = .Some(i) } }
         let .Some(i) = at else {
@@ -427,7 +436,12 @@ pub fn File.ready(f: File, turkish: bool) -> bool needs { std.sys.Fs } {
         let target = std.sys.Fs.resolve(f.path)?
         if std.sys.Fs.exists(target)? { return true }
         if target == f.path { return f.create(turkish) }
-        std.sys.Fs.write_atomic(target, std.bytes.of_str(if turkish { TEMPLATE_TR } else { TEMPLATE }))?
+        if pulse.host.native_frame() {
+            let end = target.len()
+            while end > 0 && target.byte(end - 1) != 47u8 { end -= 1 }
+            if end > 1 { std.sys.Fs.make_dir_all(target[0..end - 1])? }
+        }
+        std.sys.Fs.write_atomic(target, std.bytes.of_str(template(turkish)))?
         true
     } catch { std.sys.IoError { .. } => false }
 }
@@ -455,7 +469,7 @@ pub fn File.create(f: File, turkish: bool) -> bool needs { std.sys.Fs } {
     try {
         if !std.sys.Fs.exists(f.path)? {
             std.sys.Fs.make_dir_all(f.path[0..f.path.len() - "/pulse.toml".len()])?
-            std.sys.Fs.write_atomic(f.path, std.bytes.of_str(if turkish { TEMPLATE_TR } else { TEMPLATE }))?
+            std.sys.Fs.write_atomic(f.path, std.bytes.of_str(template(turkish)))?
         } else if text_of(f.path) is .Some(old) {
             // A link to a file elsewhere stays a link. A file that cannot be written opens as it is.
             if complete(old, turkish) is .Some(text) {
@@ -464,6 +478,23 @@ pub fn File.create(f: File, turkish: bool) -> bool needs { std.sys.Fs } {
         }
         true
     } catch { std.sys.IoError { .. } => false }
+}
+
+priv fn template(turkish: bool) -> str {
+    let text = if turkish { TEMPLATE_TR } else { TEMPLATE }
+    if !pulse.host.native_frame() { return text }
+    text = text.replace("#font_size = 14", "#font_size = 14\n#option_as_alt = \"off\"")
+    let linux = pulse.host.keys_for(false)
+    let mac = pulse.host.keys_for(true)
+    for i in 0..KEY_NAMES.len() {
+        if slot(linux, i) is .Some(old) && slot(mac, i) is .Some(new) {
+            let name = KEY_NAMES[i]
+            let before = pulse.keys.spelled(old)
+            let after = pulse.keys.spelled(new).replace("super", "cmd")
+            text = text.replace("#$name = \"$before\"", "#$name = \"$after\"")
+        }
+    }
+    text
 }
 
 const TEMPLATE_TR: str = r##"# Pulse ayarları. Kaydedince hemen uygulanır, Pulse'ı kapatman gerekmez.
@@ -655,7 +686,7 @@ test "an old file gets what it lacks and keeps what it has" {
 }
 
 test "a complete, broken or oddly written file is left alone" {
-    for t in [TEMPLATE, TEMPLATE_TR] { assert complete(t, false) is .None && complete(t, true) is .None }
+    for t in [template(false), template(true)] { assert complete(t, false) is .None && complete(t, true) is .None }
     assert complete("font = \n", false) is .None
     assert complete("effects = { clear = \"ash\" }\n", false) is .None
     assert complete("", false) is .Some(_)
@@ -675,7 +706,7 @@ test "the opening has names of its own" {
 }
 
 test "the written examples are settings that work" {
-    for text in [TEMPLATE, TEMPLATE_TR] {
+    for text in [template(false), template(true)] {
         let live = ""
         for line in text.split("\n") { live = if line.starts_with("#") && !line.starts_with("# ") { "$live${line[1..line.len()]}\n" } else { "$live$line\n" } }
         assert live.contains("\nsend = ")
@@ -710,7 +741,7 @@ test "every setting is read" {
     assert r.faults.len() == 0
     assert !r.set.notifications && r.set.calm && r.set.font == "Hack" && r.set.size == 12.5
     assert r.set.keys.zoom is .None
-    assert pulse.keys.label(r.set.keys.open) == "Ctrl+Shift+T"
+    assert pulse.keys.label_for(r.set.keys.open, false) == "Ctrl+Shift+T"
 }
 
 test "a wrong value names its line and keeps the old one, the rest counts" {
@@ -729,7 +760,8 @@ test "broken text changes nothing" {
 }
 
 test "unknown names and shared keys are reported" {
-    let r = read("fnot = 1\n[keys]\nzom = \"alt+z\"\nzoom = \"alt+q\"\n", Settings {}, false)
+    let open = pulse.keys.spelled(pulse.host.default_keys().open ?? pulse.keys.Chord {})
+    let r = read("fnot = 1\n[keys]\nzom = \"alt+z\"\nzoom = \"$open\"\n", Settings {}, false)
     assert r.faults.len() == 3
     assert r.faults[0].contains("line 1") && r.faults[1].contains("line 3") && r.faults[2].contains("new_pane")
 }
@@ -766,5 +798,6 @@ test "the drop-down takes percentages within bounds, and says so when they are n
 
 test "the pin key is set like the others and does not share one" {
     assert read("[keys]\npin = \"f9\"", Settings {}, false).set.keys.pin == pulse.keys.chord("f9", false)
-    assert read("[keys]\npin = \"alt+q\"", Settings {}, false).faults.len() == 1
+    let open = pulse.keys.spelled(pulse.host.default_keys().open ?? pulse.keys.Chord {})
+    assert read("[keys]\npin = \"$open\"", Settings {}, false).faults.len() == 1
 }

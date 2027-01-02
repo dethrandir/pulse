@@ -9,11 +9,13 @@ const ZSHENV: str = r##"_pulse_user="${PULSE_ZDOTDIR:-$HOME}"
 unset _pulse_user
 "##
 
-const ZSHRC: str = r##"_pulse_dir="$ZDOTDIR"
+const ZSHRC_START: str = r##"_pulse_dir="$ZDOTDIR"
 if [[ -n "$PULSE_ZDOTDIR" ]]; then export ZDOTDIR="$PULSE_ZDOTDIR"; else unset ZDOTDIR; fi
 unset PULSE_ZDOTDIR
 [[ -r "${ZDOTDIR:-$HOME}/.zshrc" ]] && source "${ZDOTDIR:-$HOME}/.zshrc"
-source "$_pulse_dir/integration.zsh"
+"##
+
+const ZSHRC_HOOK: str = r##"source "$_pulse_dir/integration.zsh"
 unset _pulse_dir
 # Ctrl+Z at the prompt sends Ctrl+_. In vi mode zsh leaves that key unused, so it undoes there too.
 [[ "$(bindkey -M viins '^_')" == *self-insert ]] && bindkey -M viins '^_' undo
@@ -41,6 +43,35 @@ __blood_term_arm() {
 }
 "##
 
+// Let zsh find its own login files, then load the Pulse hooks before the first prompt.
+const MAC_ZSHENV: str = r##"_pulse_dir="$ZDOTDIR"
+if [[ -n "$PULSE_ZDOTDIR" ]]; then export ZDOTDIR="$PULSE_ZDOTDIR"; else unset ZDOTDIR; fi
+unset PULSE_ZDOTDIR
+[[ -r "${ZDOTDIR:-$HOME}/.zshenv" ]] && source "${ZDOTDIR:-$HOME}/.zshenv"
+_pulse_first_prompt() {
+    add-zsh-hook -d precmd _pulse_first_prompt
+    unfunction _pulse_first_prompt
+    if [[ -n "$PULSE_SHELL_BIN" && ":$PATH:" != *":$PULSE_SHELL_BIN:"* ]]; then export PATH="$PATH:$PULSE_SHELL_BIN"; fi
+    unset PULSE_SHELL_BIN
+"##
+
+const MAC_ZSHENV_END: str = r##"    # zsh has already selected the hooks for this precmd.
+    (( $+functions[__blood_term_precmd] )) && __blood_term_precmd
+}
+autoload -Uz add-zsh-hook && add-zsh-hook precmd _pulse_first_prompt
+"##
+
+const MAC_BASH_PROFILE: str = r##"[ -r /etc/profile ] && . /etc/profile
+for _pulse_profile in .bash_profile .bash_login .profile; do
+    if [ -r "$HOME/$_pulse_profile" ]; then . "$HOME/$_pulse_profile"; break; fi
+done
+unset _pulse_profile
+if [ -n "$PULSE_SHELL_BIN" ]; then
+    case ":$PATH:" in *":$PULSE_SHELL_BIN:"*) ;; *) export PATH="$PATH:$PULSE_SHELL_BIN";; esac
+fi
+unset PULSE_SHELL_BIN
+"##
+
 priv fn name_of(program: str) -> str {
     let parts = program.split("/")
     let last = ""
@@ -49,11 +80,19 @@ priv fn name_of(program: str) -> str {
 }
 
 /// Shells other than zsh and bash, and a cache that cannot be written, start without the reports.
-pub fn launch(program: str, home: str) -> Launch needs { std.sys.Env, std.sys.Fs, std.os.Libc } {
+pub fn launch(program: str, home: str) -> Launch needs { std.sys.Env, std.sys.Fs, std.os.Libc, pulse.host.RuntimeSys } {
     let l = Launch { args: ["-i"], env: [("TERM", "xterm-256color"), ("COLORTERM", "truecolor"), ("TERM_PROGRAM", "Pulse")] }
     let root = "${pulse.host.cache_root(home)}/pulse/shell"
-    if link(root) is .Some(bin) { l.env.push(("PATH", "${std.sys.Env.var("PATH") ?? "/usr/bin:/bin"}:$bin")) }
     let name = name_of(program)
+    let mac = pulse.host.native_frame()
+    if mac {
+        if pulse.host.shell_locale() is .Some(locale) { l.env.push(("LANG", locale)) }
+        if name == "zsh" { l.args = ["-l", "-i"] }
+    }
+    if link(root) is .Some(bin) {
+        l.env.push(("PATH", "${std.sys.Env.var("PATH") ?? (if mac { "/usr/bin:/bin:/usr/sbin:/sbin" } else { "/usr/bin:/bin" })}:$bin"))
+        if mac && (name == "zsh" || name == "bash") { l.env.push(("PULSE_SHELL_BIN", bin)) }
+    }
     let staged = try { stage(name, root)? } catch { std.sys.IoError { .. } => false }
     if !staged { return l }
     if name == "zsh" {
@@ -69,14 +108,22 @@ pub fn launch(program: str, home: str) -> Launch needs { std.sys.Env, std.sys.Fs
 priv fn stage(name: str, root: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
     if name == "zsh" {
         std.sys.Fs.make_dir_all("$root/zsh")?
-        put("$root/zsh/.zshenv", ZSHENV)?
-        put("$root/zsh/.zshrc", ZSHRC)?
+        if pulse.host.native_frame() {
+            put("$root/zsh/.zshenv", "$MAC_ZSHENV$ZSHRC_HOOK$MAC_ZSHENV_END")?
+        } else {
+            put("$root/zsh/.zshenv", ZSHENV)?
+            put("$root/zsh/.zshrc", "$ZSHRC_START$ZSHRC_HOOK")?
+        }
         put("$root/zsh/integration.zsh", ui.terminal.shell_integration_script(.Zsh))?
         return true
     }
     if name == "bash" {
         std.sys.Fs.make_dir_all("$root/bash")?
-        put("$root/bash/bashrc", BASHRC)?
+        let rc = if pulse.host.native_frame() {
+            let hook = BASHRC.replace("[ -r \"$$HOME/.bashrc\" ] && . \"$$HOME/.bashrc\"\n", "")
+            "$MAC_BASH_PROFILE$hook"
+        } else { BASHRC.clone() }
+        put("$root/bash/bashrc", rc)?
         put("$root/bash/integration.bash", ui.terminal.shell_integration_script(.Bash))?
         return true
     }

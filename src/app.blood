@@ -226,6 +226,8 @@ fn open_pane(mut app: App, mut shells: Shells, sh: ui.Window, now: u64, mut acti
         }
     }
     let fresh = pulse.pane.blank(id, app.kit, at)
+    // The macOS host has already decided which Option events are terminal Alt.
+    if pulse.host.native_frame() { fresh.state.set_option_as_alt(.Both) }
     fresh.effect.calm = app.set.calm
     app.panes.push(fresh)
     app.next = id + 1

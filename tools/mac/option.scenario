@@ -1,0 +1,13 @@
+# NSEvent queue. The supplied characters model Turkish Q; the runner does not switch layouts.
+text stty -icanon -echo; dd bs=1 count=3 2>/dev/null | od -An -tx1 > option-bytes; stty sane
+event 7 0 13 0
+wait 450
+# Device-independent Option (524288) plus right Option (64) or left Option (32).
+native-key 524352 12 @ q
+native-key 524320 12 @ q
+wait 300
+shot option.png
+# An explicit Control-letter binding wins over terminal input.
+event 7 8 103 0
+wait 700
+shot control-binding-missed.png

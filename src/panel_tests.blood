@@ -158,18 +158,18 @@ test "a binding is recorded, refused without a modifier, and Esc gives up" {
     let _ = click(mut p, .Value(.Key(2)), 960.0, 600.0)
     assert said(tap(mut p, ui.engine.HOST_KEY_ESCAPE, 960.0, 600.0)) == "none" && p.recording is .None
     assert said(click(mut p, .Off(0), 960.0, 600.0)) == "keys/new_pane:set \"\";"
-    assert said(click(mut p, .Reset(0), 960.0, 600.0)) == "keys/new_pane:set \"alt+q\";"
+    assert said(click(mut p, .Reset(0), 960.0, 600.0)) == (if pulse.host.native_frame() { "keys/new_pane:set \"super+d\";" } else { "keys/new_pane:set \"alt+q\";" })
 }
 
 test "the settings key closes the panel, and other Pulse keys do nothing" {
     let p = open_at(0)
-    assert said(p.key(set(), sheet(p, 960.0, 600.0), 44, vt.KeyMods { ctrl: true }, false)) == "close"
+    assert said(p.key(set(), sheet(p, 960.0, 600.0), 44, vt.KeyMods { ctrl: !pulse.host.native_frame(), super_key: pulse.host.native_frame() }, false)) == "close"
     assert said(p.key(set(), sheet(p, 960.0, 600.0), 113, vt.KeyMods { alt: true }, false)) == "none"
 }
 
 test "two jobs on one key are told, with the one that wins" {
     let p = new(false)
-    let k = pulse.host.default_keys()
+    let k = pulse.host.keys_for(false)
     assert p.clash(k, 2) == ""
     k.zoom = k.open
     assert p.clash(k, 2) == "Also \"New pane\". \"New pane\" wins."
@@ -181,7 +181,7 @@ test "two jobs on one key are told, with the one that wins" {
     k.go = pulse.keys.chord("alt", true)
     k.send = k.go
     assert p.clash(k, 7).contains("Workspace")
-    assert new(true).clash(pulse.keys.Keys { zoom: pulse.keys.chord("alt+q", false), ..pulse.host.default_keys() }, 2).contains("Yeni panel")
+    assert new(true).clash(pulse.keys.Keys { zoom: pulse.keys.chord("alt+q", false), ..pulse.host.keys_for(false) }, 2).contains("Yeni panel")
 }
 
 test "a command rule is added, edited and deleted" {

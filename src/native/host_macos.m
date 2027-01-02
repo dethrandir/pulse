@@ -18,13 +18,52 @@ int32_t pulse_mac_private_dir(const char *path) {
 #import <CoreText/CoreText.h>
 #include <fcntl.h>
 #include <math.h>
+#include <locale.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+extern void blood_mac_terminal_option_policy(uint64_t host, uint64_t sides);
 extern void *blood_mac_nswindow(uint64_t host);
 extern uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b);
+
+int32_t pulse_mac_turkish(void) {
+    @autoreleasepool {
+        NSString *preferred = NSLocale.preferredLanguages.firstObject;
+        if (!preferred) return 0;
+        return [[[NSLocale alloc] initWithLocaleIdentifier:preferred].languageCode isEqualToString:@"tr"];
+    }
+}
+
+static NSString *select_utf8_locale(NSString *candidate, BOOL (^available)(NSString *)) {
+    for (NSString *name in @[candidate, @"en_US.UTF-8", @"UTF-8"]) {
+        if (available(name)) return name;
+    }
+    return nil;
+}
+
+uint64_t pulse_mac_locale(char *out, uint64_t capacity) {
+    @autoreleasepool {
+        NSLocale *current = NSLocale.currentLocale;
+        NSString *preferred = NSLocale.preferredLanguages.firstObject;
+        NSLocale *language = preferred ? [[NSLocale alloc] initWithLocaleIdentifier:preferred] : current;
+        NSString *candidate = [NSString stringWithFormat:@"%@_%@.UTF-8", language.languageCode, current.countryCode];
+        NSString *selected = select_utf8_locale(candidate, ^BOOL(NSString *name) {
+            const char *bytes = name.UTF8String;
+            if (!bytes || strlen(bytes) > capacity) return NO;
+            locale_t locale = newlocale(LC_ALL_MASK, bytes, NULL);
+            if (!locale) return NO;
+            freelocale(locale);
+            return YES;
+        });
+        if (!selected) return capacity + 1;
+        const char *bytes = selected.UTF8String;
+        size_t length = strlen(bytes);
+        memcpy(out, bytes, length);
+        return length;
+    }
+}
 
 static void titlebar_double_click(NSWindow *window, NSString *action) {
     if ([action isEqualToString:@"Minimize"]) {
@@ -173,6 +212,12 @@ uint64_t pulse_mac_frame(uint64_t host, uint64_t op, uint64_t arg) {
         bool fullscreen = (window.styleMask & NSWindowStyleMaskFullScreen) != 0;
         switch (op) {
         case 1: {
+            // Pulse handles Command-W on the focused pane. The red button still closes the window.
+            for (NSMenuItem *item in NSApp.windowsMenu.itemArray) {
+                if (item.action == @selector(performClose:) && [item.keyEquivalent isEqualToString:@"w"]) {
+                    item.keyEquivalent = @"";
+                }
+            }
             window.titleVisibility = NSWindowTitleHidden;
             window.titlebarAppearsTransparent = YES;
             window.movableByWindowBackground = NO;
@@ -193,6 +238,9 @@ uint64_t pulse_mac_frame(uint64_t host, uint64_t op, uint64_t arg) {
 #endif
             return 1;
         }
+        case 10:
+            blood_mac_terminal_option_policy(host, arg);
+            return 1;
         case 6:
             return fullscreen ? 1 : 0;
         case 8: {

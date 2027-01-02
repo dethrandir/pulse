@@ -27,3 +27,15 @@ test "zsh says that it draws its prompt again" {
     let script = ui.terminal.shell_integration_script(.Zsh)
     assert script.contains("133;A;redraw=1")
 }
+
+test "growing from a pane shorter than its zsh prompt keeps earlier output" {
+    let state = ui.terminal.PaneState.new(25, 56, .Dark)
+    let out: Vec<ui.terminal.PaneAction> = []
+    let prompt = "runner@very-long-runner-name-with-a-unique-host-identifier home "
+    state.feed_deferred("first-output\r\n\x1b]133;A;redraw=1\x07$prompt\x1b]133;B\x07", 1, mut out)
+    state.term.resize(4, 13)
+    state.feed_deferred("\r\r\x1b[A\x1b[J$prompt\x1b]133;B\x07", 2, mut out)
+    state.term.resize(25, 56)
+    state.feed_deferred("\r\r\x1b[4A\x1b[J$prompt\x1b]133;B\x07", 3, mut out)
+    assert state.term.format_plain(200).contains("first-output")
+}
