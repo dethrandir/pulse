@@ -29,6 +29,14 @@ wait 450
 event 7 1 44 0
 wait 250
 shot input-settings.png
+# Select the Keys section, focus the first row, then record Cmd+Shift+U.
+event 4 0 6128 1600
+event 5 0 6128 1600
+event 7 0 9 0
+event 7 0 13 0
+event 7 3 117 0
+wait 350
+shot recorded-key.png
 event 7 0 27 0
 text sleep 120
 event 7 0 13 0

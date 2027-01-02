@@ -65,14 +65,15 @@ for shell in zsh bash; do
     grep -Eq '(^|:)/usr/bin:/bin(:|$)' "$shell_out/startup"
     grep -Eq 'interrupted:13[0-9]' "$shell_out/startup"
     grep -Fx pasted "$shell_out/startup"
+    grep -Fx 'new_pane = "shift+super+u"' "$work/$shell-home/.config/pulse-terminal/pulse.toml"
     grep -Eq '^ +40 1b 71' "$shell_out/input-bytes"
-    for picture in close-question input-settings quit-question; do
+    for picture in close-question input-settings recorded-key quit-question; do
         test -s "$shell_out/$picture.png"
     done
 done
 grep -F '_pulse_line_init' "$out/zsh-input/startup"
 grep -F '__blood_term_arm' "$out/bash-input/startup"
-grep -Fx '#new_pane = "cmd+d"' "$work/zsh-home/.config/pulse-terminal/pulse.toml"
+grep -Fx '#close_pane = "cmd+w"' "$work/zsh-home/.config/pulse-terminal/pulse.toml"
 
 option_home="$work/option-home"
 option_out="$out/option-input"
