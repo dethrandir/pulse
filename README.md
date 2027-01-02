@@ -110,7 +110,7 @@ Option types characters as usual; set `option_as_alt = "left"`, `"right"`, or `"
 
 Not there yet on macOS:
 - Each window has its own Dock icon.
-- Prompt symbols need a Nerd Font installed (no bundled symbol font yet).
+- Common prompt symbols are bundled in **Pulse Symbols** (Powerline, Powerline Extra, Octicons, Font Awesome Free, Devicons, Codicons, Material Design Icons, Weather Icons, Seti-UI, Pomicons, and Progress Indicators). Distro and OS brand logos from Font Logos (`U+F300..U+F385`) are left out because their licensing is unclear; install a Nerd Font if you need them.
 - macOS may ask for permission the first time your shell reads Desktop or Documents; that is expected.
 - For manual testing on a Mac, see [docs/mac-beta.md](docs/mac-beta.md).
 
