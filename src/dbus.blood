@@ -1,0 +1,945 @@
+/// Minimal pure-Blood D-Bus wire protocol client over the session Unix socket.
+/// Used by the Linux drop-down tray icon (StatusNotifierItem, com.canonical.dbusmenu)
+/// and KDE kglobalaccel shortcut pause/release without adding any library dependency.
+///
+/// All incoming data from the bus is strictly bounds-checked.
+namespace pulse.dbus
+
+pub const MAX_MSG: u64 = 65536
+pub const MAX_ARRAY: u64 = 65536
+pub const MAX_STR: u64 = 16384
+pub const MAX_FIELDS: u64 = 32
+pub const MAX_DEPTH: u64 = 16
+pub const MAX_OUTBOX: u64 = 16
+pub const HANDSHAKE_TIMEOUT_MS: i32 = 250
+
+pub const MSG_METHOD_CALL: u8 = 1
+pub const MSG_METHOD_RETURN: u8 = 2
+pub const MSG_ERROR: u8 = 3
+pub const MSG_SIGNAL: u8 = 4
+
+pub const FLAG_NO_REPLY_EXPECTED: u8 = 1
+
+pub const FIELD_PATH: u8 = 1
+pub const FIELD_INTERFACE: u8 = 2
+pub const FIELD_MEMBER: u8 = 3
+pub const FIELD_ERROR_NAME: u8 = 4
+pub const FIELD_REPLY_SERIAL: u8 = 5
+pub const FIELD_DESTINATION: u8 = 6
+pub const FIELD_SENDER: u8 = 7
+pub const FIELD_SIGNATURE: u8 = 8
+
+pub const LE: u8 = 108 // 'l'
+pub const BE: u8 = 66  // 'B'
+
+/// Parses a `DBUS_SESSION_BUS_ADDRESS` string and returns the first `unix:path=...` socket path.
+/// Percent-encoded bytes (`%XX`) are decoded; empty paths, NUL bytes, and non-path transports fail.
+pub fn parse_address(raw: str) -> Option<str> {
+    if raw.len() == 0 || raw.len() > 4096 { return .None }
+    for entry in raw.split(";") {
+        if !entry.starts_with("unix:") { continue }
+        let rest = entry[5..entry.len()].clone()
+        for part in rest.split(",") {
+            if !part.starts_with("path=") { continue }
+            let encoded = part[5..part.len()].clone()
+            let .Some(decoded) = percent_decode(encoded) else { continue }
+            if decoded.len() > 0 && decoded.starts_with("/") { return .Some(decoded) }
+        }
+    }
+    .None
+}
+
+priv fn hex_val(b: u8) -> Option<u8> {
+    if b >= 48 && b <= 57 { .Some(b - 48) }
+    else if b >= 65 && b <= 70 { .Some(b - 55) }
+    else if b >= 97 && b <= 102 { .Some(b - 87) }
+    else { .None }
+}
+
+priv fn percent_decode(s: str) -> Option<str> {
+    let out: Vec<u8> = []
+    let i = 0u64
+    while i < s.len() {
+        let b = s.byte(i)
+        if b == 37 {
+            if i + 2 >= s.len() { return .None }
+            let .Some(hi) = hex_val(s.byte(i + 1)) else { return .None }
+            let .Some(lo) = hex_val(s.byte(i + 2)) else { return .None }
+            let v = hi * 16 + lo
+            if v == 0 { return .None }
+            out.push(v)
+            i += 3
+        } else {
+            if b == 0 { return .None }
+            out.push(b)
+            i += 1
+        }
+    }
+    (try std.text.from_utf8_slice(out.view_of())).ok()
+}
+
+/// Encodes a decimal unsigned integer as lowercase ASCII hex bytes (for SASL EXTERNAL UID).
+pub fn hex_ascii_uid(uid: u32) -> str {
+    let dec = "$uid"
+    let digits = "0123456789abcdef"
+    let out = ""
+    for b in std.bytes.of_str(dec) {
+        let hi = (b / 16).to_u64()
+        let lo = (b % 16).to_u64()
+        std.text.push_byte(mut out, digits.byte(hi))
+        std.text.push_byte(mut out, digits.byte(lo))
+    }
+    out
+}
+
+// --- Little-endian wire encoder ------------------------------------------------------------------
+
+pub struct Writer { pub buf: Vec<u8> = [] }
+
+pub fn writer() -> Writer { Writer {} }
+
+pub fn Writer.align(mut w: Writer, n: u64) {
+    if n <= 1 { return }
+    let rem = w.buf.len() % n
+    if rem == 0 { return }
+    for _ in 0..(n - rem) { w.buf.push(0) }
+}
+
+pub fn Writer.u8(mut w: Writer, v: u8) { w.buf.push(v) }
+
+pub fn Writer.bool(mut w: Writer, v: bool) { w.u32(if v { 1u32 } else { 0u32 }) }
+
+pub fn Writer.u16(mut w: Writer, v: u16) {
+    w.align(2)
+    w.buf.push((v & 0xff).to_u8())
+    w.buf.push(((v >> 8) & 0xff).to_u8())
+}
+
+pub fn Writer.u32(mut w: Writer, v: u32) {
+    w.align(4)
+    w.buf.push((v & 0xff).to_u8())
+    w.buf.push(((v >> 8) & 0xff).to_u8())
+    w.buf.push(((v >> 16) & 0xff).to_u8())
+    w.buf.push(((v >> 24) & 0xff).to_u8())
+}
+
+pub fn Writer.i32(mut w: Writer, v: i32) { w.u32(v.to_u32()) }
+
+pub fn Writer.u64(mut w: Writer, v: u64) {
+    w.align(8)
+    for shift in [0u64, 8, 16, 24, 32, 40, 48, 56] {
+        w.buf.push(((v >> shift) & 0xff).to_u8())
+    }
+}
+
+pub fn Writer.bytes_raw(mut w: Writer, data: [u8]) {
+    for b in data { w.buf.push(b) }
+}
+
+pub fn Writer.str(mut w: Writer, s: str) {
+    let raw = std.bytes.of_str(s)
+    w.u32(raw.len().to_u32())
+    w.bytes_raw(raw)
+    w.buf.push(0)
+}
+
+pub fn Writer.obj_path(mut w: Writer, s: str) { w.str(s) }
+
+pub fn Writer.sig(mut w: Writer, s: str) {
+    let raw = std.bytes.of_str(s)
+    w.buf.push(raw.len().to_u8())
+    w.bytes_raw(raw)
+    w.buf.push(0)
+}
+
+pub fn Writer.byte_array(mut w: Writer, data: [u8]) {
+    w.u32(data.len().to_u32())
+    w.bytes_raw(data)
+}
+
+pub fn Writer.str_array(mut w: Writer, items: [str]) {
+    let len_at = w.begin_array(4)
+    for s in items { w.str(s) }
+    w.end_array(len_at)
+}
+
+/// Reserves the u32 byte-length slot of an array and aligns for its elements.
+/// Returns the byte offset of the length field; pass it to `end_array`.
+pub fn Writer.begin_array(mut w: Writer, elem_align: u64) -> u64 {
+    w.align(4)
+    let len_at = w.buf.len()
+    w.u32(0)
+    w.align(elem_align)
+    len_at
+}
+
+pub fn Writer.end_array(mut w: Writer, len_at: u64) {
+    let start = len_at + 4
+    // Elements may start after padding past the u32 length; D-Bus byte count excludes that padding.
+    let end = w.buf.len()
+    let data_start = start
+    // Callers with 8-byte element alignment must use `end_array_aligned(len_at, 8)`.
+    let n = (end - data_start).to_u32()
+    patch_u32(mut w.buf, len_at, n)
+}
+
+pub fn Writer.end_array_aligned(mut w: Writer, len_at: u64, elem_align: u64) {
+    let after_len = len_at + 4
+    let rem = if elem_align > 1 { after_len % elem_align } else { 0 }
+    let pad = if rem == 0 { 0 } else { elem_align - rem }
+    let data_start = after_len + pad
+    let n = if w.buf.len() >= data_start { (w.buf.len() - data_start).to_u32() } else { 0u32 }
+    patch_u32(mut w.buf, len_at, n)
+}
+
+pub fn Writer.struct_start(mut w: Writer) { w.align(8) }
+
+pub fn Writer.variant_str(mut w: Writer, s: str) {
+    w.sig("s")
+    w.str(s)
+}
+
+pub fn Writer.variant_obj_path(mut w: Writer, s: str) {
+    w.sig("o")
+    w.obj_path(s)
+}
+
+pub fn Writer.variant_bool(mut w: Writer, v: bool) {
+    w.sig("b")
+    w.bool(v)
+}
+
+pub fn Writer.variant_i32(mut w: Writer, v: i32) {
+    w.sig("i")
+    w.i32(v)
+}
+
+pub fn Writer.variant_u32(mut w: Writer, v: u32) {
+    w.sig("u")
+    w.u32(v)
+}
+
+pub fn Writer.variant_str_array(mut w: Writer, items: [str]) {
+    w.sig("as")
+    w.str_array(items)
+}
+
+priv fn patch_u32(mut buf: Vec<u8>, at: u64, v: u32) {
+    buf[at] = (v & 0xff).to_u8()
+    buf[at + 1] = ((v >> 8) & 0xff).to_u8()
+    buf[at + 2] = ((v >> 16) & 0xff).to_u8()
+    buf[at + 3] = ((v >> 24) & 0xff).to_u8()
+}
+
+priv fn write_field_str(mut w: Writer, code: u8, sig_s: str, val: str) {
+    w.struct_start()
+    w.u8(code)
+    w.sig(sig_s)
+    w.str(val)
+}
+
+priv fn write_field_sig(mut w: Writer, code: u8, val: str) {
+    w.struct_start()
+    w.u8(code)
+    w.sig("g")
+    w.sig(val)
+}
+
+priv fn write_field_u32(mut w: Writer, code: u8, val: u32) {
+    w.struct_start()
+    w.u8(code)
+    w.sig("u")
+    w.u32(val)
+}
+
+pub struct CallHeader {
+    pub msg_type: u8 = MSG_METHOD_CALL
+    pub flags: u8 = 0
+    pub serial: u32 = 1
+    pub path: str = ""
+    pub iface: str = ""
+    pub member: str = ""
+    pub error_name: str = ""
+    pub reply_serial: u32 = 0
+    pub dest: str = ""
+    pub sig: str = ""
+}
+
+/// Encodes a complete D-Bus message (fixed header, header fields, 8-byte padding, body).
+pub fn encode_message(h: CallHeader, body: [u8]) -> Vec<u8> {
+    let w = writer()
+    w.u8(LE)
+    w.u8(h.msg_type)
+    w.u8(h.flags)
+    w.u8(1u8) // protocol version 1
+    w.u32(body.len().to_u32())
+    w.u32(h.serial)
+    let fields_at = w.begin_array(8)
+    if h.path.len() > 0 { write_field_str(mut w, FIELD_PATH, "o", h.path) }
+    if h.iface.len() > 0 { write_field_str(mut w, FIELD_INTERFACE, "s", h.iface) }
+    if h.member.len() > 0 { write_field_str(mut w, FIELD_MEMBER, "s", h.member) }
+    if h.error_name.len() > 0 { write_field_str(mut w, FIELD_ERROR_NAME, "s", h.error_name) }
+    if h.reply_serial != 0 { write_field_u32(mut w, FIELD_REPLY_SERIAL, h.reply_serial) }
+    if h.dest.len() > 0 { write_field_str(mut w, FIELD_DESTINATION, "s", h.dest) }
+    if h.sig.len() > 0 { write_field_sig(mut w, FIELD_SIGNATURE, h.sig) }
+    w.end_array_aligned(fields_at, 8)
+    w.align(8)
+    w.bytes_raw(body)
+    w.buf
+}
+
+pub fn encode_method_call(serial: u32, dest: str, path: str, iface: str, member: str, sig: str, body: [u8]) -> Vec<u8> {
+    encode_message(CallHeader { msg_type: MSG_METHOD_CALL, serial, dest: dest.clone(), path: path.clone(), iface: iface.clone(), member: member.clone(), sig: sig.clone() }, body)
+}
+
+pub fn encode_method_return(serial: u32, dest: str, reply_serial: u32, sig: str, body: [u8]) -> Vec<u8> {
+    encode_message(CallHeader { msg_type: MSG_METHOD_RETURN, serial, dest: dest.clone(), reply_serial, sig: sig.clone() }, body)
+}
+
+pub fn encode_error(serial: u32, dest: str, reply_serial: u32, error_name: str, text: str) -> Vec<u8> {
+    let bw = writer()
+    bw.str(text)
+    encode_message(CallHeader { msg_type: MSG_ERROR, serial, dest: dest.clone(), reply_serial, error_name: error_name.clone(), sig: "s" }, bw.buf.view_of())
+}
+
+pub fn encode_signal(serial: u32, path: str, iface: str, member: str, sig: str, body: [u8]) -> Vec<u8> {
+    encode_message(CallHeader { msg_type: MSG_SIGNAL, serial, path: path.clone(), iface: iface.clone(), member: member.clone(), sig: sig.clone() }, body)
+}
+
+// --- Bounds-checked wire decoder (LE and BE) -----------------------------------------------------
+
+pub struct Reader {
+    data: Vec<u8>
+    pub pos: u64 = 0
+    pub le: bool = true
+}
+
+pub fn reader_from(bytes: [u8], le: bool) -> Reader {
+    let data: Vec<u8> = []
+    for b in bytes { data.push(b) }
+    Reader { data, le }
+}
+
+pub fn Reader.len(r: Reader) -> u64 { r.data.len() }
+
+pub fn Reader.align(mut r: Reader, n: u64) -> bool {
+    if n <= 1 { return true }
+    let rem = r.pos % n
+    if rem == 0 { return true }
+    let pad = n - rem
+    if r.pos + pad > r.data.len() { return false }
+    // Padding bytes are checked only for bounds; per spec they are zero.
+    r.pos += pad
+    true
+}
+
+pub fn Reader.u8(mut r: Reader) -> Option<u8> {
+    if r.pos >= r.data.len() { return .None }
+    let v = r.data[r.pos]
+    r.pos += 1
+    .Some(v)
+}
+
+pub fn Reader.u16(mut r: Reader) -> Option<u16> {
+    if !r.align(2) || r.pos + 2 > r.data.len() { return .None }
+    let b0 = r.data[r.pos].to_u16()
+    let b1 = r.data[r.pos + 1].to_u16()
+    r.pos += 2
+    .Some(if r.le { b0 | (b1 << 8) } else { (b0 << 8) | b1 })
+}
+
+pub fn Reader.u32(mut r: Reader) -> Option<u32> {
+    if !r.align(4) || r.pos + 4 > r.data.len() { return .None }
+    let b0 = r.data[r.pos].to_u32()
+    let b1 = r.data[r.pos + 1].to_u32()
+    let b2 = r.data[r.pos + 2].to_u32()
+    let b3 = r.data[r.pos + 3].to_u32()
+    r.pos += 4
+    .Some(if r.le { b0 | (b1 << 8) | (b2 << 16) | (b3 << 24) } else { (b0 << 24) | (b1 << 16) | (b2 << 8) | b3 })
+}
+
+pub fn Reader.i32(mut r: Reader) -> Option<i32> {
+    match r.u32() { .Some(v) => .Some(v.to_i32()), .None => .None }
+}
+
+pub fn Reader.bool(mut r: Reader) -> Option<bool> {
+    match r.u32() {
+        .Some(0) => .Some(false)
+        .Some(1) => .Some(true)
+        _ => .None
+    }
+}
+
+pub fn Reader.u64(mut r: Reader) -> Option<u64> {
+    if !r.align(8) || r.pos + 8 > r.data.len() { return .None }
+    let v = 0u64
+    if r.le {
+        for i in 0u64..8 { v = v | (r.data[r.pos + i].to_u64() << (i * 8)) }
+    } else {
+        for i in 0u64..8 { v = (v << 8) | r.data[r.pos + i].to_u64() }
+    }
+    r.pos += 8
+    .Some(v)
+}
+
+pub fn Reader.str(mut r: Reader) -> Option<str> {
+    let .Some(n_u32) = r.u32() else { return .None }
+    let n = n_u32.to_u64()
+    if n > MAX_STR || r.pos + n + 1 > r.data.len() { return .None }
+    if r.data[r.pos + n] != 0 { return .None }
+    let raw = r.data.view_of()[r.pos..r.pos + n]
+    r.pos += n + 1
+    (try std.text.from_utf8_slice(raw)).ok()
+}
+
+pub fn Reader.sig(mut r: Reader) -> Option<str> {
+    let .Some(n_u8) = r.u8() else { return .None }
+    let n = n_u8.to_u64()
+    if r.pos + n + 1 > r.data.len() { return .None }
+    if r.data[r.pos + n] != 0 { return .None }
+    let raw = r.data.view_of()[r.pos..r.pos + n]
+    r.pos += n + 1
+    (try std.text.from_utf8_slice(raw)).ok()
+}
+
+pub fn Reader.str_array(mut r: Reader) -> Option<Vec<str>> {
+    let .Some(byte_len_u32) = r.u32() else { return .None }
+    let byte_len = byte_len_u32.to_u64()
+    if byte_len > MAX_ARRAY || !r.align(4) || r.pos + byte_len > r.data.len() { return .None }
+    let end = r.pos + byte_len
+    let out: Vec<str> = []
+    while r.pos < end {
+        let .Some(s) = r.str() else { return .None }
+        if r.pos > end { return .None }
+        out.push(s)
+    }
+    .Some(move out)
+}
+
+pub fn Reader.i32_array(mut r: Reader) -> Option<Vec<i32>> {
+    let .Some(byte_len_u32) = r.u32() else { return .None }
+    let byte_len = byte_len_u32.to_u64()
+    if byte_len > MAX_ARRAY || byte_len % 4 != 0 || !r.align(4) || r.pos + byte_len > r.data.len() { return .None }
+    let end = r.pos + byte_len
+    let out: Vec<i32> = []
+    while r.pos < end {
+        let .Some(v) = r.i32() else { return .None }
+        out.push(v)
+    }
+    .Some(move out)
+}
+
+/// Alignment of the first type code in a D-Bus signature.
+priv fn type_align(b: u8) -> u64 {
+    match b {
+        121 => 1 // 'y'
+        103 => 1 // 'g'
+        118 => 1 // 'v'
+        110 => 2 // 'n'
+        113 => 2 // 'q'
+        98 => 4  // 'b'
+        105 => 4 // 'i'
+        117 => 4 // 'u'
+        115 => 4 // 's'
+        111 => 4 // 'o'
+        97 => 4  // 'a'
+        104 => 4 // 'h'
+        120 => 8 // 'x'
+        116 => 8 // 't'
+        100 => 8 // 'd'
+        40 => 8  // '('
+        123 => 8 // '{'
+        _ => 1
+    }
+}
+
+/// Finds the end offset (exclusive) of one complete D-Bus type starting at `at`.
+priv fn complete_type_end(sig: str, at: u64, depth: u64) -> Option<u64> {
+    if depth > MAX_DEPTH || at >= sig.len() { return .None }
+    let b = sig.byte(at)
+    match b {
+        121 | 98 | 110 | 113 | 105 | 117 | 120 | 116 | 100 | 115 | 111 | 103 | 104 | 118 => .Some(at + 1)
+        97 => complete_type_end(sig, at + 1, depth + 1)
+        40 | 123 => {
+            let close: u8 = if b == 40 { 41 } else { 125 }
+            let i = at + 1
+            let count = 0u64
+            while i < sig.len() && sig.byte(i) != close {
+                let .Some(next) = complete_type_end(sig, i, depth + 1) else { return .None }
+                i = next
+                count += 1
+            }
+            if i >= sig.len() || sig.byte(i) != close || count == 0 { return .None }
+            if b == 123 && count != 2 { return .None }
+            .Some(i + 1)
+        }
+        _ => .None
+    }
+}
+
+/// Skips one value matching the single complete type at `sig[at..sig.len()]`.
+pub fn Reader.skip_one(mut r: Reader, sig: str, at: u64, depth: u64) -> Option<u64> {
+    if depth > MAX_DEPTH || at >= sig.len() { return .None }
+    let b = sig.byte(at)
+    match b {
+        121 => { let _ = r.u8()?; .Some(at + 1) }
+        110 | 113 => { let _ = r.u16()?; .Some(at + 1) }
+        98 | 105 | 117 | 104 => { let _ = r.u32()?; .Some(at + 1) }
+        120 | 116 | 100 => { let _ = r.u64()?; .Some(at + 1) }
+        115 | 111 => { let _ = r.str()?; .Some(at + 1) }
+        103 => { let _ = r.sig()?; .Some(at + 1) }
+        118 => {
+            let .Some(vsig) = r.sig() else { return .None }
+            let .Some(end) = complete_type_end(vsig, 0, depth + 1) else { return .None }
+            if end != vsig.len() { return .None }
+            let _ = r.skip_one(vsig, 0, depth + 1)?;
+            .Some(at + 1)
+        }
+        97 => {
+            let .Some(elem_end) = complete_type_end(sig, at + 1, depth + 1) else { return .None }
+            let .Some(byte_len_u32) = r.u32() else { return .None }
+            let byte_len = byte_len_u32.to_u64()
+            if byte_len > MAX_ARRAY || !r.align(type_align(sig.byte(at + 1))) || r.pos + byte_len > r.data.len() { return .None }
+            let end_pos = r.pos + byte_len
+            // Primitive fixed-size arrays can skip in O(1); containers walk carefully.
+            let eb = sig.byte(at + 1)
+            if eb == 121 || eb == 110 || eb == 113 || eb == 98 || eb == 105 || eb == 117 || eb == 120 || eb == 116 || eb == 100 {
+                r.pos = end_pos
+            } else {
+                while r.pos < end_pos {
+                    let prev = r.pos
+                    let _ = r.skip_one(sig, at + 1, depth + 1)?;
+                    if r.pos <= prev || r.pos > end_pos { return .None }
+                }
+            }
+            .Some(elem_end)
+        }
+        40 | 123 => {
+            if !r.align(8) { return .None }
+            let close: u8 = if b == 40 { 41 } else { 125 }
+            let i = at + 1
+            while i < sig.len() && sig.byte(i) != close {
+                let .Some(next) = r.skip_one(sig, i, depth + 1) else { return .None }
+                i = next
+            }
+            if i >= sig.len() || sig.byte(i) != close { return .None }
+            .Some(i + 1)
+        }
+        _ => .None
+    }
+}
+
+pub struct Msg {
+    pub msg_type: u8 = 0
+    pub flags: u8 = 0
+    pub serial: u32 = 0
+    pub path: str = ""
+    pub iface: str = ""
+    pub member: str = ""
+    pub error_name: str = ""
+    pub reply_serial: u32 = 0
+    pub dest: str = ""
+    pub sender: str = ""
+    pub sig: str = ""
+    pub le: bool = true
+    /// Full message bytes (body starts at `body_pos`, so alignment matches the D-Bus spec).
+    pub raw: Vec<u8> = []
+    pub body_pos: u64 = 0
+}
+
+pub fn Msg.body_reader(m: Msg) -> Reader {
+    let data: Vec<u8> = []
+    for b in m.raw { data.push(b) }
+    Reader { data, pos: m.body_pos, le: m.le }
+}
+
+priv fn peek_u32(bytes: [u8], at: u64, le: bool) -> u32 {
+    let b0 = bytes[at].to_u32()
+    let b1 = bytes[at + 1].to_u32()
+    let b2 = bytes[at + 2].to_u32()
+    let b3 = bytes[at + 3].to_u32()
+    if le { b0 | (b1 << 8) | (b2 << 16) | (b3 << 24) } else { (b0 << 24) | (b1 << 16) | (b2 << 8) | b3 }
+}
+
+/// Checks whether `buf` begins with a complete framed message and returns its total byte length.
+/// Returns `Ok(.None)` if more bytes are needed, `Err(())` if the header is invalid or oversized.
+pub fn frame_len(buf: [u8]) -> Result<Option<u64>, ()> {
+    if buf.len() < 16 { return .Ok(.None) }
+    let endian = buf[0]
+    if endian != LE && endian != BE { return .Err(()) }
+    if buf[3] != 1 { return .Err(()) } // only protocol version 1
+    let le = endian == LE
+    let body_len = peek_u32(buf, 4, le).to_u64()
+    let fields_len = peek_u32(buf, 12, le).to_u64()
+    if body_len > MAX_MSG || fields_len > MAX_MSG { return .Err(()) }
+    let header_end = 16 + fields_len
+    let rem = header_end % 8
+    let body_pos = if rem == 0 { header_end } else { header_end + (8 - rem) }
+    let total = body_pos + body_len
+    if total > MAX_MSG { return .Err(()) }
+    if buf.len() < total { return .Ok(.None) }
+    .Ok(.Some(total))
+}
+
+/// Decodes one complete D-Bus message slice. Rejects malformed headers safely.
+pub fn decode_message(bytes: [u8]) -> Option<Msg> {
+    let .Ok(.Some(total)) = frame_len(bytes) else { return .None }
+    if total != bytes.len() { return .None }
+    let le = bytes[0] == LE
+    let r = reader_from(bytes, le)
+    let _ = r.u8()?; // endian
+    let msg_type = r.u8()?;
+    let flags = r.u8()?;
+    let _ = r.u8()?; // version
+    let body_len = r.u32()?.to_u64()
+    let serial = r.u32()?
+    if msg_type < 1 || msg_type > 4 { return .None }
+    let fields_len = r.u32()?.to_u64()
+    let fields_end = r.pos + fields_len
+    if fields_end > bytes.len() { return .None }
+    let m = Msg { msg_type, flags, serial, le }
+    let count = 0u64
+    while r.pos < fields_end {
+        count += 1
+        if count > MAX_FIELDS || !r.align(8) { return .None }
+        if r.pos >= fields_end { return .None }
+        let code = r.u8()?
+        let vsig = r.sig()?
+        if vsig.len() != 1 { return .None }
+        match code {
+            FIELD_PATH => if vsig == "o" { m.path = r.str()? } else { return .None }
+            FIELD_INTERFACE => if vsig == "s" { m.iface = r.str()? } else { return .None }
+            FIELD_MEMBER => if vsig == "s" { m.member = r.str()? } else { return .None }
+            FIELD_ERROR_NAME => if vsig == "s" { m.error_name = r.str()? } else { return .None }
+            FIELD_REPLY_SERIAL => if vsig == "u" { m.reply_serial = r.u32()? } else { return .None }
+            FIELD_DESTINATION => if vsig == "s" { m.dest = r.str()? } else { return .None }
+            FIELD_SENDER => if vsig == "s" { m.sender = r.str()? } else { return .None }
+            FIELD_SIGNATURE => if vsig == "g" { m.sig = r.sig()? } else { return .None }
+            _ => {
+                // Unknown header fields (e.g. UNIX_FDS) are skipped safely.
+                let _ = r.skip_one(vsig, 0, 0)?
+            }
+        }
+        if r.pos > fields_end { return .None }
+    }
+    if !r.align(8) { return .None }
+    if r.pos + body_len != bytes.len() { return .None }
+    m.body_pos = r.pos
+    for b in bytes { m.raw.push(b) }
+    .Some(move m)
+}
+
+// --- Non-blocking Unix socket connection --------------------------------------------------------
+
+pub struct Conn {
+    fd: std.os.Fd
+    pub wake: Option<ui.FdWake> = .None
+    pub unique_name: str = ""
+    pub next_serial: u32 = 1
+    pub dead: bool = false
+    rx: Vec<u8> = []
+    tx: Vec<Vec<u8>> = []
+    tx_off: u64 = 0
+}
+
+pub fn Conn.take_serial(mut c: Conn) -> u32 {
+    let s = c.next_serial
+    c.next_serial = if s == 0xffffffffu32 { 1u32 } else { s + 1 }
+    s
+}
+
+pub fn Conn.raw_fd(c: Conn) -> i32 { c.fd.borrow().raw_fd() }
+
+/// Connects to the session D-Bus socket, runs SASL EXTERNAL + Hello, and switches to non-blocking.
+/// Returns `.None` silently if D-Bus is absent, unreachable, or refuses auth.
+pub fn connect(addr: str, uid: u32, wake_kind: u32, mut sh: ui.Window) -> Option<Conn>
+    needs { ui.WindowHost, std.os.Libc }
+{
+    let .Some(sock_path) = parse_address(addr) else { return .None }
+    let fd = match move try std.os.unix_connect(sock_path) {
+        .Ok(f) => f
+        .Err(_) => return .None
+    }
+    let auth = "\0AUTH EXTERNAL ${hex_ascii_uid(uid)}\r\n"
+    if !(try { std.os.send_all(fd, std.bytes.of_str(auth))?; true } catch { std.os.Errno { .. } => false }) {
+        std.os.close_quiet(move fd)
+        return .None
+    }
+    let .Some(line) = read_auth_line(fd, HANDSHAKE_TIMEOUT_MS) else {
+        std.os.close_quiet(move fd)
+        return .None
+    }
+    if !line.starts_with("OK ") {
+        std.os.close_quiet(move fd)
+        return .None
+    }
+    if !(try { std.os.send_all(fd, std.bytes.of_str("BEGIN\r\n"))?; true } catch { std.os.Errno { .. } => false }) {
+        std.os.close_quiet(move fd)
+        return .None
+    }
+    if !(try { std.os.set_nonblocking(fd)?; true } catch { std.os.Errno { .. } => false }) {
+        std.os.close_quiet(move fd)
+        return .None
+    }
+    let wake = sh.watch_fd(fd.borrow().raw_fd(), wake_kind)
+    let c = Conn { fd, wake }
+    let .Some(reply) = c.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "Hello", "", [], HANDSHAKE_TIMEOUT_MS) else {
+        close(move c)
+        return .None
+    }
+    if reply.msg_type != MSG_METHOD_RETURN || reply.sig != "s" {
+        close(move c)
+        return .None
+    }
+    let br = reply.body_reader()
+    let .Some(name) = br.str() else {
+        close(move c)
+        return .None
+    }
+    c.unique_name = name
+    .Some(move c)
+}
+
+/// Connects without watching on a window (used in standalone unit/probe contexts if needed).
+pub fn close(move c: Conn) needs { ui.WindowHost, std.os.Libc } {
+    let Conn { fd, wake, .. } = move c
+    if wake is .Some(w) { w.close() }
+    std.os.close_quiet(move fd)
+}
+
+priv fn wait_readable(fd: i32, timeout_ms: i32) -> bool needs { std.os.Libc } {
+    let set = std.os.poll_batch(-1, std.os.POLLIN)
+    set.items[0] = std.os.PollFd { fd, events: std.os.POLLIN, revents: 0 }
+    let ready = try { std.os.Libc.poll(mut set, std.ffi.CNfds.from_u64(1), timeout_ms)? } catch { std.os.Errno { .. } => 0 }
+    ready > 0
+}
+
+priv fn read_auth_line(fd: std.os.Fd, timeout_ms: i32) -> Option<str> needs { std.os.Libc } {
+    let out: Vec<u8> = []
+    let one = std.buf.filled<u8>(1, 0)
+    while out.len() < 256 {
+        if !wait_readable(fd.borrow().raw_fd(), timeout_ms) { return .None }
+        let n = try { let into = std.buf.slice_mut<u8>(mut one, 0, 1); fd.read(mut into)? } catch { std.os.Errno { .. } => 0 }
+        if n <= 0 { return .None }
+        let b = one.get(0)
+        out.push(b)
+        if b == 10 { return (try std.text.from_utf8_slice(out.view_of())).ok() }
+    }
+    .None
+}
+
+/// Queues a message for non-blocking delivery and flushes as much as the socket takes now.
+pub fn Conn.send(mut c: Conn, move msg: Vec<u8>) needs { std.os.Libc } {
+    if c.dead || msg.len() > MAX_MSG || c.tx.len() >= MAX_OUTBOX { return }
+    c.tx.push(move msg)
+    c.flush()
+}
+
+pub fn Conn.flush(mut c: Conn) needs { std.os.Libc } {
+    while !c.dead && c.tx.len() > 0 {
+        let total = c.tx[0].len()
+        if c.tx_off >= total {
+            let _ = c.tx.try_remove(0)
+            c.tx_off = 0
+            continue
+        }
+        let slice = c.tx[0].view_of()[c.tx_off..total]
+        match try std.os.send(c.fd, slice) {
+            .Ok(n) => {
+                if n == 0 { c.dead = true; return }
+                c.tx_off += n
+            }
+            .Err(e) => {
+                if e.code == std.os.EAGAIN || e.code == std.os.EINTR { return }
+                c.dead = true
+                return
+            }
+        }
+    }
+}
+
+/// Reads available bytes without blocking and returns all complete decoded messages.
+/// Any unrelated unsolicited messages already queued during `call_sync` are buffered via `stash`.
+pub fn Conn.pump(mut c: Conn) -> Vec<Msg> needs { ui.WindowHost, std.os.Libc } {
+    let out: Vec<Msg> = []
+    if c.dead { return out }
+    c.flush()
+    let chunk = std.buf.filled<u8>(4096, 0)
+    let read_budget = 0u64
+    while !c.dead && read_budget < MAX_MSG * 2 {
+        match try { let into = std.buf.slice_mut<u8>(mut chunk, 0, 4096); c.fd.read(mut into)? } {
+            .Ok(n) => {
+                if n == 0 { c.dead = true; break }
+                read_budget += n
+                for b in chunk.view_of()[0..n] {
+                    if c.rx.len() >= MAX_MSG * 2 { c.dead = true; break }
+                    c.rx.push(b)
+                }
+            }
+            .Err(e) => {
+                if e.code != std.os.EAGAIN && e.code != std.os.EINTR { c.dead = true }
+                break
+            }
+        }
+    }
+    while !c.dead {
+        match frame_len(c.rx.view_of()) {
+            .Ok(.Some(total)) => {
+                let frame: Vec<u8> = []
+                for i in 0..total { frame.push(c.rx[i]) }
+                let rest: Vec<u8> = []
+                for i in total..c.rx.len() { rest.push(c.rx[i]) }
+                c.rx = move rest
+                if decode_message(frame.view_of()) is .Some(m) {
+                    out.push(move m)
+                } else {
+                    c.dead = true
+                    break
+                }
+            }
+            .Ok(.None) => break
+            .Err(_) => { c.dead = true; break }
+        }
+    }
+    if c.wake is .Some(w) { let _ = w.rearm() }
+    out
+}
+
+/// Sends a method call and waits up to `timeout_ms` for its reply.
+/// Unrelated messages received while waiting are returned in `pending` so the caller never drops them.
+pub fn Conn.call_sync_with_pending(mut c: Conn, dest: str, path: str, iface: str, member: str, sig: str, body: [u8], timeout_ms: i32, mut pending: Vec<Msg>) -> Option<Msg>
+    needs { ui.WindowHost, std.os.Libc }
+{
+    if c.dead { return .None }
+    let serial = c.take_serial()
+    c.send(encode_method_call(serial, dest, path, iface, member, sig, body))
+    // Keep nudging flush while waiting for a reply.
+    let tries: u64 = 0
+    while !c.dead && tries < 8 {
+        c.flush()
+        if !wait_readable(c.raw_fd(), timeout_ms) { break }
+        let msgs = c.pump()
+        let found: Option<Msg> = .None
+        for m in move msgs {
+            if (m.msg_type == MSG_METHOD_RETURN || m.msg_type == MSG_ERROR) && m.reply_serial == serial {
+                found = .Some(move m)
+            } else {
+                pending.push(move m)
+            }
+        }
+        if found is .Some(_) { return found }
+        tries += 1
+    }
+    .None
+}
+
+pub fn Conn.call_sync(mut c: Conn, dest: str, path: str, iface: str, member: str, sig: str, body: [u8], timeout_ms: i32) -> Option<Msg>
+    needs { ui.WindowHost, std.os.Libc }
+{
+    let dropped: Vec<Msg> = []
+    c.call_sync_with_pending(dest, path, iface, member, sig, body, timeout_ms, mut dropped)
+}
+
+// --- Tests ---------------------------------------------------------------------------------------
+
+test "parse_address extracts and unescapes unix:path entries" {
+    assert parse_address("unix:path=/run/user/1000/bus") == .Some("/run/user/1000/bus")
+    assert parse_address("unix:path=/tmp/dbus-abc,guid=1234") == .Some("/tmp/dbus-abc")
+    assert parse_address("tcp:host=127.0.0.1;unix:path=/tmp/a%20b,guid=1") == .Some("/tmp/a b")
+    assert parse_address("unix:abstract=/tmp/dbus-abc") is .None
+    assert parse_address("unix:path=/tmp/bad%00x") is .None
+    assert parse_address("unix:path=/tmp/bad%2") is .None
+    assert parse_address("unix:path=relative/bus") is .None
+    assert parse_address("") is .None
+}
+
+test "hex_ascii_uid encodes decimal UIDs for SASL EXTERNAL" {
+    assert hex_ascii_uid(0) == "30"
+    assert hex_ascii_uid(1000) == "31303030"
+}
+
+test "method call round-trips through encode and decode" {
+    let bw = writer()
+    bw.str("org.kde.StatusNotifierWatcher")
+    bw.i32(-42)
+    bw.bool(true)
+    bw.str_array(["one", "two"])
+    let raw = encode_method_call(7u32, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "Hello", "sibas", bw.buf.view_of())
+    assert frame_len(raw.view_of()) == .Ok(.Some(raw.len()))
+    let .Some(m) = decode_message(raw.view_of()) else { assert false; return }
+    assert m.msg_type == MSG_METHOD_CALL && m.serial == 7u32
+    assert m.dest == "org.freedesktop.DBus"
+    assert m.path == "/org/freedesktop/DBus"
+    assert m.iface == "org.freedesktop.DBus"
+    assert m.member == "Hello"
+    assert m.sig == "sibas"
+    let r = m.body_reader()
+    assert r.str() == .Some("org.kde.StatusNotifierWatcher")
+    assert r.i32() == .Some(-42)
+    assert r.bool() == .Some(true)
+    let .Some(arr) = r.str_array() else { assert false; return }
+    assert arr.len() == 2 && arr[0] == "one" && arr[1] == "two"
+    assert r.pos == r.len()
+}
+
+test "big-endian messages decode correctly" {
+    // Hand-built BE METHOD_RETURN with reply_serial=1, sig="s", body="hi"
+    let raw: Vec<u8> = [
+        BE, MSG_METHOD_RETURN, 0, 1,
+        0, 0, 0, 7, // body_len = 7 (u32 len=2 + "hi" + NUL)
+        0, 0, 0, 9, // serial = 9
+        0, 0, 0, 15, // fields_len = 15 (8 + 7)
+        // FIELD_REPLY_SERIAL (5), sig "u", value 1 (aligned at 4 -> pad 1)
+        5, 1, 117, 0, 0, 0, 0, 1,
+        // FIELD_SIGNATURE (8), sig "g", value "s" (aligned at 8)
+        8, 1, 103, 0, 1, 115, 0, 0,
+        // body aligned at 8: "hi"
+        0, 0, 0, 2, 104, 105, 0,
+    ]
+    let .Some(m) = decode_message(raw.view_of()) else { assert false; return }
+    assert !m.le && m.msg_type == MSG_METHOD_RETURN && m.serial == 9u32 && m.reply_serial == 1u32 && m.sig == "s"
+    let r = m.body_reader()
+    assert r.str() == .Some("hi")
+}
+
+test "skip_one skips nested arrays, structs, dicts and variants" {
+    let w = writer()
+    w.sig("s")
+    w.str("hello")
+    w.align(8)
+    let arr = w.begin_array(8)
+    w.struct_start()
+    w.str("k")
+    w.variant_u32(99u32)
+    w.end_array_aligned(arr, 8)
+    w.i32(123)
+    let r = reader_from(w.buf.view_of(), true)
+    assert r.skip_one("va{sv}i", 0, 0) == .Some(1)
+    assert r.skip_one("va{sv}i", 1, 0) == .Some(6)
+    assert r.i32() == .Some(123)
+}
+
+test "malformed, truncated, oversized and deep messages are rejected safely" {
+    // Truncated header
+    assert frame_len([LE, 1, 0, 1]) == .Ok(.None)
+    // Bad endian byte
+    let bad_endian: Vec<u8> = [99, 1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]
+    assert frame_len(bad_endian.view_of()) is .Err(_)
+    assert decode_message(bad_endian.view_of()) is .None
+    // Oversized body
+    let huge: Vec<u8> = [LE, 1, 0, 1, 0xff, 0xff, 0x10, 0, 1, 0, 0, 0, 0, 0, 0, 0]
+    assert frame_len(huge.view_of()) is .Err(_)
+    // Bad protocol version
+    let bad_ver: Vec<u8> = [LE, 1, 0, 2, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]
+    assert frame_len(bad_ver.view_of()) is .Err(_)
+    // Deep signature nesting rejected without recursion blowup
+    let deep = "aaaaaaaaaaaaaaaaaaaaai"
+    let r = reader_from([0, 0, 0, 0], true)
+    assert r.skip_one(deep, 0, 0) is .None
+    // Truncated string
+    let trunc_str = reader_from([10, 0, 0, 0, 65, 66, 0], true)
+    assert trunc_str.str() is .None
+    // Missing NUL terminator
+    let no_nul = reader_from([2, 0, 0, 0, 65, 66, 33], true)
+    assert no_nul.str() is .None
+}
