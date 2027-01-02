@@ -31,6 +31,7 @@ grep -Eq '^hidden.png .*hidden=1.*hidden=1.*hidden=1' window.log
 grep -Eq '^revealed.png .*hidden=0.*hidden=0.*hidden=0' window.log
 grep -Eq '^hidden-again.png .*hidden=1.*hidden=1.*hidden=1' window.log
 grep -Eq '^pinned.png .*hidden=0.*hidden=0.*hidden=0' window.log
+grep -Eq '^minimum.png window=[^ ]+ 240x140 ' window.log
 grep -Eq '^fullscreen.png .*fullscreen=1' window.log
 grep -Eq '^restored.png .*fullscreen=0' window.log
 

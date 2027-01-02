@@ -12,7 +12,13 @@ const BUTTON_W: f32 = 42.0
 const LINGER_NS: u64 = 350000000
 const AWAY_NS: u64 = 1500000000
 const BEAT_W: f32 = 69.0
-priv fn tab_x(f: Frame) -> f32 { f.inset + BEAT_W + 9.0 }
+priv fn beat_width(f: Frame) -> f32 {
+    if !f.native { return BEAT_W }
+    let room = f.w - f.inset - PLUS_W - 9.0 - f.tabs.to_f32() * 18.0
+    std.num.clamp(room, 0.0, BEAT_W)
+}
+
+priv fn tab_x(f: Frame) -> f32 { f.inset + beat_width(f) + 9.0 }
 const TAB_W: f32 = 170.0
 const PLUS_W: f32 = 30.0
 /// A tab narrower than this has no room for its name and its cross.
@@ -340,6 +346,7 @@ priv fn pt(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x, y) }
 /// The bar slides over the terminal, so no text row moves.
 pub fn draw<Msg>(f: Frame, tabs: [Tab], mut v: ui.View<Msg>) {
     if !f.own { return }
+    let f = Frame { tabs: tabs.len(), ..f }
     if f.shown <= 0.0 { marks(f, tabs, mut v); return }
     let clip = v.style(ui.Style { clip_children: true })
     // Pictures in a pane are drawn on the top layer, so what lies over panes must be there too.
@@ -377,7 +384,8 @@ priv fn tab<Msg>(f: Frame, t: Tab, i: u64, each: f32, cross: bool, mut v: ui.Vie
     // Colours blend in linear light, so the square keeps a low glow dim.
     let clip = v.style(ui.Style { clip_children: true, radius: 6.0, bg: .Some(ui.Color.from_rgb(pulse.theme.BLOOD, l.glow * l.glow * 0.8)) })
     v.row_ix(i, ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: tab_x(f) + each * i.to_f32() + l.dx, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-        let inner = ui.Insets { left: 8.0, top: 0.0, right: 6.0, bottom: 0.0 }
+        let pad = if f.native { std.num.clamp((each - 14.0) / 2.0, 0.0, 8.0) } else { 8.0 }
+        let inner = ui.Insets { left: pad, top: 0.0, right: std.num.min(pad, 6.0), bottom: 0.0 }
         v.row("tab", ui.Box { style: clip, w: .Fixed { pt: each - 4.0 }, h: .Fixed { pt: 24.0 }, align: .Center, gap: 7.0, pad: inner }) { mut v =>
             v.text("number", "${t.desk + 1}", digit)
             if t.note == .Failed { v.text("sign", "!", digit) }
@@ -449,17 +457,21 @@ priv fn paint(f: Frame, tabs: u64, mut c: ui.canvas.Ctx) {
         pt(0.0, 0.0), pt(22.0, 0.0), pt(28.0, 5.0), pt(33.0, 0.0), pt(38.0, 0.0), pt(43.0, 22.0)
         pt(50.0, 0.0), pt(56.0, 0.0), pt(62.0, 6.0), pt(BEAT_W, 0.0)
     ]
-    let head = std.num.min(BEAT_W * p.drawn, end - f.inset)
+    let width = beat_width(f)
+    let scale = width / BEAT_W
+    let head = std.num.min(width * p.drawn, end - f.inset)
     for i in 0..shape.len() - 1 {
         let (a, b) = (shape[i], shape[i + 1])
-        if a.x >= head { break }
-        let t = std.num.min((head - a.x) / (b.x - a.x), 1.0)
-        c.line(pt(f.inset + a.x, base - a.y * p.height), pt(f.inset + a.x + (b.x - a.x) * t, base - (a.y + (b.y - a.y) * t) * p.height), red)
+        let x = a.x * scale
+        let span = (b.x - a.x) * scale
+        if x >= head { break }
+        let t = std.num.min((head - x) / span, 1.0)
+        c.line(pt(f.inset + x, base - a.y * p.height), pt(f.inset + x + span * t, base - (a.y + (b.y - a.y) * t) * p.height), red)
     }
     c.line(pt(f.inset + head, base), pt(end, base), red)
     // Then the beat runs along the line to the other end and fades.
-    let front = f.inset + BEAT_W + (f.w - f.inset - BEAT_W) * p.run
-    if p.glow > 0.0 && front < end { c.line(pt(std.num.max(front - 110.0, f.inset + BEAT_W), base), pt(front, base), hot) }
+    let front = f.inset + width + (f.w - f.inset - width) * p.run
+    if p.glow > 0.0 && front < end { c.line(pt(std.num.max(front - 110.0, f.inset + width), base), pt(front, base), hot) }
 
     let mid = BAR_H / 2.0 - 1.0
     let (close, max, min) = (f.w - BUTTON_W * 0.5, f.w - BUTTON_W * 1.5, f.w - BUTTON_W * 2.5)
