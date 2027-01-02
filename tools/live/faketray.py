@@ -7,6 +7,7 @@ Commands on stdin, one per line:
   inspect <tag>   read SNI properties + dbusmenu layout and save icons for <tag>
   click           call StatusNotifierItem.Activate(0, 0)
   menu <id>       call AboutToShow(0) then Event(id, "clicked", "", 0)
+  burst           open the menu 40 times without waiting: AboutToShow(0) and GetLayout at once
   quit            exit cleanly (used to test tray host restart)
 """
 import json
@@ -282,6 +283,37 @@ def do_menu(item_id):
         log("MENU_EVENT_ERR", repr(exc))
 
 
+def do_burst():
+    if not last_service:
+        log("BURST_FAIL", "no registered item")
+        return
+    wait = GLib.MainLoop()
+    got = []
+
+    def answered(conn, result, what):
+        try:
+            conn.call_finish(result)
+            got.append("ok")
+        except GLib.Error as exc:
+            got.append(what + ": " + exc.message)
+        if len(got) == 2:
+            wait.quit()
+
+    for n in range(40):
+        got.clear()
+        for what, args in (("AboutToShow", GLib.Variant("(i)", (0,))), ("GetLayout", GLib.Variant("(iias)", (0, -1, [])))):
+            bus.call(last_service, MENU_PATH, MENU_IFACE, what, args, None, Gio.DBusCallFlags.NONE, 400, None, answered, what)
+            # Lands the second call at a different point of answering the first.
+            bus.flush_sync(None)
+            time.sleep(n * 0.00005)
+        wait.run()
+        if got != ["ok", "ok"]:
+            log("BURST_FAIL", got)
+            return
+        time.sleep(0.03)
+    log("BURST_OK")
+
+
 def command(source, condition):
     line = sys.stdin.readline()
     if not line:
@@ -296,6 +328,8 @@ def command(source, condition):
         do_click()
     elif cmd == "menu" and len(parts) >= 2:
         do_menu(int(parts[1]))
+    elif cmd == "burst":
+        do_burst()
     elif cmd == "quit":
         log("WATCHER_QUIT")
         loop.quit()

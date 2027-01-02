@@ -565,6 +565,9 @@ priv fn Tray.release_sni(mut t: Tray) needs { ui.WindowHost, std.os.Libc } {
         let rw = pulse.dbus.writer()
         rw.str(t.bus_name)
         let _ = t.conn[0].call_sync_with_pending(DBUS_NAME, DBUS_PATH, DBUS_NAME, "ReleaseName", "s", rw.buf.view_of(), KGA_TIMEOUT_MS, mut t.pending)
+    } else if t.active() {
+        // Registered under the connection's own name, which only goes with the connection.
+        t.disconnect()
     }
     t.bus_name = ""
     t.registered = false
@@ -610,6 +613,11 @@ priv fn Tray.discover_kga(mut t: Tray) needs { ui.WindowHost, std.os.Libc } {
     t.kga_action = move found
     t.kga_present = true
     t.refresh_kga_key()
+}
+
+/// The key as it is now. At login kglobalaccel may answer too late for the first look.
+priv fn Tray.look_up_key(mut t: Tray) needs { ui.WindowHost, std.os.Libc } {
+    if t.kga_present { t.refresh_kga_key() } else { t.discover_kga() }
 }
 
 /// Reads the user's current key binding for `pulse-toggle.desktop` without modifying it.
@@ -707,6 +715,9 @@ priv fn Tray.reply_err(mut t: Tray, m: pulse.dbus.Msg, name: str, text: str) nee
     t.conn[0].send(pulse.dbus.encode_error(serial, m.sender, m.serial, name, text))
 }
 
+/// Whether messages taken off the socket during a call still wait for `hear`.
+pub fn Tray.waiting(t: Tray) -> bool { t.active() && t.pending.len() > 0 }
+
 /// Processes any incoming D-Bus messages without blocking and returns tray actions to run.
 pub fn Tray.hear(mut t: Tray) -> Vec<Action> needs { ui.WindowHost, std.os.Libc } {
     let acts: Vec<Action> = []
@@ -718,9 +729,14 @@ pub fn Tray.hear(mut t: Tray) -> Vec<Action> needs { ui.WindowHost, std.os.Libc 
     for m in move t.conn[0].pump() {
         incoming.push(move m)
     }
-    for m in move incoming {
-        let a = t.dispatch(m)
-        if a != .None { acts.push(a) }
+    // An answer may ask kglobalaccel something, and what arrives meanwhile is already off the
+    // socket, so nothing would wake us for it.
+    while incoming.len() > 0 {
+        for m in move std.mem.replace(mut incoming, Vec.new<pulse.dbus.Msg>()) {
+            let a = t.dispatch(m)
+            if a != .None { acts.push(a) }
+        }
+        for p in move std.mem.replace(mut t.pending, Vec.new<pulse.dbus.Msg>()) { incoming.push(move p) }
     }
     if t.conn.len() > 0 && t.conn[0].dead { t.disconnect() }
     acts
@@ -904,7 +920,7 @@ priv fn Tray.handle_menu(mut t: Tray, m: pulse.dbus.Msg) -> Action needs { ui.Wi
             has_shortcut: t.state.has_shortcut,
             turkish: t.state.turkish,
         }
-        if t.kga_present { t.refresh_kga_key() }
+        t.look_up_key()
         let changed = !same_menu_state(before, t.state)
         if changed { t.revision += 1 }
         let w = pulse.dbus.writer()
@@ -961,7 +977,8 @@ priv fn Tray.handle_menu(mut t: Tray, m: pulse.dbus.Msg) -> Action needs { ui.Wi
 /// calls `org.kde.KGlobalAccel.setInactive` first so the global key immediately reaches games
 /// and does not restart Pulse.
 pub fn close(move t: Tray, release_shortcut: bool) needs { ui.WindowHost, std.os.Libc } {
-    if release_shortcut && t.active() && t.kga_present {
+    if release_shortcut && t.active() {
+        if !t.kga_present { t.discover_kga() }
         t.deactivate_kga()
         if t.conn.len() > 0 { t.conn[0].flush() }
     }

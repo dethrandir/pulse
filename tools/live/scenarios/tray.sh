@@ -167,6 +167,11 @@ main() {
     grep -q '"label": "Quit"' "$PT_OUT/tray.log" || { echo "FAIL: menu missing Quit"; return 1; }
     echo "PASS: F12 opens drop-down and menu layout verified"
 
+    # A host may ask for the layout without waiting for AboutToShow to be answered.
+    _tray_cmd "burst" 3
+    grep -q "BURST_OK" "$PT_OUT/tray.log" || { echo "FAIL: a menu call was left unanswered: $(grep BURST "$PT_OUT/tray.log")"; return 1; }
+    echo "PASS: menu calls sent together are all answered"
+
     # 4. Left-click tray icon hides the drop-down and flips label to Show.
     _tray_cmd "click" 0.8
     _tray_cmd "inspect hidden" 0.4

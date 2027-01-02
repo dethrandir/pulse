@@ -620,6 +620,8 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
     let typed = false
     let meter = pulse.meter.new(app.meter)
     let open = true
+    // Only a quit the user chose lets go of the drop-down's key, not the session ending.
+    let chosen = false
     // Whether the drop-down has a surface on screen. A normal window is always there.
     let mapped = false
     // A picture without a window has its GPU from the start.
@@ -691,6 +693,7 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
                     .Quit => {
                         if confirm_close(mut app, true) == .Quit {
                             open = false
+                            chosen = true
                             break
                         }
                         // Show the drop-down so the close warning is visible.
@@ -837,6 +840,7 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
         if hold is .Some(ms) { if visible { wait = std.num.min(wait, ms) } }
         if !drawable { wait = std.num.min(wait, 2) }
         if hunting.len() > 0 { wait = std.num.min(wait, 20) }
+        if tray.waiting() { wait = 0 }
         let wake_none = false
         for i in 0..app.panes.len() {
             if shells.lines[i].wake is .None { wake_none = true; wait = std.num.min(wait, 4) }
@@ -906,7 +910,7 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
             perform(mut asked, mut app, mut shells, sh, at)
             match wish {
                 .None => {}
-                .Quit => { open = false; break }
+                .Quit => { open = false; chosen = ev.kind != ui.engine.EV_QUIT; break }
                 .Hide => if app.drop is .Some(was) { let d = was; d.hide(); app.drop = .Some(d) }
                 // A window without room or processes to spare keeps the panes it has.
                 .Open => { let _ = open_pane(mut app, mut shells, sh, at, mut asked) }
@@ -970,7 +974,7 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
     }
     if opts.shot is .None { linger(mut app, mut scene, mut guard, mut sh, mut evs) }
     scene.close()
-    !open
+    chosen
 }
 
 /// Forgets what only a surface on screen has: where the pointer was, an open menu, pictures in
