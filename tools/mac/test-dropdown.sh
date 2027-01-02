@@ -156,7 +156,8 @@ env HOME="$idle_home" TMPDIR="$work" SHELL=/bin/zsh \
     PULSE_MAC_SCENARIO="$work/idle-normal.scenario" \
     "$app/Contents/MacOS/pulse" >> "$out/idle-causes.log" 2>&1
 
-# 2c) Diagnose bundled Pulse.app auto-starting PulseDrop.app using the runner's real HOME/TMPDIR.
+# 2c) Strict check: bundled Pulse.app auto-starts hidden PulseDrop.app using the runner's real HOME/TMPDIR.
+# No PULSE_MAC_SCENARIO is set so this matches real use (and prevents PulseDrop from inheriting a quit scenario).
 real_uid=$(id -u)
 real_tmp="${TMPDIR:-/tmp}"
 real_tmp="${real_tmp%/}"
@@ -167,61 +168,98 @@ if [ -e "$real_cfg" ]; then
     had_real_cfg=1
     cp "$real_cfg" "$work/real-pulse.toml.bak"
 fi
-mkdir -p "$(dirname "$real_cfg")"
-rm -rf "$real_run"
-cat > "$work/helper-start.scenario" <<'SCENARIO'
-helper-info
-wait 2000
-quit
-SCENARIO
-{
-    echo "=== helper-autostart diagnostic ==="
-    echo "app=$app"
-    echo "drop=$drop"
-    echo "HOME=$HOME TMPDIR=${TMPDIR:-<unset>} real_run=$real_run"
-    printf 'always_show_bar = true\nborder = true\n[drop_down]\nenabled = true\nwidth = 80\nheight = 40\nhotkey = "ctrl+`"\n' > "$real_cfg"
-    PULSE_MAC_SCENARIO="$work/helper-start.scenario" \
-        PULSE_SCENARIO_START_HELPER=1 \
-        "$app/Contents/MacOS/pulse" 2>&1 || echo "main-exit=$?"
-    echo "--- after Pulse.app (before any direct open) ---"
-    for i in 1 2 3; do
-        sleep 1
-        echo "--- poll $i ---"
-        ps aux | grep -i '[p]ulse' || true
-        ls -la "$real_run" 2>/dev/null || echo "(no $real_run)"
-        if [ -f "$real_run/drop-down-mac.log" ]; then
-            echo "drop-down-mac.log:"
-            cat "$real_run/drop-down-mac.log"
-        fi
-        if [ -f "$real_run/drop-down-mac.hotkey" ]; then
-            echo "drop-down-mac.hotkey:"
-            cat "$real_run/drop-down-mac.hotkey"
-        fi
-    done
-    if ! pgrep -f "PulseDrop.app/Contents/MacOS/pulse" >/dev/null 2>&1; then
-        echo "--- direct open probe (Pulse.app did not leave a helper running) ---"
-        /usr/bin/open -g --stderr "$work/direct-open.stderr" "$drop" --args --drop-down --hidden </dev/null >"$work/direct-open.out" 2>"$work/direct-open.err"
-        echo "direct-open-exit=$?"
-        cat "$work/direct-open.out" "$work/direct-open.err" "$work/direct-open.stderr" 2>/dev/null || true
-        for i in 4 5; do
-            sleep 1
-            echo "--- direct poll $i ---"
-            ps aux | grep -i '[p]ulse' || true
-            ls -la "$real_run" 2>/dev/null || echo "(no $real_run)"
-            if [ -f "$real_run/drop-down-mac.log" ]; then cat "$real_run/drop-down-mac.log"; fi
-            if [ -f "$real_run/drop-down-mac.hotkey" ]; then cat "$real_run/drop-down-mac.hotkey"; fi
-        done
-    fi
-    # Clean up any helper launched during the diagnostic.
-    pkill -f "$drop/Contents/MacOS/pulse" 2>/dev/null || true
-    sleep 0.5
+cleanup_real() {
+    pkill -f "PulseDrop.app/Contents/MacOS/pulse" 2>/dev/null || true
+    pkill -f "Pulse.app/Contents/MacOS/pulse" 2>/dev/null || true
     rm -rf "$real_run"
     if [ "$had_real_cfg" -eq 1 ]; then
         cp "$work/real-pulse.toml.bak" "$real_cfg"
     else
         rm -f "$real_cfg"
     fi
+    cleanup
+}
+trap cleanup_real EXIT
+
+mkdir -p "$(dirname "$real_cfg")"
+rm -rf "$real_run"
+pkill -f "PulseDrop.app/Contents/MacOS/pulse" 2>/dev/null || true
+pkill -f "Pulse.app/Contents/MacOS/pulse" 2>/dev/null || true
+printf 'always_show_bar = true\nborder = true\n[drop_down]\nenabled = true\nwidth = 80\nheight = 40\nhotkey = "ctrl+`"\n' > "$real_cfg"
+
+{
+    echo "=== helper-autostart strict test ==="
+    # 1) Start Pulse.app; helper must start hidden and register ctrl+`.
+    "$app/Contents/MacOS/pulse" >"$work/main1.out" 2>"$work/main1.err" &
+    main1_pid=$!
+    helper_pid=""
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        sleep 0.5
+        helper_pid=$(pgrep -f "PulseDrop.app/Contents/MacOS/pulse --drop-down --hidden" | head -n 1 || true)
+        if [ -n "$helper_pid" ] && [ -S "$real_run/drop-down-mac.ctl" ] && [ -f "$real_run/drop-down-mac.hotkey" ]; then
+            break
+        fi
+    done
+    echo "main1_pid=$main1_pid helper_pid=${helper_pid:-MISSING}"
+    ps aux | grep -i '[p]ulse' || true
+    test -n "$helper_pid"
+    test -S "$real_run/drop-down-mac.ctl"
+    grep -Fx 'ok ctrl+`' "$real_run/drop-down-mac.hotkey"
+    helper_count=$(pgrep -f "PulseDrop.app/Contents/MacOS/pulse" | wc -l | tr -d ' ')
+    echo "after-first-main count=$helper_count"
+    test "$helper_count" -eq 1
+
+    # 2) Start a second Pulse.app; still only one helper with the same PID.
+    "$app/Contents/MacOS/pulse" >"$work/main2.out" 2>"$work/main2.err" &
+    main2_pid=$!
+    sleep 2
+    helper_count2=$(pgrep -f "PulseDrop.app/Contents/MacOS/pulse" | wc -l | tr -d ' ')
+    helper_pid2=$(pgrep -f "PulseDrop.app/Contents/MacOS/pulse" | head -n 1)
+    echo "after-second-main count=$helper_count2 pid=$helper_pid2"
+    test "$helper_count2" -eq 1
+    test "$helper_pid2" = "$helper_pid"
+
+    # 3) Quit both Pulse.app processes; helper must stay alive and answer pulse toggle.
+    kill "$main1_pid" "$main2_pid" 2>/dev/null || true
+    wait "$main1_pid" "$main2_pid" 2>/dev/null || true
+    sleep 0.5
+    "$app/Contents/MacOS/pulse" toggle
+    sleep 0.5
+    helper_pid3=$(pgrep -f "PulseDrop.app/Contents/MacOS/pulse" | head -n 1)
+    echo "after-main-quit-toggle pid=$helper_pid3"
+    test "$helper_pid3" = "$helper_pid"
+    "$app/Contents/MacOS/pulse" toggle
+    sleep 0.5
+
+    # Stop helper cleanly before testing enabled = false.
+    kill "$helper_pid" 2>/dev/null || true
+    for _ in 1 2 3 4 5 6; do
+        pgrep -f "PulseDrop.app/Contents/MacOS/pulse" >/dev/null 2>&1 || break
+        sleep 0.5
+    done
+    rm -rf "$real_run"
+
+    # 4) With enabled = false, Pulse.app must NOT start PulseDrop.app.
+    printf 'always_show_bar = true\nborder = true\n[drop_down]\nenabled = false\nwidth = 80\nheight = 40\nhotkey = "ctrl+`"\n' > "$real_cfg"
+    "$app/Contents/MacOS/pulse" >"$work/main3.out" 2>"$work/main3.err" &
+    main3_pid=$!
+    sleep 2.5
+    helper_count_off=$(pgrep -f "PulseDrop.app/Contents/MacOS/pulse" | wc -l | tr -d ' ')
+    echo "enabled-false count=$helper_count_off"
+    test "$helper_count_off" -eq 0
+    test ! -e "$real_run/drop-down-mac.ctl"
+    kill "$main3_pid" 2>/dev/null || true
+    wait "$main3_pid" 2>/dev/null || true
+    echo "helper-autostart strict checks PASSED"
 } > "$out/helper-autostart.log" 2>&1
+
+trap cleanup EXIT
+rm -rf "$real_run"
+if [ "$had_real_cfg" -eq 1 ]; then
+    cp "$work/real-pulse.toml.bak" "$real_cfg"
+else
+    rm -f "$real_cfg"
+fi
 
 # 3) Focus return: launch Pulse.app as the frontmost regular app, then show and hide PulseDrop.app.
 open --stdout "$out/main-app.log" --stderr "$out/main-app.err" "$app"

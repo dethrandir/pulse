@@ -267,8 +267,7 @@ int32_t pulse_mac_should_start_drop_helper(void) {
             return 0;
         }
 #ifdef PULSE_MAC_SCENARIO
-        NSDictionary<NSString *, NSString *> *env = NSProcessInfo.processInfo.environment;
-        if (env[@"PULSE_MAC_SCENARIO"] && ![env[@"PULSE_SCENARIO_START_HELPER"] isEqualToString:@"1"]) {
+        if (NSProcessInfo.processInfo.environment[@"PULSE_MAC_SCENARIO"]) {
             return 0;
         }
 #endif

@@ -2,7 +2,6 @@
 extern uint64_t blood_ui_screenshot(uint64_t host, const uint8_t *path, uint64_t path_len);
 uint64_t pulse_mac_key_label(uint32_t vk, uint8_t *out, uint64_t capacity);
 int32_t pulse_mac_autostart(int32_t action);
-int32_t pulse_mac_should_start_drop_helper(void);
 
 static EventHotKeyRef scenario_conflict_hk = NULL;
 
@@ -158,14 +157,6 @@ static void scenario_step(uint64_t host, NSWindow *window, NSArray<NSString *> *
         fprintf(stderr, "autostart-info bundlePath=%s ext=%s bundleId=%s rawStatus=%ld pulseCode=%d\n",
                 bundlePath.UTF8String, ext.UTF8String, bundleId.UTF8String,
                 (long)service.status, (int)pulse_mac_autostart(0));
-        fflush(stderr);
-    } else if ([command isEqualToString:@"helper-info"]) {
-        fprintf(stderr, "helper-info should_start=%d bundlePath=%s exePath=%s home=%s tmpdir=%s\n",
-                (int)pulse_mac_should_start_drop_helper(),
-                NSBundle.mainBundle.bundleURL.path.UTF8String ?: "(none)",
-                NSBundle.mainBundle.executablePath.UTF8String ?: "(none)",
-                getenv("HOME") ?: "(unset)",
-                getenv("TMPDIR") ?: "(unset)");
         fflush(stderr);
     } else if ([command isEqualToString:@"drop-shot"] && fields.count == 2) {
         const char *path = fields[1].fileSystemRepresentation;
