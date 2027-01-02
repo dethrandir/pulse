@@ -12,6 +12,7 @@ if ! "$cc" -std=c23 -x c -fsyntax-only /dev/null >/dev/null 2>&1; then
     c23_flag=-std=c2x
 fi
 
+is_compile_only=0
 n=$#
 i=0
 while [ "$i" -lt "$n" ]; do
@@ -19,6 +20,10 @@ while [ "$i" -lt "$n" ]; do
     shift
     i=$((i + 1))
     case "$a" in
+        -c|-S|-E|-fsyntax-only)
+            is_compile_only=1
+            set -- "$@" "$a"
+            ;;
         -Wl,-rpath,/usr/local/lib|-Wl,-rpath=/usr/local/lib)
             continue
             ;;
@@ -26,11 +31,13 @@ while [ "$i" -lt "$n" ]; do
             set -- "$@" "$c23_flag"
             continue
             ;;
+        *)
+            set -- "$@" "$a"
+            ;;
     esac
-    set -- "$@" "$a"
 done
 
-exec "$cc" \
-    -DUI_LINUX_HAS_WGPU=1 \
-    -Wl,-rpath,'$ORIGIN/../lib/pulse-terminal' \
-    "$@"
+if [ "$is_compile_only" -eq 1 ]; then
+    exec "$cc" -DUI_LINUX_HAS_WGPU=1 "$@"
+fi
+exec "$cc" -DUI_LINUX_HAS_WGPU=1 -Wl,-rpath,'$ORIGIN/../lib/pulse-terminal' "$@"
