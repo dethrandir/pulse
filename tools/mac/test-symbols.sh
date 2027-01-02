@@ -18,36 +18,11 @@ cp -R "$root/src" "$root/package.lock" "$work/"
 sed 's/"-fobjc-arc"/"-fobjc-arc", "-DPULSE_MAC_SCENARIO"/' "$root/package.blood" > "$work/package.blood"
 (cd "$work" && blood build --dev -o "$work/pulse-scenario")
 
-# Create a minimal 2-glyph test font (U+0041 'A' and U+E0A0) to verify user font priority.
-python3 - <<'PY' "$work/UserNerdTest.ttf"
-import sys
-from fontTools.fontBuilder import FontBuilder
-from fontTools.pens.ttGlyphPen import TTGlyphPen
-
-out = sys.argv[1]
-fb = FontBuilder(1000, isTTF=True)
-fb.setupGlyphOrder([".notdef", "A", "pl_branch"])
-fb.setupCharacterMap({0x0041: "A", 0xE0A0: "pl_branch"})
-def rect_glyph(x0, y0, x1, y1):
-    pen = TTGlyphPen(None)
-    pen.moveTo((x0, y0))
-    pen.lineTo((x1, y0))
-    pen.lineTo((x1, y1))
-    pen.lineTo((x0, y1))
-    pen.closePath()
-    return pen.glyph()
-fb.setupGlyf({
-    ".notdef": rect_glyph(50, 0, 450, 700),
-    "A": rect_glyph(50, 0, 550, 700),
-    "pl_branch": rect_glyph(100, 0, 500, 700),
-})
-fb.setupHorizontalMetrics({".notdef": (600, 50), "A": (600, 50), "pl_branch": (600, 100)})
-fb.setupHorizontalHeader(ascent=800, descent=-200)
-fb.setupNameTable({"familyName": "UserNerdTest", "styleName": "Regular"})
-fb.setupOS2()
-fb.setupPost()
-fb.font.save(out)
-PY
+# Create a minimal 2-glyph test font (U+0041 'A' and U+E0A0, UserNerdTest-Regular) with no
+# fontTools dependency on the runner, to verify user font priority over the bundled fallback.
+base64 -d > "$work/UserNerdTest.ttf" <<'B64'
+AAEAAAAKAIAAAwAgT1MvMkE5MjwAAAEoAAAAYGNtYXDBECA/AAABkAAAADxnbHlmNTqldgAAAdQAAABOaGVhZCTdpZwAAACsAAAANmhoZWEFegHEAAAA5AAAACRobXR4AooAlgAAAYgAAAAIbG9jYQAaADQAAAHMAAAACG1heHAABQAGAAABCAAAACBuYW1ltZi2tQAAAiQAAADDcG9zdM9zzs8AAALoAAAAMgABAAAAAQAA0nZP9F8PPPUAAwPoAAAAAOG3sQAAAAAA4bexAAAyAAACJgK8AAAAAwACAAAAAAAAAAEAAAMg/zgAAAJYADIAMgImAAEAAAAAAAAAAAAAAAAAAAABAAEAAAADAAQAAQAAAAAAAgAAAAAAAAAAAAAAAAAAAAAAAwJYAZAABQAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABEAAAAAAAAAAAAAAAPz8/PwAAAEHgoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAACWAAyADIAZAAAAAIAAAADAAAAFAADAAEAAAAUAAQAKAAAAAYABAABAAIAQeCg//8AAABB4KD////AH2IAAQAAAAAAAAAAAA0AGgAnAAEAMgAAAcICvAADAAAzIREhMgGQ/nACvAAAAQAyAAACJgK8AAMAADMhESEyAfT+DAK8AAABAGQAAAH0ArwAAwAAMyERIWQBkP5wArwAAAAAAAAGAE4AAQAAAAAAAQAMAAAAAQAAAAAAAgAHAAwAAQAAAAAABgAUABMAAwABBAkAAQAYACcAAwABBAkAAgAOAD8AAwABBAkABgAoAE1Vc2VyTmVyZFRlc3RSZWd1bGFyVXNlck5lcmRUZXN0LVJlZ3VsYXIAVQBzAGUAcgBOAGUAcgBkAFQAZQBzAHQAUgBlAGcAdQBsAGEAcgBVAHMAZQByAE4AZQByAGQAVABlAHMAdAAtAFIAZQBnAHUAbABhAHIAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwAAACQBAglwbF9icmFuY2gAAA==
+B64
 
 # Package a real Pulse.app (with nested PulseDrop.app) to verify both bundles carry their own fonts.
 bash "$root/tools/mac/bundle.sh" "$work/pulse-scenario" "$work/bundle" -

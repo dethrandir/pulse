@@ -373,7 +373,6 @@ static void scenario_step(uint64_t host, NSWindow *window, NSArray<NSString *> *
         if (font != base) CFRelease(font);
         CFRelease(base);
     } else if ([command isEqualToString:@"drop-config"] && fields.count >= 3) {
-    } else if ([command isEqualToString:@"drop-config"] && fields.count >= 3) {
         NSString *path = [NSProcessInfo processInfo].environment[@"PULSE_SCENARIO_CONFIG"];
         NSString *hotkey = fields.count >= 4 ? fields[3] : @"ctrl+`";
         if ([hotkey isEqualToString:@"EMPTY"]) hotkey = @"";
