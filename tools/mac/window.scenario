@@ -6,19 +6,19 @@ shot revealed.png
 # Hover the plus and click through to the next workspace twice.
 event 3 0 5440 256
 shot plus-hover.png
-event 4 65536 5440 256
-event 5 65536 5440 256
+event 4 0 5440 256
+event 5 0 5440 256
 event 3 0 8160 256
-event 4 65536 8160 256
-event 5 65536 8160 256
+event 4 0 8160 256
+event 5 0 8160 256
 shot tabs.png
 event 3 0 3520 256
 shot tab-hover.png
-event 4 65536 3520 256
-event 5 65536 3520 256
+event 4 0 3520 256
+event 5 0 3520 256
 # Input in the region AppKit reserves for the window controls.
-event 4 65536 240 256
-event 5 65536 240 256
+event 4 0 240 256
+event 5 0 240 256
 event 3 0 6400 2400
 wait 600
 shot hidden-again.png
@@ -36,8 +36,8 @@ shot panes.png
 event 7 8 44 0
 wait 600
 shot settings.png
-event 4 65536 10720 5952
-event 5 65536 10720 5952
+event 4 0 10720 5952
+event 5 0 10720 5952
 shot fonts.png
 event 7 0 27 0
 resize 80 50

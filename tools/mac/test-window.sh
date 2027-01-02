@@ -39,6 +39,7 @@ for pinned in false true; do
     printf 'wait 8500\n' > "$work/idle.scenario"
     PULSE_MAC_SCENARIO="$work/idle.scenario" "$work/pulse-scenario" > "idle-$pinned.log" 2>&1 &
     pid=$!
+    sleep 2
     for _ in 1 2 3 4 5; do
         sleep 1
         ps -p "$pid" -o %cpu=,time= >> "idle-$pinned.log"
