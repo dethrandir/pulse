@@ -498,9 +498,9 @@ priv fn template(turkish: bool) -> str {
     if !pulse.host.native_frame() { return text }
     text = text.replace("#font_size = 14", "#font_size = 14\n#option_as_alt = \"off\"")
     let hk_comment = if turkish {
-        "#enabled = true\n# Küresel açılır uçbirim kısayolu. Esc altındaki sol üst fiziksel tuşa bağlanır (ISO'da macOS tuş takası düzeltilir).\n# Kapatmak için \"\" yaz.\n#hotkey = \"ctrl+`\""
+        "#enabled = true\n# Genel açılır uçbirim kısayolu. Varsayılan: Esc'in hemen altındaki tuş.\n# Kapatmak için \"\" yaz.\n#hotkey = \"ctrl+`\""
     } else {
-        "#enabled = true\n# Global drop-down shortcut. Mapped to the top-left key below Esc (accounting for macOS ISO key swap).\n# Write \"\" to turn it off.\n#hotkey = \"ctrl+`\""
+        "#enabled = true\n# Global drop-down shortcut. Default: the key just below Esc.\n# Write \"\" to turn it off.\n#hotkey = \"ctrl+`\""
     }
     text = text.replace("#enabled = true", hk_comment)
     let linux = pulse.host.keys_for(false)

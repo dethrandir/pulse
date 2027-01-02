@@ -102,15 +102,12 @@ pub fn position_hint(c: Option<pulse.keys.Chord>, keycap: str, turkish: bool) ->
     if vk == VK_GRAVE {
         let cap = keycap.trim()
         if cap.len() > 0 && cap != "`" {
-            return if turkish { "Esc altındaki sol üst tuş (mevcut dizilimde $cap); ANSI ve ISO klavyelerde bu konuma eşlenir." }
-                else { "Top-left key below Esc ($cap on your layout); mapped there on both ANSI and ISO." }
+            return if turkish { "Esc'in hemen altındaki tuş ($cap)." } else { "The key just below Esc ($cap)." }
         }
-        return if turkish { "Esc altındaki sol üst tuş; ANSI ve ISO klavyelerde bu konuma eşlenir." }
-            else { "Top-left key below Esc; mapped there on both ANSI and ISO." }
+        return if turkish { "Esc'in hemen altındaki tuş." } else { "The key just below Esc." }
     }
     if vk == VK_SECTION {
-        return if turkish { "ISO klavyelerde sol Shift ile Z arasındaki tuş." }
-            else { "Extra key between Left Shift and Z on ISO keyboards." }
+        return if turkish { "Sol Shift ile Z arasındaki tuş." } else { "The key between left Shift and Z." }
     }
     ""
 }
@@ -188,10 +185,12 @@ test "display label and hint follow the active keyboard layout" {
     assert display_label(c, "<") == "⌃<"
     assert display_label(.Some(pulse.keys.Chord { ctrl: true, code: 63247 }), "") == "⌃F12"
     assert display_label(.None, "<") == ""
-    assert position_hint(c, "<", false).contains("(< on your layout)")
-    assert position_hint(c, "<", true).contains("Esc altındaki")
-    assert position_hint(c, "`", false).contains("Top-left key below Esc")
-    assert position_hint(.Some(pulse.keys.Chord { ctrl: true, code: 167 }), "\"", false).contains("ISO")
+    assert position_hint(c, "<", false) == "The key just below Esc (<)."
+    assert position_hint(c, "<", true) == "Esc'in hemen altındaki tuş (<)."
+    assert position_hint(c, "`", false) == "The key just below Esc."
+    assert position_hint(c, "`", true) == "Esc'in hemen altındaki tuş."
+    assert position_hint(.Some(pulse.keys.Chord { ctrl: true, code: 167 }), "\"", false) == "The key between left Shift and Z."
+    assert position_hint(.Some(pulse.keys.Chord { ctrl: true, code: 167 }), "\"", true) == "Sol Shift ile Z arasındaki tuş."
     assert position_hint(.Some(pulse.keys.Chord { ctrl: true, code: 117 }), "u", false) == ""
 }
 

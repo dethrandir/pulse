@@ -225,7 +225,7 @@ priv fn help(p: Panel, id: Id) -> str {
             .Unavailable => p.say("Unavailable outside Pulse.app.", "Pulse.app dışında kullanılamaz.")
             .ManagedInMain => p.say("Open Settings in Pulse.app to change this.", "Değiştirmek için Ayarlar'ı Pulse.app'te aç.")
             .Failed => p.say("Could not update Login Items.", "Oturum Açma Öğeleri güncellenemedi.")
-            _ => p.say("Managed by macOS Login Items. Off until you turn it on.", "macOS Oturum Açma Öğeleri ile yönetilir. Siz açana kadar kapalıdır.")
+            _ => p.say("Managed by macOS Login Items. Off until you turn it on.", "macOS Oturum Açma Öğeleri ile yönetilir. Sen açana kadar kapalıdır.")
         }
         _ => ""
     }

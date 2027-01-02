@@ -165,7 +165,7 @@ pub fn detach(log: str) -> bool needs { std.sys.Fs, std.os.Libc, std.sys.Process
         if drop_bundle_path(exe) is .Some(bundle) {
             if (try std.sys.Fs.exists(bundle)).ok() ?? false {
                 let cmd = std.sys.command("/bin/sh")
-                let script = "unset PULSE_SOCKET PULSE_PANE; /usr/bin/open -g --stderr \"$$2\" \"$$1\" --args --drop-down --hidden </dev/null >/dev/null 2>&1"
+                let script = "unset PULSE_SOCKET PULSE_PANE; /usr/bin/open -g --stderr \"$$2\" \"$$1\" --args --drop-down --hidden </dev/null >>\"$$2\" 2>&1"
                 for a in ["-c", script, "sh", bundle, log.clone()] { std.sys.arg(mut cmd, a) }
                 return try { std.sys.Process.run_status(cmd)?; true } catch { std.sys.IoError { .. } => false }
             }
