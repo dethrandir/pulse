@@ -1,10 +1,10 @@
 /// Waits for the settings and effect files to change, so an idle window has no reason to wake up
 /// and look at them.
-namespace pulse.watch
+namespace pulse.host
 
 extern service NotifySys {
-    fn init(flags: i32) -> i32 = "inotify_init1"
-    fn add(fd: i32, @ptr path: [u8], mask: u32) -> i32 = "inotify_add_watch"
+    @target(os: "linux") fn init(flags: i32) -> i32 = "inotify_init1"
+    @target(os: "linux") fn add(fd: i32, @ptr path: [u8], mask: u32) -> i32 = "inotify_add_watch"
     fn read(fd: i32, mut into: [u8]) -> i64 = "read"
 }
 
@@ -23,15 +23,18 @@ pub struct Eye {
     priv wired: bool = false
 }
 
-pub fn open(sh: ui.Window, now: u64) -> Eye needs { ui.WindowHost, NotifySys } {
-    let fd = NotifySys.init(FLAGS)
-    let wired = fd >= 0 && sh.watch_fd(fd, pulse.pane.event_kind()) is .Some(_)
-    Eye { fd, until: now + LOOK_NS, wired }
+pub fn watch_file(sh: ui.Window, now: u64) -> Eye needs { ui.WindowHost, NotifySys } {
+    if std.os.target() is .MacOs { Eye {} } else {
+        let fd = NotifySys.init(FLAGS)
+        let wired = fd >= 0 && sh.watch_fd(fd, pulse.pane.event_kind()) is .Some(_)
+        Eye { fd, until: now + LOOK_NS, wired }
+    }
 }
 
 /// Watches a file, or the folder it would appear in. Asking again is free and picks up a file
 /// that has been replaced.
 priv fn Eye.cover(e: Eye, path: str) needs { NotifySys } {
+    if std.os.target() is .MacOs { return }
     let at = path.clone()
     while at.len() > 0 {
         if NotifySys.add(e.fd, std.bytes.of_str("$at\0"), MASK) >= 0 { return }

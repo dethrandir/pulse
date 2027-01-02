@@ -36,21 +36,21 @@ pub fn smart(code: i32, mods: vt.KeyMods, has_selection: bool, clipboard_has_tex
 
 /// Every key of Pulse's own. `.None` turns one off.
 @derive(Copy, Eq, Show) pub struct Keys {
-    pub open: Option<Chord> = .Some(Chord { alt: true, code: 113 })
-    pub close: Option<Chord> = .Some(Chord { alt: true, shift: true, code: 113 })
-    pub zoom: Option<Chord> = .Some(Chord { alt: true, code: 122 })
-    pub jump: Option<Chord> = .Some(Chord { alt: true, code: 106 })
+    pub open: Option<Chord> = .None
+    pub close: Option<Chord> = .None
+    pub zoom: Option<Chord> = .None
+    pub jump: Option<Chord> = .None
     /// Held together with an arrow, or with a digit from 1 to 9.
-    pub focus: Option<Chord> = .Some(Chord { alt: true })
-    pub move_pane: Option<Chord> = .Some(Chord { alt: true, shift: true })
-    pub go: Option<Chord> = .Some(Chord { alt: true })
-    pub send: Option<Chord> = .Some(Chord { alt: true, shift: true })
+    pub focus: Option<Chord> = .None
+    pub move_pane: Option<Chord> = .None
+    pub go: Option<Chord> = .None
+    pub send: Option<Chord> = .None
     /// Ctrl+Z suspends, and with Shift it brings back. Shells cannot tell the two apart anyway.
-    pub back: Option<Chord> = .Some(Chord { ctrl: true, shift: true, code: 122 })
+    pub back: Option<Chord> = .None
     /// Only the drop-down has it, elsewhere the key is the program's.
-    pub pin: Option<Chord> = .Some(Chord { ctrl: true, shift: true, code: 112 })
+    pub pin: Option<Chord> = .None
     /// Ctrl+comma sends a terminal nothing of its own, so no shell misses it.
-    pub settings: Option<Chord> = .Some(Chord { ctrl: true, code: 44 })
+    pub settings: Option<Chord> = .None
 }
 
 const NAMED: [(str, i32); 17] = [
@@ -159,12 +159,12 @@ test "Ctrl+V reaches the program when the clipboard has no text" {
 test "Ctrl+Z is told apart from the key that brings back" {
     assert smart(122, vt.KeyMods { ctrl: true }, false, false) == .Stop
     assert smart(122, vt.KeyMods { ctrl: true, shift: true }, false, false) == .Pass
-    assert command(Keys {}, 90, vt.KeyMods { ctrl: true, shift: true }, false) == .Some(.Back)
-    assert command(Keys {}, 122, vt.KeyMods { ctrl: true }, false) is .None
+    assert command(pulse.host.default_keys(), 90, vt.KeyMods { ctrl: true, shift: true }, false) == .Some(.Back)
+    assert command(pulse.host.default_keys(), 122, vt.KeyMods { ctrl: true }, false) is .None
 }
 
 test "Alt keys act on panes, and the shell keeps its own" {
-    let k = Keys {}
+    let k = pulse.host.default_keys()
     let alt = vt.KeyMods { alt: true }
     let both = vt.KeyMods { alt: true, shift: true }
     assert command(k, 113, alt, false) == .Some(.Open)
@@ -192,7 +192,7 @@ test "a chord that would take a key from typing is refused" {
 }
 
 test "changed keys work and the old ones go back to the shell" {
-    let k = Keys { open: chord("ctrl+shift+t", false), zoom: .None, go: chord("ctrl", true) }
+    let k = Keys { open: chord("ctrl+shift+t", false), zoom: .None, go: chord("ctrl", true), ..pulse.host.default_keys() }
     assert command(k, 84, vt.KeyMods { ctrl: true, shift: true }, false) == .Some(.Open)
     assert command(k, 113, vt.KeyMods { alt: true }, false) is .None
     assert command(k, 122, vt.KeyMods { alt: true }, false) is .None
@@ -208,6 +208,6 @@ test "a recorded chord is written so that it reads back" {
     // A letter alone, Shift alone and a key without a name cannot be bound.
     assert spelled(Chord { code: 113 }) == "" && spelled(Chord { shift: true }) == ""
     assert spelled(Chord { ctrl: true, code: 63300 }) == ""
-    assert command(Keys {}, 44, vt.KeyMods { ctrl: true }, false) == .Some(.Settings)
-    assert command(Keys {}, 44, vt.KeyMods { ctrl: true }, true) is .None
+    assert command(pulse.host.default_keys(), 44, vt.KeyMods { ctrl: true }, false) == .Some(.Settings)
+    assert command(pulse.host.default_keys(), 44, vt.KeyMods { ctrl: true }, true) is .None
 }

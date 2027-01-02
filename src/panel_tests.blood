@@ -169,7 +169,7 @@ test "the settings key closes the panel, and other Pulse keys do nothing" {
 
 test "two jobs on one key are told, with the one that wins" {
     let p = new(false)
-    let k = pulse.keys.Keys {}
+    let k = pulse.host.default_keys()
     assert p.clash(k, 2) == ""
     k.zoom = k.open
     assert p.clash(k, 2) == "Also \"New pane\". \"New pane\" wins."
@@ -181,7 +181,7 @@ test "two jobs on one key are told, with the one that wins" {
     k.go = pulse.keys.chord("alt", true)
     k.send = k.go
     assert p.clash(k, 7).contains("Workspace")
-    assert new(true).clash(pulse.keys.Keys { zoom: pulse.keys.chord("alt+q", false) }, 2).contains("Yeni panel")
+    assert new(true).clash(pulse.keys.Keys { zoom: pulse.keys.chord("alt+q", false), ..pulse.host.default_keys() }, 2).contains("Yeni panel")
 }
 
 test "a command rule is added, edited and deleted" {

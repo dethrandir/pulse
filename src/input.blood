@@ -86,7 +86,7 @@ priv fn menu_opens(ev: ui.engine.HostEvent, mut app: App, sh: ui.Window, st: Han
 
 /// Gives the pointer to the header bar and the edges.
 priv fn frame_took(ev: ui.engine.HostEvent, mut app: App, mut sh: ui.Window, st: Hand, now: u64, mut asked: Vec<Asked>) -> Option<Wish>
-    needs { ui.WindowHost, pulse.frame.FrameSys }
+    needs { ui.WindowHost, pulse.host.FrameSys }
 {
     let left = ui.engine.button_from_mods(ev.mods) is .Left
     app.frame.tabs = app.tabs().len()
@@ -317,7 +317,7 @@ priv fn ask_took(ev: ui.engine.HostEvent, mut app: App, mut sh: ui.Window, mut s
 /// While the panel is open every key and the pointer are its own, so nothing reaches a program.
 /// The header bar and the window's edges still work.
 priv fn panel_took(ev: ui.engine.HostEvent, mut app: App, mut sh: ui.Window, st: Hand, now: u64, mut asked: Vec<Asked>) -> Option<Wish>
-    needs { ui.WindowHost, pulse.frame.FrameSys }
+    needs { ui.WindowHost, pulse.host.FrameSys }
 {
     let pointer = ev.kind == ui.engine.EV_MOVE || is_down(ev) || is_up(ev)
     let keyed = ev.kind == ui.engine.EV_KEY || ev.kind == ui.engine.EV_TEXT
@@ -434,7 +434,7 @@ priv fn command_took(c: pulse.keys.Command, mut app: App, now: u64, mut asked: V
 }
 
 priv fn handle(ev: ui.engine.HostEvent, mut app: App, mut scene: ui.Scene<u8>, mut sh: ui.Window, mut tracker: ui.terminal.InputTracker, mut st: Hand, now: u64, mut asked: Vec<Asked>) -> Wish
-    needs { ui.WindowHost, pulse.frame.FrameSys }
+    needs { ui.WindowHost, pulse.host.FrameSys }
 {
     if ev.kind == ui.engine.EV_QUIT { return .Quit }
     if is_down(ev) || ev.kind == ui.engine.EV_KEY || ev.kind == ui.engine.EV_TEXT { app.wake() }
@@ -447,7 +447,7 @@ priv fn handle(ev: ui.engine.HostEvent, mut app: App, mut scene: ui.Scene<u8>, m
 }
 
 priv fn route(ev: ui.engine.HostEvent, mut app: App, mut scene: ui.Scene<u8>, mut sh: ui.Window, mut tracker: ui.terminal.InputTracker, mut st: Hand, now: u64, mut out: Vec<ui.terminal.PaneAction>, mut asked: Vec<Asked>) -> Wish
-    needs { ui.WindowHost, pulse.frame.FrameSys }
+    needs { ui.WindowHost, pulse.host.FrameSys }
 {
     if ev.kind == ui.engine.EV_RESIZE {
         let (w, h) = (ev.a.to_f32() / 16.0, ev.b.to_f32() / 16.0)

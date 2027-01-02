@@ -36,20 +36,6 @@ const REST_NS: u64 = 50000000
 const SLIDE_NS: u64 = 160000000
 const DOUBLE_NS: u64 = 400000000
 
-const OWN: u64 = 1
-const MOVE: u64 = 2
-const RESIZE: u64 = 3
-const MINIMIZE: u64 = 4
-const MAXIMIZE: u64 = 5
-const STATE: u64 = 6
-/// On the drop-down's hidden surface: its share of the screen, which the next show puts it at.
-const PLACE: u64 = 7
-
-/// Window management from Pulse's fork of `ui`. Every call returns 0 where it is not supported.
-extern service FrameSys {
-    fn frame(host: u64, op: u64, arg: u64) -> u64 = "blood_linux_frame"
-}
-
 @derive(Copy, Eq, Show) pub enum Part { Pane, Bar, Minimize, Maximize, Close, Stay, Tab(u64), Shut(u64), Plus, Edge(u64) }
 
 pub struct Tab { pub desk: u64, pub name: str, pub here: bool, pub note: pulse.news.Note = .None, pub ms: u64 = 0, pub busy: bool = false }
@@ -308,21 +294,21 @@ pub fn Frame.release(mut f: Frame) -> Act {
     match from { .Close => .Close, .Minimize => .Minimize, .Maximize => .Maximize, .Stay => .Stay, .Tab(i) => .Tab(i), .Shut(i) => .Shut(i), .Plus => .Plus, _ => .Taken }
 }
 
-pub fn Frame.claim(mut f: Frame, host: u64) needs { FrameSys } { f.own = FrameSys.frame(host, OWN, 1) == 1 }
+pub fn Frame.claim(mut f: Frame, host: u64) needs { pulse.host.FrameSys } { f.own = pulse.host.frame_op(host, pulse.host.FRAME_OWN, 1) == 1 }
 
 /// Says how much of the screen the next show takes, in percent. False when it cannot be placed.
-pub fn place(host: u64, width: u64, height: u64) -> bool needs { FrameSys } { FrameSys.frame(host, PLACE, (width << 16) | height) == 1 }
+pub fn place(host: u64, width: u64, height: u64) -> bool needs { pulse.host.FrameSys } { pulse.host.frame_op(host, pulse.host.FRAME_PLACE, (width << 16) | height) == 1 }
 
-pub fn Frame.sync(mut f: Frame, host: u64) needs { FrameSys } {
-    if f.own { f.maximized = FrameSys.frame(host, STATE, 0) & 3 != 0 }
+pub fn Frame.sync(mut f: Frame, host: u64) needs { pulse.host.FrameSys } {
+    if f.own { f.maximized = pulse.host.frame_op(host, pulse.host.FRAME_STATE, 0) & 3 != 0 }
 }
 
-pub fn send(host: u64, act: Act) needs { FrameSys } {
+pub fn send(host: u64, act: Act) needs { pulse.host.FrameSys } {
     let _ = match act {
-        .Move => FrameSys.frame(host, MOVE, 0)
-        .Resize(e) => FrameSys.frame(host, RESIZE, e)
-        .Minimize => FrameSys.frame(host, MINIMIZE, 0)
-        .Maximize => FrameSys.frame(host, MAXIMIZE, 0)
+        .Move => pulse.host.frame_op(host, pulse.host.FRAME_MOVE, 0)
+        .Resize(e) => pulse.host.frame_op(host, pulse.host.FRAME_RESIZE, e)
+        .Minimize => pulse.host.frame_op(host, pulse.host.FRAME_MINIMIZE, 0)
+        .Maximize => pulse.host.frame_op(host, pulse.host.FRAME_MAXIMIZE, 0)
         _ => 0
     }
 }

@@ -28,7 +28,7 @@ pub struct Settings {
     pub size: f32 = 14.0
     /// The most frames a second, 0 to follow the display.
     pub max_fps: u64 = 0
-    pub keys: pulse.keys.Keys = pulse.keys.Keys {}
+    pub keys: pulse.keys.Keys = pulse.host.default_keys()
     /// The effect for each event, by name, or "none".
     pub clear: str = "drip"
     pub close_pane: str = "tv"
@@ -391,8 +391,7 @@ pub struct File {
 pub fn File.at(path: str) -> File { File { path: path.clone() } }
 
 pub fn file(home: str) -> File needs { std.sys.Env } {
-    let root = std.sys.Env.var("XDG_CONFIG_HOME") ?? ""
-    File { path: "${if root.starts_with("/") { root } else { "$home/.config" }}/pulse-terminal/pulse.toml" }
+    File { path: "${pulse.host.config_root(home)}/pulse-terminal/pulse.toml" }
 }
 
 /// The text of the file. A missing one is empty, and one that cannot be read is nothing.
@@ -630,7 +629,7 @@ test "an empty file and the files Pulse writes give the defaults" {
         let r = read(text, Settings {}, true)
         assert r.faults.len() == 0
         assert r.set.notifications && !r.set.calm && r.set.size == 14.0 && r.set.font == "" && r.set.max_fps == 0
-        assert r.set.keys == pulse.keys.Keys {}
+        assert r.set.keys == pulse.host.default_keys()
         assert r.set.clear == "drip" && r.set.close_pane == "tv" && r.set.close_window == "flatline" && r.set.open_window == "heartbeat"
     }
 }
@@ -651,7 +650,7 @@ test "an old file gets what it lacks and keeps what it has" {
     assert out.contains("\n\n# About keys.\n[keys]\nzoom = \"alt+x\" # my zoom\n#new_pane") && out.contains("#send = ")
     assert out.split("#notifications").len() == 2 && out.split("#zoom").len() == 1 && out.split("[keys]").len() == 2
     let r = read(out, Settings {}, false)
-    assert r.faults.len() == 0 && r.set.size == 12.0 && r.set.keys != pulse.keys.Keys {}
+    assert r.faults.len() == 0 && r.set.size == 12.0 && r.set.keys != pulse.host.default_keys()
     assert complete(out, false) is .None
 }
 
@@ -682,7 +681,7 @@ test "the written examples are settings that work" {
         assert live.contains("\nsend = ")
         let r = read(live, Settings {}, true)
         assert r.faults.len() == 0
-        assert r.set.keys == pulse.keys.Keys {}
+        assert r.set.keys == pulse.host.default_keys()
     }
 }
 
