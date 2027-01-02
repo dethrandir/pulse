@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build:
+  build-macos:
     runs-on: macos-15
     timeout-minutes: 25
     steps:
@@ -51,8 +51,114 @@ jobs:
             artifacts/package/pulse-macos-arm64.tar.gz
             artifacts/package/pulse-macos-arm64.tar.gz.sha256
 
+  build-linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            blood_arch: linux-x86_64
+            runner: ubuntu-22.04
+          - arch: aarch64
+            blood_arch: linux-arm64
+            runner: ubuntu-22.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check tag matches package.blood version
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          ver=$(sed -n 's/^[[:space:]]*version:[[:space:]]*"\([^"]*\)".*/\1/p' package.blood | head -n 1)
+          if [ "$tag" != "v$ver" ] && [ "${tag%%-*}" != "v$ver" ]; then
+            echo "tag $tag does not match package.blood version $ver" >&2
+            exit 1
+          fi
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ca-certificates curl gpg patchelf unzip git binutils \
+            libwayland-dev wayland-protocols libxkbcommon-dev \
+            libcairo2-dev libxcb1-dev libxcb-randr0-dev \
+            libharfbuzz-dev libfontconfig1-dev libfreetype-dev libdbus-1-dev
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/llvm-archive-keyring.gpg
+          echo "deb [signed-by=/usr/share/keyrings/llvm-archive-keyring.gpg] https://apt.llvm.org/jammy/ llvm-toolchain-jammy-19 main" | sudo tee /etc/apt/sources.list.d/llvm-19.list >/dev/null
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-19 lld-19
+          sudo ln -sf /usr/bin/ld.lld-19 /usr/local/bin/ld.lld
+      - name: Install Blood 0.0.28 and wgpu-native v29.0.1.1
+        env:
+          WGPU_INSTALL_SYSTEM: "1"
+        run: |
+          bash tools/linux/install-blood.sh "${{ matrix.blood_arch }}"
+          bash tools/linux/install-wgpu.sh "${{ matrix.arch }}"
+      - name: Check, test, and build release binary
+        env:
+          PULSE_CLANG: clang-19
+        run: |
+          export BLOOD_CC="$PWD/tools/linux/cc-wrapper.sh"
+          blood check
+          blood test
+          blood build --release -o "$RUNNER_TEMP/pulse-release"
+      - name: Package
+        run: |
+          mkdir -p artifacts/package
+          bash tools/linux/package.sh "$RUNNER_TEMP/pulse-release" "$WGPU_DIR" artifacts/package "${{ matrix.arch }}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pulse-linux-${{ matrix.arch }}
+          path: |
+            artifacts/package/pulse-linux-${{ matrix.arch }}.tar.gz
+            artifacts/package/pulse-linux-${{ matrix.arch }}.tar.gz.sha256
+
+  test-linux:
+    needs: build-linux
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: ubuntu-24.04
+            image: ubuntu:24.04
+            runner: ubuntu-24.04
+            arch: x86_64
+          - name: ubuntu-24.04-arm64
+            image: ubuntu:24.04
+            runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    container:
+      image: ${{ matrix.image }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: pulse-linux-${{ matrix.arch }}
+          path: dist
+      - name: Install minimal tools and verify missing-library check
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y --no-install-recommends curl ca-certificates python3 tar gzip coreutils findutils gawk sed grep
+          mkdir -p artifacts
+          bash tools/linux/test-package.sh dist artifacts --missing-libs-only
+      - name: Install runtime libraries, wget, and headless weston
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get install -y --no-install-recommends \
+            wget libwayland-client0 libxkbcommon0 libcairo2 libxcb1 libxcb-randr0 \
+            libharfbuzz0b libfontconfig1 libfreetype6 libvulkan1 mesa-vulkan-drivers \
+            fonts-dejavu-core weston
+      - name: Run full install, render, upgrade, and uninstall tests
+        run: bash tools/linux/test-package.sh dist artifacts
+
   publish:
-    needs: build
+    needs: [build-macos, build-linux, test-linux]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -62,6 +168,14 @@ jobs:
         with:
           name: pulse-macos-arm64
           path: dist
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: pulse-linux-x86_64
+          path: dist
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: pulse-linux-aarch64
+          path: dist
       - name: Publish prerelease
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -69,6 +183,10 @@ jobs:
           gh release create "$GITHUB_REF_NAME" \
             dist/pulse-macos-arm64.tar.gz \
             dist/pulse-macos-arm64.tar.gz.sha256 \
+            dist/pulse-linux-x86_64.tar.gz \
+            dist/pulse-linux-x86_64.tar.gz.sha256 \
+            dist/pulse-linux-aarch64.tar.gz \
+            dist/pulse-linux-aarch64.tar.gz.sha256 \
             --repo "$GITHUB_REPOSITORY" \
             --prerelease \
             --verify-tag \

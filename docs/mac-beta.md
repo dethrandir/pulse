@@ -2,7 +2,7 @@
 
 A quick check for someone with an Apple Silicon Mac running macOS 15 or later. It takes about ten minutes.
 
-1. **Install line**: Run `curl -fsSL https://raw.githubusercontent.com/dethrandir/pulse/main/install.sh | bash` -> it downloads the package, checks SHA-256, installs `Pulse.app` into `/Applications` (or `~/Applications` if `/Applications` is not writable), adds `~/.local/bin/pulse`, and prints no errors. (If `~/.local/bin` is not in `PATH`, add the line it prints to `~/.zshrc` and open a new terminal.)
+1. **Install line**: Run `curl -fsSL https://raw.githubusercontent.com/dethrandir/pulse/main/install.sh | sh` -> it downloads the package, checks SHA-256, installs `Pulse.app` into `/Applications` (or `~/Applications` if `/Applications` is not writable), adds `~/.local/bin/pulse`, and prints no errors. (If `~/.local/bin` is not in `PATH`, add the line it prints to `~/.zshrc` and open a new terminal.)
 2. **First start**: Open Pulse from Finder or Applications (no Gatekeeper "Open Anyway" prompt when installed via `curl`) -> a black terminal window opens with a live shell prompt and the red heartbeat icon appears in the Dock.
 3. **Non-US keyboard & Option characters**: On Turkish Q (or another non-US layout), type `Option+Q` (`@`), `Option` brackets/symbols, and accented letters like `ğ ü ş ı ö ç` -> characters appear normally and no pane shortcut fires.
 4. **Cmd keys**: Test `Cmd+D` (new pane), `Cmd+W` (close pane), `Cmd+Shift+Enter` (zoom), `Cmd+Option+arrows` (move focus), `Ctrl+Cmd+arrows` (move pane), `Cmd+1`/`Cmd+2` (workspaces), `Cmd+,` (settings), `Cmd+C`/`Cmd+V` (copy/paste), `Cmd+N` (new window, expect a second Dock icon), and `Cmd+Q` (warns once if a program is running) -> each key does what it says without sending garbage to the shell.
@@ -14,7 +14,7 @@ A quick check for someone with an Apple Silicon Mac running macOS 15 or later. I
 10. **Notification click**: Run `sleep 3 && pulse notify "Test from Pulse"` and switch to another app -> a macOS notification appears; clicking it brings Pulse forward to that pane.
 11. **Link click**: Print a URL (e.g. `echo https://example.com`) and open it via right-click > **Open link** (also note whether `Cmd+click` or `Ctrl+click` works) -> the URL opens in your default browser.
 12. **Start at login**: Enable login start in **Settings > Drop-down** (or run `pulse --autostart on`), restart or log out and back in, then press ``Ctrl+` `` -> the drop-down opens without launching Pulse first. (Turn it off again with `pulse --autostart off` if you do not want it.)
-13. **Uninstall**: Run `curl -fsSL https://raw.githubusercontent.com/dethrandir/pulse/main/install.sh | bash -s -- --uninstall` -> Pulse.app, `~/.local/bin/pulse`, caches, and the login item are removed while `~/.config/pulse-terminal` stays; running it a second time says `Pulse is not installed.` and succeeds.
+13. **Uninstall**: Run `curl -fsSL https://raw.githubusercontent.com/dethrandir/pulse/main/install.sh | sh -s -- --uninstall` -> Pulse.app, `~/.local/bin/pulse`, caches, and the login item are removed while `~/.config/pulse-terminal` stays; running it a second time says `Pulse is not installed.` and succeeds.
 
 ## What to send back if something goes wrong
 
