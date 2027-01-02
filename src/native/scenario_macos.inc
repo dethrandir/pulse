@@ -15,6 +15,17 @@ static void scenario_step(uint64_t host, NSWindow *window, NSArray<NSString *> *
     } else if ([command isEqualToString:@"event"] && fields.count == 5) {
         blood_ui_post_event(host, fields[1].integerValue, fields[2].integerValue,
                             fields[3].integerValue, fields[4].integerValue);
+    } else if ([command isEqualToString:@"native-key"] && fields.count == 5) {
+        NSEvent *key = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint
+            modifierFlags:(NSEventModifierFlags)fields[1].longLongValue
+            timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber
+            context:nil characters:fields[3] charactersIgnoringModifiers:fields[4]
+            isARepeat:NO keyCode:(unsigned short)fields[2].intValue];
+        [NSApp postEvent:key atStart:NO];
+    } else if ([command isEqualToString:@"clipboard"] && line.length > 10) {
+        NSPasteboard *clipboard = NSPasteboard.generalPasteboard;
+        [clipboard clearContents];
+        [clipboard setString:[line substringFromIndex:10] forType:NSPasteboardTypeString];
     } else if ([command isEqualToString:@"text"] && line.length > 5) {
         NSData *scalars = [[line substringFromIndex:5] dataUsingEncoding:NSUTF32LittleEndianStringEncoding];
         const uint32_t *codes = scalars.bytes;

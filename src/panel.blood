@@ -970,7 +970,9 @@ priv fn Panel.record(mut p: Panel, i: u64, code: i32, mods: vt.KeyMods) -> Act {
     let c = pulse.keys.Chord { ctrl: mods.ctrl, alt: mods.alt, shift: mods.shift, meta: mods.super_key, code: lowered }
     let name = pulse.keys.spelled(c)
     if name.len() == 0 {
-        p.hint = p.say("Hold Ctrl, Alt or Super with the key. F1 to F12 work alone.", "Tuşla birlikte Ctrl, Alt ya da Super'e bas. F1-F12 tek başına olur.")
+        p.hint = if pulse.host.native_frame() {
+            p.say("Hold ⌘, ⌥ or ⌃ with the key. F1 to F12 work alone.", "Tuşla birlikte ⌘, ⌥ ya da ⌃ tuşuna bas. F1-F12 tek başına olur.")
+        } else { p.say("Hold Ctrl, Alt or Super with the key. F1 to F12 work alone.", "Tuşla birlikte Ctrl, Alt ya da Super'e bas. F1-F12 tek başına olur.") }
         return .None
     }
     p.recording = .None

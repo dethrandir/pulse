@@ -1,0 +1,6 @@
+# Blur at the Blood host boundary, then exercise the pane's real notification request.
+event 12 0 0 0
+text pulse notify 'Pulse runner notification' && printf 'notified\n' > notification-status
+event 7 0 13 0
+wait 1400
+shot notification.png

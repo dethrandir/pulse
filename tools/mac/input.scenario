@@ -14,6 +14,10 @@ wait 450
 text printf 'interrupted:%s\n' "$?" >> startup
 event 7 0 13 0
 wait 350
+clipboard printf 'pasted\n' >> startup
+event 7 1 118 0
+event 7 0 13 0
+wait 350
 text stty -icanon -echo; dd bs=1 count=3 2>/dev/null | od -An -tx1 > input-bytes; stty sane
 event 7 0 13 0
 wait 400

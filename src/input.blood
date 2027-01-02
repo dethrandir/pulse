@@ -289,7 +289,7 @@ priv fn confirm_close(mut app: App, quit: bool) -> Wish {
     if app.ask is .Some(a) && a.close is .Some(_) { return .None }
     let busy = false
     for p in app.panes {
-        if (quit || p.id == app.tiles.focus) && p.works { busy = true; break }
+        if (quit || p.id == app.tiles.focus) && (p.works || p.effect.busy()) { busy = true; break }
     }
     if !busy { return if quit { .Quit } else { .Close } }
     app.ask = .Some(pulse.paste.Ask { pane: app.tiles.focus, text: "", lines: 0, preview: [], close: .Some(quit) })

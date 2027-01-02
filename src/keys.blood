@@ -222,6 +222,18 @@ test "Mac shortcuts use Command and leave Option alone for typing" {
     assert chord("cmd+d", false) == chord("super+d", false)
     assert command(k, 100, cmd, false) == .Some(.Open)
     assert command(k, 119, cmd, false) == .Some(.Close)
+    assert command(k, 13, vt.KeyMods { super_key: true, shift: true }, false) == .Some(.Zoom)
+    assert command(k, 106, cmd, false) == .Some(.Jump)
+    assert command(k, ui.engine.HOST_KEY_RIGHT, vt.KeyMods { super_key: true, alt: true }, false) == .Some(.Focus(.Right))
+    assert command(k, ui.engine.HOST_KEY_LEFT, vt.KeyMods { super_key: true, ctrl: true }, false) == .Some(.Move(.Left))
+    for n in 0u64..9 {
+        let digit = 49 + n.to_i32()
+        assert command(k, digit, cmd, false) == .Some(.Go(n))
+        assert command(k, digit, vt.KeyMods { super_key: true, ctrl: true }, false) == .Some(.Send(n))
+    }
+    assert command(k, 122, vt.KeyMods { ctrl: true, shift: true }, false) == .Some(.Back)
+    assert command(k, 112, vt.KeyMods { super_key: true, shift: true }, false) == .Some(.Pin)
+    assert command(k, 44, cmd, false) == .Some(.Settings)
     assert command(k, 113, vt.KeyMods { alt: true }, false) is .None
     assert label_for(k.go, true) == "⌘"
     assert label_for(k.focus, true) == "⌥⌘"

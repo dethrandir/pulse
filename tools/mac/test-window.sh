@@ -61,9 +61,10 @@ for shell in zsh bash; do
     )
     cp "$work/$shell-home/startup" "$work/$shell-home/input-bytes" "$shell_out/"
     grep -Eq '^[[:alnum:]_.-]*UTF-8$' "$shell_out/startup"
-    grep -Fx "$work/$shell-home" "$shell_out/startup"
+    grep -Fx "$(realpath "$work/$shell-home")" "$shell_out/startup"
     grep -Eq '(^|:)/usr/bin:/bin(:|$)' "$shell_out/startup"
     grep -Eq 'interrupted:13[0-9]' "$shell_out/startup"
+    grep -Fx pasted "$shell_out/startup"
     grep -Eq '^ +40 1b 71' "$shell_out/input-bytes"
     for picture in close-question input-settings quit-question; do
         test -s "$shell_out/$picture.png"
@@ -72,3 +73,44 @@ done
 grep -F '_pulse_line_init' "$out/zsh-input/startup"
 grep -F '__blood_term_arm' "$out/bash-input/startup"
 grep -Fx '#new_pane = "cmd+d"' "$work/zsh-home/.config/pulse-terminal/pulse.toml"
+
+option_home="$work/option-home"
+option_out="$out/option-input"
+mkdir -p "$option_home/.config/pulse-terminal" "$option_out"
+printf 'option_as_alt = "left"\n' > "$option_home/.config/pulse-terminal/pulse.toml"
+(
+    cd "$option_out"
+    env -i HOME="$option_home" SHELL=/bin/zsh TMPDIR="$work" \
+        PULSE_MAC_SCENARIO="$root/tools/mac/option.scenario" "$work/pulse-scenario" > option.log 2>&1
+)
+cp "$option_home/option-bytes" "$option_out/"
+grep -Eq '^ +40 1b 71' "$option_out/option-bytes"
+test -s "$option_out/option.png"
+
+app="$work/PulseNotification.app"
+mkdir -p "$app/Contents/MacOS"
+cp "$work/pulse-scenario" "$app/Contents/MacOS/pulse"
+cat > "$app/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>pulse</string>
+<key>CFBundleIdentifier</key><string>io.github.dethrandir.pulse.ci</string>
+<key>CFBundleName</key><string>Pulse CI</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+</dict></plist>
+PLIST
+codesign --force --sign - "$app"
+for mode in bundled unbundled; do
+    notify_home="$work/$mode-home"
+    notify_out="$out/$mode-notification"
+    mkdir -p "$notify_home" "$notify_out"
+    app_bin="$work/pulse-scenario"
+    if [ "$mode" = bundled ]; then app_bin="$app/Contents/MacOS/pulse"; fi
+    (
+        cd "$notify_out"
+        env -i HOME="$notify_home" SHELL=/bin/zsh TMPDIR="$work" \
+            PULSE_MAC_SCENARIO="$root/tools/mac/notification.scenario" "$app_bin" > notification.log 2>&1
+    )
+    grep -Fx notified "$notify_home/notification-status"
+    test -s "$notify_out/notification.png"
+done
