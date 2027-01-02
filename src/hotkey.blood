@@ -102,9 +102,9 @@ pub fn fault_message(spelled: str, turkish: bool) -> str {
     else { "Could not register the drop-down hotkey ($spelled): another app is using it or macOS refused it." }
 }
 
-pub fn format_status(ok: bool, spec: str, turkish: bool) -> str {
+pub fn format_status(ok: bool, spec: str, shown: str, turkish: bool) -> str {
     if spec.len() == 0 { return "off\n" }
-    if ok { "ok $spec\n" } else { "error ${fault_message(spec, turkish)}\n" }
+    if ok { "ok $spec\n" } else { "error ${fault_message(if shown.len() > 0 { shown } else { spec }, turkish)}\n" }
 }
 
 pub fn parse_status_error(text: str) -> Option<str> {
@@ -155,11 +155,11 @@ test "display label and hint follow the active keyboard layout" {
 }
 
 test "hotkey status file encodes ok, off, and errors" {
-    assert format_status(true, "ctrl+`", false) == "ok ctrl+`\n"
-    assert format_status(true, "", false) == "off\n"
-    let bad = format_status(false, "ctrl+`", false)
+    assert format_status(true, "ctrl+`", "⌃`", false) == "ok ctrl+`\n"
+    assert format_status(true, "", "", false) == "off\n"
+    let bad = format_status(false, "shift+super+y", "⇧⌘Y", false)
     assert bad.starts_with("error ")
-    assert parse_status_error(bad) == .Some(fault_message("ctrl+`", false))
+    assert parse_status_error(bad) == .Some(fault_message("⇧⌘Y", false))
     assert parse_status_error("ok ctrl+`\n") is .None
     assert parse_status_error("off\n") is .None
 }

@@ -153,17 +153,18 @@ priv fn sync_drop_hotkey(mut app: App, mut sh: ui.Window) needs { ui.WindowHost,
     let status = match app.set.drop_hotkey {
         .None => {
             app.hotkey_fault = ""
-            pulse.hotkey.format_status(true, "", turkish)
+            pulse.hotkey.format_status(true, "", "", turkish)
         }
         .Some(c) => {
             let spelled = pulse.keys.spelled(c)
             let shown = pulse.hotkey.display_label(.Some(c), hotkey_keycap(.Some(c)))
+            let label = if shown.len() > 0 { shown } else { spelled.clone() }
             let ok = match pulse.hotkey.vk_of(c.code) {
                 .Some(vk) => sh.register_hotkey(pulse.hotkey.HOTKEY_ID, vk, pulse.hotkey.to_ui_mods(c))
                 .None => false
             }
-            app.hotkey_fault = if ok { "" } else { pulse.hotkey.fault_message(if shown.len() > 0 { shown } else { spelled.clone() }, turkish) }
-            pulse.hotkey.format_status(ok, spelled, turkish)
+            app.hotkey_fault = if ok { "" } else { pulse.hotkey.fault_message(label, turkish) }
+            pulse.hotkey.format_status(ok, spelled, label, turkish)
         }
     }
     if app.hotkey_status_path.len() > 0 {

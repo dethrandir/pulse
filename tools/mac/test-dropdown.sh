@@ -147,7 +147,7 @@ env HOME="$focus_home" TMPDIR="$work" SHELL=/bin/zsh \
     PULSE_MAC_SCENARIO="$work/focus.scenario" \
     "$drop/Contents/MacOS/pulse" --drop-down > "$out/focus-return.log" 2>&1
 echo "main-app pid=${main_pid:-none}" >> "$out/focus-return.log"
-grep -Eq '^drop-info label=focus-before-hide .* bundle=io\.github\.dethrandir\.pulse\.drop policy=1 visible=1 ' "$out/focus-return.log"
+grep -Eq '^drop-info label=focus-before-hide bundle=io\.github\.dethrandir\.pulse\.drop policy=1 visible=1 ' "$out/focus-return.log"
 grep -Eq '^drop-info label=focus-after-hide .* visible=0 .* frontBundle=io\.github\.dethrandir\.pulse$' "$out/focus-return.log"
 if [ -n "$main_pid" ]; then
     kill "$main_pid" 2>/dev/null || true
