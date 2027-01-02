@@ -90,21 +90,28 @@ for shell in zsh bash; do
     done
 done
 grep -F '_pulse_line_init' "$out/zsh-input/startup"
+grep -Fx "history:$work/zsh-home/.zsh_history" "$out/zsh-input/history"
 grep -F '__blood_term_arm' "$out/bash-input/startup"
 grep -Fx '#close_pane = "cmd+w"' "$work/zsh-home/.config/pulse-terminal/pulse.toml"
 
 option_home="$work/option-home"
 option_out="$out/option-input"
-mkdir -p "$option_home/.config/pulse-terminal" "$option_out"
-printf 'option_as_alt = "left"\n' > "$option_home/.config/pulse-terminal/pulse.toml"
+mkdir -p "$option_home/.config/pulse-terminal" "$option_home/real-zdotdir" "$option_out"
+printf 'export ZDOTDIR="$HOME/real-zdotdir"\n' > "$option_home/.zshenv"
+cat > "$option_home/real-zdotdir/.zlogin" <<'ZLOGIN'
+/bin/sh -c 'printf "%s\n" "$ZDOTDIR"' > zdotdir-child
+ZLOGIN
+printf 'option_as_alt = "left"\n[keys]\nclose_pane = "ctrl+g"\n' > "$option_home/.config/pulse-terminal/pulse.toml"
 (
     cd "$option_out"
     env -i HOME="$option_home" SHELL=/bin/zsh TMPDIR="$work" \
         PULSE_MAC_SCENARIO="$root/tools/mac/option.scenario" "$work/pulse-scenario" > option.log 2>&1
 )
-cp "$option_home/option-bytes" "$option_out/"
+cp "$option_home/option-bytes" "$option_home/zdotdir-child" "$option_out/"
+grep -Fx "$option_home/real-zdotdir" "$option_out/zdotdir-child"
 grep -Eq '^[[:space:]]*40[[:space:]]+1b[[:space:]]+71[[:space:]]*$' "$option_out/option-bytes"
 test -s "$option_out/option.png"
+test ! -e "$option_out/control-binding-missed.png"
 
 app="$work/PulseNotification.app"
 mkdir -p "$app/Contents/MacOS"

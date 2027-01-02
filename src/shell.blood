@@ -43,22 +43,22 @@ __blood_term_arm() {
 }
 "##
 
-// Leave ZDOTDIR pointing at the wrapper between startup files, while each user
-// file sees its actual ZDOTDIR. Carry changes the user makes into the next file.
-const MAC_ZSH_ENTER: str = r##"_pulse_wrapper="$ZDOTDIR"
-if [[ -n "$PULSE_ZDOTDIR" ]]; then export ZDOTDIR="$PULSE_ZDOTDIR"; else unset ZDOTDIR; fi
-"##
-
-const MAC_ZSH_LEAVE: str = r##"export PULSE_ZDOTDIR="${ZDOTDIR:-}"
-export ZDOTDIR="$_pulse_wrapper"
-unset _pulse_wrapper
-"##
-
-const MAC_ZLOGIN: str = r##"_pulse_dir="$ZDOTDIR"
+// Let zsh find its own login files, then load the Pulse hooks before the first prompt.
+const MAC_ZSHENV: str = r##"_pulse_dir="$ZDOTDIR"
 if [[ -n "$PULSE_ZDOTDIR" ]]; then export ZDOTDIR="$PULSE_ZDOTDIR"; else unset ZDOTDIR; fi
 unset PULSE_ZDOTDIR
-if [[ -n "$PULSE_SHELL_BIN" && ":$PATH:" != *":$PULSE_SHELL_BIN:"* ]]; then export PATH="$PATH:$PULSE_SHELL_BIN"; fi
-unset PULSE_SHELL_BIN
+[[ -r "${ZDOTDIR:-$HOME}/.zshenv" ]] && source "${ZDOTDIR:-$HOME}/.zshenv"
+_pulse_first_prompt() {
+    add-zsh-hook -d precmd _pulse_first_prompt
+    unfunction _pulse_first_prompt
+    if [[ -n "$PULSE_SHELL_BIN" && ":$PATH:" != *":$PULSE_SHELL_BIN:"* ]]; then export PATH="$PATH:$PULSE_SHELL_BIN"; fi
+    unset PULSE_SHELL_BIN
+"##
+
+const MAC_ZSHENV_END: str = r##"    # zsh has already selected the hooks for this precmd.
+    (( $+functions[__blood_term_precmd] )) && __blood_term_precmd
+}
+autoload -Uz add-zsh-hook && add-zsh-hook precmd _pulse_first_prompt
 "##
 
 const MAC_BASH_PROFILE: str = r##"[ -r /etc/profile ] && . /etc/profile
@@ -105,17 +105,11 @@ pub fn launch(program: str, home: str) -> Launch needs { std.sys.Env, std.sys.Fs
     l
 }
 
-priv fn mac_zsh_start(file: str) -> str {
-    "$MAC_ZSH_ENTER[[ -r \"$${ZDOTDIR:-$$HOME}/$file\" ]] && source \"$${ZDOTDIR:-$$HOME}/$file\"\n$MAC_ZSH_LEAVE"
-}
-
 priv fn stage(name: str, root: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
     if name == "zsh" {
         std.sys.Fs.make_dir_all("$root/zsh")?
         if pulse.host.native_frame() {
-            for file in [".zshenv", ".zprofile", ".zshrc"] { put("$root/zsh/$file", mac_zsh_start(file))? }
-            let user = mac_zsh_start(".zlogin")
-            put("$root/zsh/.zlogin", "$user$MAC_ZLOGIN$ZSHRC_HOOK")?
+            put("$root/zsh/.zshenv", "$MAC_ZSHENV$ZSHRC_HOOK$MAC_ZSHENV_END")?
         } else {
             put("$root/zsh/.zshenv", ZSHENV)?
             put("$root/zsh/.zshrc", "$ZSHRC_START$ZSHRC_HOOK")?
