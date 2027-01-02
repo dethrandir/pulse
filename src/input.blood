@@ -18,7 +18,7 @@ struct Hand {
 @derive(Copy) struct Hold { node: u64, dx: f32, dy: f32 }
 
 /// What the loop has to do after an event.
-@derive(Copy, Eq) enum Wish { None, Quit, Open, Close, Settings }
+@derive(Copy, Eq) enum Wish { None, Quit, Open, Close, Settings, Shut(u64) }
 
 priv fn hold(s: pulse.tiles.Seam, st: Hand) -> Hold {
     Hold { node: s.node, dx: st.x - (s.at.x + s.at.w / 2.0), dy: st.y - (s.at.y + s.at.h / 2.0) }
@@ -82,6 +82,10 @@ priv fn frame_took(ev: ui.engine.HostEvent, mut app: App, mut sh: ui.Window, st:
     if act is .Tab(i) {
         let tabs = app.tabs()
         return .Some(if i < tabs.len() { go(tabs[i].desk, mut app, now, mut asked) } else { .None })
+    }
+    if act is .Shut(i) {
+        let tabs = app.tabs()
+        return .Some(if i < tabs.len() { .Shut(tabs[i].desk) } else { .None })
     }
     if act == .Plus { return .Some(match app.spare() { .Some(n) => go(n, mut app, now, mut asked), .None => .None }) }
     if act != .None || app.frame.hot != .Pane { .Some(.None) } else { .None }
@@ -236,6 +240,7 @@ priv fn job_took(ev: ui.engine.HostEvent, mut app: App, mut sh: ui.Window, mut s
 fn send_paste(mut app: App, i: u64, text: str, mut asked: Vec<Asked>) {
     let bracketed = app.panes[i].state.term.modes.bracketed_paste
     app.panes[i].job.touch()
+    app.panes[i].used = true
     asked.push(Asked { id: app.panes[i].id, what: .SendBytes(pulse.paste.bytes(text, bracketed)) })
 }
 
@@ -469,7 +474,7 @@ priv fn to_pane(ev: ui.engine.HostEvent, mut p: pulse.pane.Pane, sh: ui.Window, 
         let before = out.len()
         p.state.handle_input(input, now, mut out)
         if ev.kind == ui.engine.EV_KEY || ev.kind == ui.engine.EV_TEXT || ev.kind == ui.engine.EV_COMMIT {
-            for k in before..out.len() { if out[k] is .SendBytes(_) { p.job.touch() } }
+            for k in before..out.len() { if out[k] is .SendBytes(_) { p.job.touch(); p.used = true } }
         }
     }
 }

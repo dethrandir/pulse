@@ -298,6 +298,28 @@ fn App.bring(mut app: App, n: u64) {
     app.veil = false
 }
 
+/// The panes of a workspace.
+fn App.panes_of(app: App, n: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for p in app.panes { if if n == app.desk { app.tiles.has(p.id) } else { app.desks[n].has(p.id) } { out.push(p.id) } }
+    out
+}
+
+/// The panes of workspaces that were left without being used.
+fn App.leftovers(app: App) -> Vec<u64> {
+    let out: Vec<u64> = []
+    // Without a pane in view, they are all there is.
+    if app.tiles.count() == 0 { return out }
+    for n in 0..DESKS {
+        if n == app.desk { continue }
+        let ids = app.panes_of(n)
+        let kept = false
+        for id in ids { if app.index(id) is .Some(i) && !app.panes[i].untouched() { kept = true } }
+        if !kept { for id in ids { out.push(id) } }
+    }
+    out
+}
+
 /// Sends the focused pane to another workspace and follows it.
 fn App.send(mut app: App, n: u64) {
     let area = app.area()

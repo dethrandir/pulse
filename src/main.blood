@@ -437,6 +437,7 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
             if app.index(c.pane) is .Some(_) { visit(c.pane, mut app, now, mut asked) }
         }
         pulse.pane.sweep(mut shells.leaving)
+        for id in app.leftovers() { close_pane(mut app, mut shells, mut sh, id, now, mut asked) }
         name_window(mut app, sh)
 
         if app.frame.own && app.frame.step(now) { app.dirty = true }
@@ -527,6 +528,7 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
                     let text = if app.menu.turkish { "Ayar dosyası oluşturulamadı" } else { "The settings file could not be created" }
                     let _ = say(0, text, mut app, sh, at, mut asked)
                 }
+                .Shut(n) => for id in app.panes_of(n) { close_pane(mut app, mut shells, mut sh, id, at, mut asked) }
                 .Close => {
                     let id = app.tiles.focus
                     close_pane(mut app, mut shells, mut sh, id, at, mut asked)
