@@ -15,7 +15,7 @@ const PATTERN_MAX: u64 = 200
 
 /// One setting that has a control.
 @derive(Copy, Eq, Show) pub enum Id {
-    Notifications, Calm, TopBar, Border, Font, Size, Fps
+    Notifications, Calm, TopBar, Heart, Border, Font, Size, Fps
     Clear, ClosePane, CloseWindow, OpenWindow
     DropEnabled, Width, Height
     /// A binding, by its place in `KEY_NAMES`.
@@ -163,6 +163,7 @@ priv fn label(p: Panel, id: Id) -> str {
         .Border => p.say("Window border", "Pencere çerçevesi")
         .Font => p.say("Font", "Yazı tipi")
         .Size => p.say("Font size", "Yazı boyutu")
+        .Heart => p.say("Heartbeats a minute", "Dakikada nabız")
         .Fps => p.say("Most frames a second", "Saniyede en çok kare")
         .Clear => p.say("Clearing the screen", "Ekran temizlenince")
         .ClosePane => p.say("Closing a pane", "Panel kapanırken")
@@ -199,6 +200,7 @@ priv fn help(p: Panel, id: Id) -> str {
         .Notifications => p.say("While another window has the keyboard.", "Başka bir penceredeyken.")
         .Calm => p.say("Still marks instead of sliding and beating.", "Kayma ve nabız yerine durağan işaretler.")
         .Border => p.say("Red where you type, grey elsewhere.", "Yazdığın pencerede kırmızı, diğerlerinde gri.")
+        .Heart => p.say("The line under the header bar.", "Üst çubuğun altındaki çizgi.")
         .Fps => p.say("Typing and clicks do not wait for it.", "Yazdığın, tıkladığın şey bunu beklemez.")
         .DropEnabled => p.say("Hidden until \"pulse toggle\" (F12 on KDE).", "Gizli bekler, \"pulse toggle\" ile iner (KDE'de F12).")
         _ => ""
@@ -485,6 +487,7 @@ priv fn Sheet.fill(mut s: Sheet, p: Panel, set: pulse.settings.Settings) {
         s.toggle(p, .Notifications, set.notifications)
         s.toggle(p, .Calm, set.calm)
         s.toggle(p, .TopBar, set.top_bar)
+        s.stepper(p, .Heart, if set.heart_rate == 0 { p.say("still", "durgun") } else { "${set.heart_rate}" })
         s.toggle(p, .Border, set.border)
         s.choice(p, set, .Font)
         if p.fonts_state == .Missing { s.note(.Dim, p.say("The font list is not available. Write a name in the text file.", "Yazı tipi listesi alınamadı. Adı metin dosyasına yazabilirsin.")) }
@@ -645,6 +648,16 @@ pub fn Panel.wheel(mut p: Panel, s: Sheet, by: f32) -> bool {
 /// The frame rates the buttons step through. 0 follows the display.
 const RATES: [u64; 17] = [0, 10, 20, 30, 40, 50, 60, 75, 90, 100, 120, 144, 165, 240, 360, 500, 1000]
 
+/// The heart rates the buttons step through. 0 keeps the line still.
+const HEARTS: [u64; 12] = [0, 5, 10, 15, 20, 30, 40, 50, 60, 80, 100, 120]
+
+/// The next of a list of numbers, or the same one at its end.
+priv fn beside(all: [u64], now: u64, up: bool) -> u64 {
+    let to = now
+    for n in all { if up { if n > now { return n } } else if n < now { to = n } }
+    to
+}
+
 priv fn change(table: str, key: str, move op: pulse.edit.Op) -> pulse.edit.Change { pulse.edit.Change { table: table.clone(), key: key.clone(), op: move op } }
 
 priv fn write(table: str, key: str, literal: str, fallback: str) -> Act {
@@ -687,10 +700,14 @@ priv fn step(set: pulse.settings.Settings, id: Id, up: bool) -> Act {
             write("", "font_size", size_text(to), size_text(d.size))
         }
         .Fps => {
-            let to = set.max_fps
-            if up { for r in RATES { if r > set.max_fps { to = r; break } } } else { for r in RATES { if r < set.max_fps { to = r } } }
+            let to = beside(RATES, set.max_fps, up)
             if to == set.max_fps { return .None }
             write("", "max_fps", "$to", "${d.max_fps}")
+        }
+        .Heart => {
+            let to = beside(HEARTS, set.heart_rate, up)
+            if to == set.heart_rate { return .None }
+            write("", "heart_rate", "$to", "${d.heart_rate}")
         }
         .Width | .Height => {
             let wide = id == .Width
@@ -803,7 +820,7 @@ priv fn Panel.press_on(mut p: Panel, set: pulse.settings.Settings, t: Target) ->
                 p.recording = .Some(i)
                 return .None
             }
-            if id == .Size || id == .Fps || id == .Width || id == .Height { return .None }
+            if id == .Size || id == .Fps || id == .Heart || id == .Width || id == .Height { return .None }
             if p.open == .Some(id) { p.open = .None; p.focus = .Value(id) } else { p.show_list(set, id) }
             .None
         }
@@ -1007,7 +1024,7 @@ pub fn Panel.key(mut p: Panel, set: pulse.settings.Settings, s: Sheet, code: i32
             .Section(i) => { p.to_section((i + if right { 1 } else { SECTIONS - 1 }) % SECTIONS); p.focus = .Section(p.section); return .None }
             .Value(id) => {
                 if is_on(set, id) is .Some(on) { return if on == right { .None } else { switch(set, id, right) } }
-                if id == .Size || id == .Fps || id == .Width || id == .Height { return step(set, id, right) }
+                if id == .Size || id == .Fps || id == .Heart || id == .Width || id == .Height { return step(set, id, right) }
                 // A binding has its buttons beside it.
                 if !(id is .Key(i)) || bare(i) {
                     let choices = p.choices(set, id)

@@ -86,7 +86,7 @@ test "everything lies inside the card, and controls do not lie on each other" {
 
 test "every setting has a control, and the keyboard reaches all of them in a small window" {
     let want: Vec<(u64, Vec<Target>)> = [
-        (0, [Target.Value(.Notifications), .Value(.Calm), .Value(.TopBar), .Value(.Border), .Value(.Font), .Value(.Size), .Value(.Fps)])
+        (0, [Target.Value(.Notifications), .Value(.Calm), .Value(.TopBar), .Value(.Heart), .Value(.Border), .Value(.Font), .Value(.Size), .Value(.Fps)])
         (1, [Target.Value(.Clear), .Value(.ClosePane), .Value(.CloseWindow), .Value(.OpenWindow), .Value(.Rule(0)), .Edit(1), .Delete(1), .Add])
         (2, [Target.Value(.Key(0)), .Off(0), .Reset(10), .Value(.Key(4)), .Value(.Key(7))])
         (3, [Target.Value(.DropEnabled), .Value(.Width), .Value(.Height)])
@@ -113,6 +113,7 @@ test "a click hits what is drawn there, and acts only when released on it" {
     assert said(click(mut p, .More(.Size), 960.0, 600.0)) == "/font_size:set 15;"
     assert said(click(mut p, .Less(.Fps), 960.0, 600.0)) == "none"
     assert said(click(mut p, .More(.Fps), 960.0, 600.0)) == "/max_fps:set 10;"
+    assert said(click(mut p, .Less(.Heart), 960.0, 600.0)) == "/heart_rate:set 40;" && said(click(mut p, .More(.Heart), 960.0, 600.0)) == "/heart_rate:set 60;"
     assert said(click(mut p, .OpenFile, 240.0, 140.0)) == "open"
     assert said(click(mut p, .Close, 240.0, 140.0)) == "close"
     let s = sheet(p, 960.0, 600.0)
