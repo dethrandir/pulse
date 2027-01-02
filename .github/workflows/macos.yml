@@ -32,6 +32,12 @@ jobs:
           "$RUNNER_TEMP/pulse" --shot artifacts/pulse.png
           test -s artifacts/pulse.png
         timeout-minutes: 2
+      - name: Probe native windows and bundles
+        if: always()
+        run: |
+          mkdir -p artifacts
+          bash tools/mac/run-probes.sh artifacts
+        timeout-minutes: 5
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

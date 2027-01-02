@@ -35,14 +35,16 @@ priv fn run(args: [str]) -> u8 needs { ui.WindowHost, Probe, std.sys.Stdio } {
             if ev.get(i).kind == ui.engine.EV_KEY { keys += 1 }
         }
     }
-    std.sys.Stdio.println("key events: $keys")
+    std.sys.Stdio.eprintln("key events: $keys")
     let saved = window.screenshot(args[1])
     window.close()
     if saved { 0 } else { 3 }
 }
 
 pub fn main() -> u8 {
-    let args = std.os.args()
-    if args.len() < 2 { return 1 }
-    provide { ui.WindowHost, Probe, std.sys.SystemStdio } { run(args.view_of()) }
+    provide { ui.WindowHost, Probe, std.sys.SystemStdio, std.sys.SystemEnv } {
+        let args = std.os.args()
+        if args.len() < 2 { return 1 }
+        run(args.view_of())
+    }
 }

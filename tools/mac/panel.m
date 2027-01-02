@@ -25,7 +25,7 @@ uint64_t pulse_mac_probe_inspect(uint64_t host) {
 
     const bool allowed = CGPreflightPostEventAccess();
     printf("CGPreflightPostEventAccess=%d\n", allowed);
-    if (allowed) {
+    if (allowed && [window isKindOfClass:NSPanel.class]) {
         CGEventRef down = CGEventCreateKeyboardEvent(NULL, 0, true);
         CGEventRef up = CGEventCreateKeyboardEvent(NULL, 0, false);
         if (down && up) {

@@ -4,14 +4,14 @@ set -euo pipefail
 out=$(cd "$1" && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-git archive HEAD | tar -xf - -C "$work"
+cp -R package.blood package.lock src tools "$work/"
 cd "$work"
 cp tools/mac/panel.blood src/mac_probe.blood
 python3 - <<'PY'
 from pathlib import Path
 path = Path("package.blood")
 manifest = path.read_text().replace('"read"]', '"read", "pulse_mac_probe_identity", "pulse_mac_probe_inspect"]')
-manifest = manifest.replace('"tools/mac/phase0.c"]', '"tools/mac/phase0.c", "tools/mac/panel.m"] c_flags: ["-fobjc-arc"]')
+manifest = manifest.replace('"tools/mac/phase0.c"]', '"tools/mac/phase0.c", "tools/mac/panel.m"], c_flags: ["-fobjc-arc"]')
 path.write_text(manifest)
 PY
 if [[ ${2:-} == ir ]]; then
