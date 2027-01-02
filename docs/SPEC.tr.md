@@ -40,7 +40,7 @@ Her hareketin tek anlamı var; süs için kullanılmaz. [Ö]
 - 300 ms sürer [K]. Yalnız biten komutun bloğunu ve panel kenarını etkiler; metin kaymaz, seçim bozulmaz, yazma beklemez.
 - Kullanıcının kestiği (130) ve askıya aldığı (148) komutlarda çalışmaz.
 - `grep` gibi "bulunamadı" için 1 döndüren komutlar ayarlanabilir istisna listesindedir.
-- Art arda hatalarda saniyede en çok bir kez. Ekran geneli parlayıp sönmez.
+- Elle art arda yazılan her hatada oynar, saniyede en çok üç kez. Ekran geneli parlayıp sönmez.
 - `reduced_motion` açıksa titreme yerine bloğun soluna 1,2 saniye durağan kırmızı bir çizgi konur. Şiddet ayarı (kapalı, hafif, tam) ve sistemin "hareketi azalt" tercihini izlemek sonraya kaldı.
 - Dayanak: `vt` paketi OSC 133 ile komut sonunu ve çıkış kodunu tutuyor. Efekt, asıl metnin arkasına kaydırılmış kırmızı ve camgöbeği kopyalar çizilerek `ui` ile yapılabiliyor; asıl metin yerinden oynamıyor (`src/feedback.blood`, `src/effect.blood`). zsh ve bash, kullanıcının kendi ayar dosyalarına dokunmadan bu işaretleri verecek şekilde başlatılır (`src/shell.blood`). [D]
 
