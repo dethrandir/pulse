@@ -129,11 +129,11 @@ Başka sekmeden haber gelince: [Ö]
 
 - Ayrı bir süreç ve pencere; normal Pulse pencereleri değişmez. Oturum başına bir tanedir, aynı anda gelen `toggle` çağrıları da ikincisini açmaz. [K]
 - `pulse toggle` gösterir ya da gizler, çalışmıyorsa başlatıp gösterir. `pulse --drop-down --hidden` gizli başlatır (oturum açılışı). [K; adlar Ö]
-- Etkin ekranın üstünde, varsayılan olarak tam genişlik ve yarım yükseklikte açılır. Her gösterimde o ekranın boyutu alınır, uçbirimler yeniden boyutlanır. [K]
+- Etkin ekranın üstünde, varsayılan olarak ekranın %90'ı genişlikte, ortada ve yarım yükseklikte açılır. Her gösterimde o ekranın boyutu alınır, uçbirimler yeniden boyutlanır. [K]
 - Gösterilince klavye ona geçer; gizlenince önceki uygulamaya döner. Animasyon yazmayı bekletmez. [K]
 - Odak başka pencereye geçince gizlenir; başlık çubuğundaki iğne ya da Ctrl+Shift+P ile sabitlenirse kalır. Varsayılan sabit değildir, süreç yaşadıkça hatırlanır. [K]
 - Gizliyken çalışma alanları, paneller ve programlar yaşar, çıktı okunur, hiçbir şey çizilmez. [K]
-- Animasyon: kalp atışı çizgisi üst kenardan geçer ve uçbirimi aşağı çeker; kapanırken uçbirim çizgiye geri döner, çizgi düzleşip kaybolur. Açılış 260 ms, kapanış 180 ms. Yarıda gelen `toggle` yumuşakça geri döndürür. `reduced_motion` açıkken animasyon yoktur. [K: Pulse'a özgü; biçim ve süreler Ö]
+- Animasyon: uçbirim üst kenardan düz kayarak iner ve aynı yoldan çıkar; alt kenarında ince kırmızı bir çizgi vardır. Açılış 260 ms, kapanış 180 ms. Yarıda gelen `toggle` yumuşakça geri döndürür. `reduced_motion` açıkken animasyon yoktur. [K: düz kayma, yanlarda pay; süreler Ö] Kalp atışlı açılış denendi, kullanıcı beğenmedi (2027-01-02).
 - Boyutlandırma kenarı, taşıma, büyütme ve küçültme yoktur. Çarpı çıkmaz, gizler. Son panel kapanınca gizlenir, sonraki gösterimde yeni kabuk başlar; süreç kalır. [K]
 - `[drop_down]`: `enabled` (varsayılan açık), `width` (30-100), `height` (20-100), yüzde olarak. `enabled = false` ise oturum açılışında başlamaz, `pulse toggle` kapalı olduğunu söyler. Çalışan süreç oturum kapanana dek yanıt verir. [K: ayarla açılıp kapanır; sınırlar Ö]
 - Wayland ve layer-shell gerekir; yoksa (X11, GNOME) ileti yazıp hata koduyla çıkar, pencere açmaz. [K]
