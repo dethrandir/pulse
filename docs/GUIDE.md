@@ -31,7 +31,7 @@ Everything Pulse does, in detail. The short version is in the [README](../README
 
 ![Three panes in one workspace, with a second workspace in the header bar](images/panes.png)
 
-A new pane takes half of the focused one, along its longer side, in the style of Hyprland. It starts in the same folder. Every workspace is a tab in the header bar.
+A new pane takes half of the focused one, along its longer side, in the style of Hyprland. It starts in the same folder. Every workspace is a tab in the header bar. The cross on a tab closes the workspace with everything in it. A workspace that you leave without typing anything closes by itself, unless a program runs there. This needs zsh or bash, which report their prompt to Pulse.
 
 | Key | Mouse | What it does |
 |---|---|---|

@@ -86,6 +86,8 @@ Kopyala, yapıştır, ara, bağlantıyı aç, son komutun çıktısını kopyala
 
 ### Hyprland usulü düzen [K]
 Yeni panel açılınca alan kendiliğinden bölünür, 1-9 çalışma alanları vardır, ana tuş Alt. Çalışma alanı ile sekme aynı şeydir: her alan üst çubukta bir sekmedir. [K]
+
+Hiçbir şey yazılmamış ve program çalışmayan alan, ondan çıkılınca kendiliğinden kapanır. Birden çok sekme varken sekmedeki X alanı kapatır. [K] X etkin sekmede hep, diğerlerinde üzerine gelince görünür. Komut satırını bildirmeyen kabukta alan kendiliğinden kapanmaz. [Ö]
 Aşağıdaki tuşlar öneridir ve hepsi değiştirilebilir: [Ö]
 
 | Tuş | İş |

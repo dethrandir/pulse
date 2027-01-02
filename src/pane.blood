@@ -29,6 +29,14 @@ pub struct Pane {
     pub wiped_at: u64 = 0
     /// Nothing has run since the screen was last cleared, so there is nothing to lose.
     pub bare: bool = false
+    /// Something was typed or pasted here.
+    pub used: bool = false
+}
+
+/// Whether nothing would be lost with this pane: the shell shows its prompt and nobody typed anything.
+/// A shell that reports no prompt may be running something, so its pane counts as in use.
+pub fn Pane.untouched(p: Pane) -> bool {
+    !p.used && !p.works && !p.waits && p.note == .None && !p.effect.busy() && p.state.term.modes.screen is .Primary && p.state.term.prompt_marks_len() > 0
 }
 
 /// How long after Ctrl+L the shell's clearing counts as the answer to it.
@@ -324,6 +332,18 @@ test "full screen programs and shells that report nothing are left alone" {
         wiped(mut p, pulse.motion.Spec {}, 1000, 1.0)
         assert p.ghost is .None
     }
+}
+
+test "only a pane at its first prompt is untouched" {
+    let fresh = pictured(PROMPT)
+    assert fresh.untouched()
+    fresh.used = true
+    assert !fresh.untouched()
+    for bytes in ["", "no prompt reported", "$PROMPT\u{1b}[?1049h"] { assert !pictured(bytes).untouched() }
+    assert !ran("sleep 9").untouched()
+    let asks = pictured(PROMPT)
+    asks.waits = true
+    assert !asks.untouched()
 }
 
 test "the orders that erase the screen are found" {
