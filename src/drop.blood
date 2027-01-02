@@ -14,8 +14,6 @@ const SHY_NS: u64 = 200000000
 /// A shortcut may take the focus away before its toggle arrives. A toggle this soon after the
 /// drop-down left by itself was meant to hide it.
 const ECHO_NS: u64 = 250000000
-/// The strip below the panes that the line along the bottom takes.
-pub const FOOT: f32 = 2.0
 
 @derive(Copy)
 pub struct Drop {
@@ -119,14 +117,6 @@ priv fn toward(from: f32, to: f32, by: f32) -> f32 {
 pub fn reveal(p: f32) -> f32 {
     let left = 1.0 - pulse.motion.unit(p)
     1.0 - left * left * left
-}
-
-/// The line along the bottom edge, in a surface `w` by `h`. It moves with the terminal.
-pub fn paint(d: Drop, w: f32, h: f32, mut c: ui.canvas.Ctx) {
-    if d.p <= 0.0 { return }
-    let y = h * reveal(d.p) - 1.0
-    let st = ui.canvas.StrokeStyle { width: 1.6, ink: ui.Color.from_rgb(pulse.theme.BLOOD, 1.0) }
-    c.line(ui.canvas.Pt.new(0.0, y), ui.canvas.Pt.new(w, y), st)
 }
 
 // --- One to a session ---------------------------------------------------------------------------

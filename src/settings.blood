@@ -18,6 +18,8 @@ pub struct Settings {
     pub calm: bool = false
     /// The header bar stays in view.
     pub top_bar: bool = false
+    /// A thin line around the window.
+    pub border: bool = true
     /// Empty means Pulse's own choice.
     pub font: str = ""
     pub size: f32 = 14.0
@@ -121,10 +123,10 @@ pub fn read(text: str, old: Settings, turkish: bool) -> Reading {
     let .Table { entries } = root else { return r }
     for e in entries {
         let at = place(line_of(text, "", e.key), turkish)
-        if e.key == "notifications" || e.key == "reduced_motion" || e.key == "always_show_bar" {
+        if e.key == "notifications" || e.key == "reduced_motion" || e.key == "always_show_bar" || e.key == "border" {
             let on: Option<bool> = match e.value { .Bool { v } => .Some(v), _ => .None }
             if on is .None { r.faults.push(if turkish { "$at: ${e.key} yalnız true veya false olabilir" } else { "$at: ${e.key} must be true or false" }) }
-            if e.key == "notifications" { r.set.notifications = on ?? old.notifications } else if e.key == "always_show_bar" { r.set.top_bar = on ?? old.top_bar } else { r.set.calm = on ?? old.calm }
+            if e.key == "notifications" { r.set.notifications = on ?? old.notifications } else if e.key == "always_show_bar" { r.set.top_bar = on ?? old.top_bar } else if e.key == "border" { r.set.border = on ?? old.border } else { r.set.calm = on ?? old.calm }
         } else if e.key == "font" {
             match e.value {
                 .Str { v } => r.set.font = v.trim().clone()
@@ -437,6 +439,9 @@ const TEMPLATE_TR: str = r##"# Pulse ayarları. Kaydedince hemen uygulanır, Pul
 # Üst çubuğu hep açık tutar. Yoksa fare üst kenara yaklaşınca gelir.
 #always_show_bar = false
 
+# Pencerenin ince çerçevesi: yazdığın pencerede kırmızı, diğerlerinde gri.
+#border = true
+
 # Yazı tipi eş aralıklı olmalı. Boş bırakırsan Pulse seçer.
 #font = ""
 
@@ -507,6 +512,9 @@ const TEMPLATE: str = r##"# Pulse settings. They apply as soon as you save, no r
 
 # Keeps the header bar in view. Otherwise it comes when the pointer is near the top edge.
 #always_show_bar = false
+
+# The thin border of the window: red where you type, grey elsewhere.
+#border = true
 
 # Must be a monospaced font. Empty lets Pulse choose.
 #font = ""
@@ -606,6 +614,7 @@ test "a complete, broken or oddly written file is left alone" {
 
 test "the bar can be kept in view" {
     assert read("always_show_bar = true\n", Settings {}, false).set.top_bar
+    assert read("", Settings {}, false).set.border && !read("border = false\n", Settings {}, false).set.border
     assert !read("", Settings {}, false).set.top_bar && read("always_show_bar = 1\n", Settings {}, false).faults.len() == 1
 }
 
