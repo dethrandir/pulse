@@ -1,10 +1,5 @@
 /// Desktop notifications for news that comes while another window has the keyboard.
-/// Each one is a `notify-send` that waits. It prints what was clicked, and Ctrl+C makes it take its
-/// notification away again. A system without it goes on without notifications.
 namespace pulse.alert
-
-/// Another program's permission to bring this window forward. See Pulse's fork of `ui`.
-extern service RaiseSys { fn activate(host: u64, token: [u8]) -> u64 = "blood_linux_activate" }
 
 const NAME_MAX: u64 = 40
 const BODY_MAX: u64 = 200
@@ -40,18 +35,10 @@ priv fn plain(text: str) -> str { text.replace("&", "&amp;").replace("<", "&lt;"
 /// Shows a notification. A pane has one at a time.
 pub fn Alerts.raise(mut a: Alerts, w: Wish, sh: ui.Window, turkish: bool) needs { ui.WindowHost, pty.PtySys, std.os.Libc } {
     a.withdraw(.Some(w.pane))
-    let args: Vec<str> = ["notify-send", "-a", "Pulse", "-i", "utilities-terminal", "-A", if turkish { "default=Göster" } else { "default=Show" }, "--activation-token-fd=1"]
-    // A question stays until someone comes.
-    if w.stays { args.push("-t"); args.push("0") }
-    for s in ["--", w.title.clone(), plain(w.body)] { args.push(s.clone()) }
-    let size = vt.GridSize { cols: 200, rows: 4 }
-    match move try ui.terminal.LocalSession.spawn_with_env("/usr/bin/env", args.view_of(), "/", size, []) {
-        .Ok(shell) => {
-            let wake: Option<ui.FdWake> = match shell.wait_handle().as_raw_fd() { .Some(fd) => sh.watch_fd(fd, pulse.pane.event_kind()), .None => .None }
-            a.up.push(Alert { line: pulse.pane.Line { id: w.pane, shell, wake } })
-        }
-        .Err(_) => {}
+    for line in move pulse.host.notify(w.pane, w.title, plain(w.body), w.stays, sh, turkish) {
+        a.up.push(Alert { line })
     }
+
 }
 
 /// Takes notifications away, all of them or those of one pane.
@@ -99,10 +86,6 @@ priv fn token_of(said: str) -> Option<str> {
         if l == "default" { clicked = true } else if l.len() > 0 && !l.contains(" ") { token = l.clone() }
     }
     if clicked { .Some(token) } else { .None }
-}
-
-pub fn come_forward(host: u64, token: str) needs { RaiseSys } {
-    if token.len() > 0 { let _ = RaiseSys.activate(host, std.bytes.of_str(token)) }
 }
 
 pub fn close(move a: Alerts, mut leaving: Vec<std.sys.Thread<bool>>) needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Threads } {

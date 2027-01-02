@@ -60,7 +60,10 @@ priv fn metrics(sh: ui.Window, face: u8, pt: f32) -> ui.terminal.CellMetrics nee
 /// Opens a font by name. Pulse's own choice stands in when the name is empty.
 /// Nothing when it is missing or its letters differ in width.
 priv fn face_for(name: str, slot: u8, mut sh: ui.Window) -> Option<u8> needs { ui.WindowHost } {
-    if name.len() == 0 { return .Some(if sh.font(slot, "MesloLGS NF", 0) { slot } else { ui.FACE_MONO }) }
+    if name.len() == 0 {
+        let fallback = pulse.host.default_font()
+        return .Some(if fallback.len() > 0 && sh.font(slot, fallback, 0) { slot } else { ui.FACE_MONO })
+    }
     if !sh.font(slot, name, 0) { return .None }
     let (wide, thin) = (sh.measure_text("MMMMMMMMMM", 20.0, slot, ""), sh.measure_text("iiiiiiiiii", 20.0, slot, ""))
     if std.f32.abs(wide - thin) < 1.0 { .Some(slot) } else { .None }
@@ -282,26 +285,6 @@ priv fn answer(c: pulse.api.Call, mut app: App, sh: ui.Window, now: u64, mut ask
     let _ = say(to, text, mut app, sh, now, mut asked)
 }
 
-/// The names of the monospaced fonts of the system, as fontconfig has them. Empty when it cannot
-/// be asked.
-priv fn list_fonts() -> Vec<str> needs { std.sys.Process } {
-    let cmd = std.sys.command("/bin/sh")
-    // fontconfig calls a font mono (100) or a character cell (110). Emoji have no Latin letters.
-    for a in ["-c", "for s in 100 110; do timeout 5 fc-list \":spacing=$$s:lang=en\" family; done 2>/dev/null; true"] { std.sys.arg(mut cmd, a) }
-    let out: Vec<str> = []
-    // Without fontconfig there is no list, and the panel says so.
-    let done: Option<std.sys.Output> = try std.sys.Process.run(cmd)
-    let .Some(answer) = done else { return out }
-    for line in answer.stdout.split("\n") {
-        // The first of its names is the one that is always there.
-        let names = line.split(",")
-        let name = names[0].replace("\\", "").trim().clone()
-        if name.len() > 0 && !out.contains(name) { out.push(name) }
-    }
-    out.sort()
-    out
-}
-
 /// The user's own effects, by the names of their files.
 priv fn own_effects(dir: str) -> Vec<str> needs { std.sys.Fs } {
     let out: Vec<str> = []
@@ -325,7 +308,7 @@ priv fn open_panel(mut app: App, file: pulse.settings.File, mut hunting: Vec<std
     for f in app.fonts { p.fonts.push(f.clone()) }
     if p.fonts.len() > 0 { p.fonts_state = .Found }
     if hunting.len() == 0 {
-        match move std.sys.Thread.spawn(0u64, { move _ => list_fonts() }) {
+        match move std.sys.Thread.spawn(0u64, { move _ => pulse.host.fonts() }) {
             .Ok(t) => hunting.push(move t)
             .Err(e) => { let _ = move e; p.fonts_state = .Missing }
         }
@@ -398,32 +381,18 @@ priv fn name_window(mut app: App, sh: ui.Window) needs { ui.WindowHost } {
 priv fn open_link(target: ui.terminal.LinkTarget) needs { std.sys.Process } {
     let address = match target { .Url(uri) => uri.clone(), .File { path, .. } => path.clone() }
     if !address.starts_with("/") && !address.starts_with("https://") && !address.starts_with("http://") && !address.starts_with("mailto:") { return }
-    xdg_open(address)
-}
-
-priv fn xdg_open(address: str) needs { std.sys.Process } {
-    let cmd = std.sys.command("/bin/sh")
-    for a in ["-c", "xdg-open \"$$1\" >/dev/null 2>&1 &", "sh", address.clone()] { std.sys.arg(mut cmd, a) }
-    let _ = try { std.sys.Process.run_status(cmd)?; true } catch { std.sys.IoError { .. } => false }
+    pulse.host.open_address(address)
 }
 
 /// `door` holds the claim of the drop-down, and nothing for a normal window.
 priv fn run(opts: Options, move door: Vec<pulse.drop.Claim>) -> u8
-    needs { ui.WindowHost, ui.WaylandHost, pty.PtySys, std.os.Libc, std.sys.Process, std.sys.Threads, std.sys.Env, std.sys.Fs, std.sys.Clock, pulse.frame.FrameSys, pulse.alert.RaiseSys, pulse.api.SelfSys, ui.terminal.KittyTransferSys, pulse.watch.NotifySys, pulse.gpu.GpuSys }
+    needs { ui.WindowHost, ui.WaylandHost, pty.PtySys, std.os.Libc, std.sys.Process, std.sys.Threads, std.sys.Env, std.sys.Fs, std.sys.Clock, pulse.host.FrameSys, pulse.host.RaiseSys, pulse.api.SelfSys, pulse.host.RuntimeSys, ui.terminal.KittyTransferSys, pulse.host.NotifySys, pulse.host.GpuSys }
 {
     let mode: ui.SurfaceMode = if opts.shot is .Some(_) { .Headless { scale: .Retina2x } } else { .Standard { start_hidden: true, min_w_pt: 240.0, min_h_pt: 140.0 } }
-    let unset = pulse.gpu.ours()
-    if opts.shot is .None { pulse.gpu.defer() }
-    let sh = if opts.drop {
-        // Along the top edge until the first show says how large and on which screen.
-        let hidden: ui.SurfaceMode = .FloatingPanel { start_hidden: true }
-        let along = ui.WaylandOptions { layer: .Some(.Top), top: .Some(0), left: .Some(0), right: .Some(0), keyboard: .OnDemand }
-        ui.Window.open_layer(960.0, 400.0, "Pulse drop down", ui.tokens.Theme.Dark, hidden, along)
-    } else {
-        ui.Window.open(960.0, 600.0, "Pulse", ui.tokens.Theme.Dark, mode)
-    }
-    // Without layer-shell the window would be an ordinary one, which is not what was asked for.
-    if !sh.is_open() || (opts.drop && !sh.uses_layer_shell()) {
+    let unset = pulse.host.shell_env_to_unset()
+    if opts.shot is .None { pulse.host.defer_gpu() }
+    let sh = pulse.host.open_window(opts.drop, mode)
+    if !pulse.host.window_supported(sh, opts.drop) {
         for c in move door { pulse.drop.refuse(move c) }
         sh.close()
         return 1
@@ -502,7 +471,7 @@ priv fn run(opts: Options, move door: Vec<pulse.drop.Claim>) -> u8
 }
 
 priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mut api: pulse.api.Api, mut ctl: pulse.api.Api, mut shells: Shells, mut alerts: pulse.alert.Alerts, mut app: App, mut guard: Vec<std.sys.Thread<bool>>, mut hunting: Vec<std.sys.Thread<Vec<str>>>, mut sh: ui.Window)
-    needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Process, std.sys.Threads, std.sys.Fs, std.sys.Clock, pulse.frame.FrameSys, pulse.alert.RaiseSys, ui.terminal.KittyTransferSys, pulse.watch.NotifySys, pulse.gpu.GpuSys } fails { std.sys.IoError }
+    needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Process, std.sys.Threads, std.sys.Fs, std.sys.Clock, pulse.host.FrameSys, pulse.host.RaiseSys, ui.terminal.KittyTransferSys, pulse.host.NotifySys, pulse.host.GpuSys } fails { std.sys.IoError }
 {
     let scene = ui.Scene.open<u8>(512, 960.0, 600.0)
     scene.prefer(.Instant)
@@ -513,7 +482,7 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
     let evs = std.buf.filled<ui.engine.HostEvent>(EVENTS, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
     let started = std.sys.Clock.now()
     let pace = pulse.pace.new()
-    let eye = pulse.watch.open(sh, started)
+    let eye = pulse.host.watch_file(sh, started)
     let typed = false
     let meter = pulse.meter.new(app.meter)
     let open = true
@@ -529,7 +498,7 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
     while open && (app.panes.len() > 0 || app.drop is .Some(_)) && sh.is_open() {
         let now = std.sys.Clock.now()
         if !drawable {
-            match pulse.gpu.poll(sh.host_handle()) {
+            match pulse.host.gpu(sh.host_handle()) {
                 .Wait => {}
                 .Ready => drawable = true
                 .Failed => fail std.sys.IoError { kind: .Invalid, path: "Vulkan" }
@@ -602,7 +571,7 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
         for id in std.mem.replace(mut app.settled, []) { alerts.withdraw(.Some(id)) }
         for w in std.mem.replace(mut app.wishes, []) { alerts.raise(w, sh, app.menu.turkish) }
         for c in alerts.hear(mut rx, mut shells.leaving) {
-            pulse.alert.come_forward(sh.host_handle(), c.token)
+            pulse.host.raise_window(sh.host_handle(), c.token)
             if app.drop is .Some(was) { let d = was; d.show(now); app.drop = .Some(d) }
             if app.index(c.pane) is .Some(_) { visit(c.pane, mut app, now, mut asked) }
         }
@@ -616,12 +585,12 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
         if visible && app.digest.step(app.frame.w, now) { app.dirty = true }
         if visible && app.menu.step(now) { app.dirty = true }
         // While output pours in, reading goes on until the next frame is due.
-        let mhz = pulse.gpu.refresh(sh.host_handle())
+        let mhz = pulse.host.refresh(sh.host_handle())
         pace.follow(mhz, app.set.max_fps)
         let hold = if opts.shot is .None { pace.hold(std.sys.Clock.now()) } else { Option<u64>.None }
         // In a flood, a frame the display cannot take yet would only stop the reading. Its turn
         // wakes the window.
-        if hold is .None && flooded && pulse.gpu.busy(sh.host_handle()) { hold = .Some(1) }
+        if hold is .None && flooded && pulse.host.pending(sh.host_handle()) { hold = .Some(1) }
         let moving = app.menu.unrolling()
         let shot_now = false
         if pulse.ghost.advance(mut app.gone, now) {
@@ -754,7 +723,7 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
                 .File => {
                     app.panel = .None
                     app.dirty = true
-                    if file.create(app.menu.turkish) { xdg_open(file.path) } else {
+                    if file.create(app.menu.turkish) { pulse.host.open_address(file.path) } else {
                         let text = if app.menu.turkish { "Ayar dosyası oluşturulamadı" } else { "The settings file could not be created" }
                         let _ = say(0, text, mut app, sh, at, mut asked)
                     }
@@ -847,7 +816,7 @@ priv fn linger(mut app: App, mut scene: ui.Scene<u8>, mut guard: Vec<std.sys.Thr
 }
 
 pub fn main() -> u8 {
-    provide { pulse.frame.FrameSys, pulse.alert.RaiseSys, pulse.api.SelfSys, ui.terminal.KittyTransferSys, ui.WindowHost, ui.WaylandHost, pulse.watch.NotifySys, pulse.gpu.GpuSys, pty.PtySys, std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.FsSys, std.sys.SystemProcess, std.sys.Threads.Live, std.sys.Clock.Live } {
+    provide { pulse.host.FrameSys, pulse.host.RaiseSys, pulse.api.SelfSys, pulse.host.RuntimeSys, ui.terminal.KittyTransferSys, ui.WindowHost, ui.WaylandHost, pulse.host.NotifySys, pulse.host.GpuSys, pty.PtySys, std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.FsSys, std.sys.SystemProcess, std.sys.Threads.Live, std.sys.Clock.Live } {
         std.sys.Process.ignore_sigpipe()
         let args = std.os.args()
         if pulse.api.command(args) is .Some(code) { return code }

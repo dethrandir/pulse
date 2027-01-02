@@ -1,0 +1,192 @@
+/// Operating system services used by Pulse.
+namespace pulse.host
+
+pub const FRAME_OWN: u64 = 1
+pub const FRAME_MOVE: u64 = 2
+pub const FRAME_RESIZE: u64 = 3
+pub const FRAME_MINIMIZE: u64 = 4
+pub const FRAME_MAXIMIZE: u64 = 5
+pub const FRAME_STATE: u64 = 6
+/// On the drop-down's hidden surface: its share of the screen, which the next show puts it at.
+pub const FRAME_PLACE: u64 = 7
+
+/// Window management from Pulse's fork of `ui`. Every call returns 0 where it is not supported.
+extern service FrameSys {
+    @target(os: "linux") fn frame(host: u64, op: u64, arg: u64) -> u64 = "blood_linux_frame"
+}
+
+pub fn frame_op(host: u64, op: u64, arg: u64) -> u64 needs { FrameSys } {
+    if std.os.target() is .MacOs { 0 } else { FrameSys.frame(host, op, arg) }
+}
+
+/// Another program's permission to bring this window forward. See Pulse's fork of `ui`.
+extern service RaiseSys { @target(os: "linux") fn activate(host: u64, token: [u8]) -> u64 = "blood_linux_activate" }
+
+pub fn raise_window(host: u64, token: str) needs { RaiseSys } {
+    if !(std.os.target() is .MacOs) && token.len() > 0 { let _ = RaiseSys.activate(host, std.bytes.of_str(token)) }
+}
+
+/// Notification clicks arrive on the line as the action and activation token.
+pub fn notify(pane: u64, title: str, body: str, stays: bool, sh: ui.Window, turkish: bool) -> Vec<pulse.pane.Line>
+    needs { ui.WindowHost, pty.PtySys, std.os.Libc } {
+    if std.os.target() is .MacOs { [] } else {
+        let args: Vec<str> = ["notify-send", "-a", "Pulse", "-i", "utilities-terminal", "-A", if turkish { "default=Göster" } else { "default=Show" }, "--activation-token-fd=1"]
+        // A question stays until someone comes.
+        if stays { args.push("-t"); args.push("0") }
+        for s in ["--", title.clone(), body.clone()] { args.push(s.clone()) }
+        let size = vt.GridSize { cols: 200, rows: 4 }
+        match move try ui.terminal.LocalSession.spawn_with_env("/usr/bin/env", args.view_of(), "/", size, []) {
+            .Ok(shell) => {
+                let wake: Option<ui.FdWake> = match shell.wait_handle().as_raw_fd() { .Some(fd) => sh.watch_fd(fd, pulse.pane.event_kind()), .None => .None }
+                [pulse.pane.Line { id: pane, shell, wake }]
+            }
+            .Err(_) => []
+        }
+    }
+}
+
+/// The names of the monospaced fonts of the system, as fontconfig has them. Empty when it cannot
+/// be asked.
+pub fn fonts() -> Vec<str> needs { std.sys.Process } {
+    if std.os.target() is .MacOs { return [] }
+    let cmd = std.sys.command("/bin/sh")
+    // fontconfig calls a font mono (100) or a character cell (110). Emoji have no Latin letters.
+    for a in ["-c", "for s in 100 110; do timeout 5 fc-list \":spacing=$$s:lang=en\" family; done 2>/dev/null; true"] { std.sys.arg(mut cmd, a) }
+    let out: Vec<str> = []
+    // Without fontconfig there is no list, and the panel says so.
+    let done: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+    let .Some(answer) = done else { return out }
+    for line in answer.stdout.split("\n") {
+        // The first of its names is the one that is always there.
+        let names = line.split(",")
+        let name = names[0].replace("\\", "").trim().clone()
+        if name.len() > 0 && !out.contains(name) { out.push(name) }
+    }
+    out.sort()
+    out
+}
+
+pub fn open_address(address: str) needs { std.sys.Process } {
+    let cmd = std.sys.command("/bin/sh")
+    let script = if std.os.target() is .MacOs { "/usr/bin/open \"$$1\" >/dev/null 2>&1 &" } else { "xdg-open \"$$1\" >/dev/null 2>&1 &" }
+    for a in ["-c", script, "sh", address.clone()] { std.sys.arg(mut cmd, a) }
+    let _ = try { std.sys.Process.run_status(cmd)?; true } catch { std.sys.IoError { .. } => false }
+}
+
+pub fn default_font() -> str {
+    if std.os.target() is .MacOs { "" } else { "MesloLGS NF" }
+}
+
+pub fn open_window(drop: bool, mode: ui.SurfaceMode) -> ui.Window needs { ui.WindowHost, ui.WaylandHost } {
+    if !(std.os.target() is .MacOs) && drop {
+        // Along the top edge until the first show says how large and on which screen.
+        let hidden: ui.SurfaceMode = .FloatingPanel { start_hidden: true }
+        let along = ui.WaylandOptions { layer: .Some(.Top), top: .Some(0), left: .Some(0), right: .Some(0), keyboard: .OnDemand }
+        ui.Window.open_layer(960.0, 400.0, "Pulse drop down", ui.tokens.Theme.Dark, hidden, along)
+    } else {
+        ui.Window.open(960.0, 600.0, "Pulse", ui.tokens.Theme.Dark, mode)
+    }
+}
+
+pub fn window_supported(sh: ui.Window, drop: bool) -> bool needs { ui.WindowHost, ui.WaylandHost } {
+    if std.os.target() is .MacOs { sh.is_open() && !drop } else { sh.is_open() && (!drop || sh.uses_layer_shell()) }
+}
+
+/// Why there is no drop-down here.
+pub fn drop_unsupported(turkish: bool) -> str {
+    if std.os.target() is .MacOs {
+        if turkish { "pulse: açılır uçbirim macOS üzerinde henüz desteklenmiyor\n" }
+        else { "pulse: the drop-down is not supported on macOS yet\n" }
+    } else {
+        if turkish { "pulse: açılır uçbirim, layer-shell destekleyen bir Wayland oturumu ister (X11 ve GNOME desteklemez)\n" }
+        else { "pulse: the drop-down needs a Wayland session with layer-shell (X11 and GNOME have none)\n" }
+    }
+}
+
+/// Where this session's drop-down is found, or nothing without a Wayland session.
+pub fn drop_session() -> Option<(str, str)> needs { std.sys.Env } {
+    if std.os.target() is .MacOs { return .None }
+    let display = std.sys.Env.var("WAYLAND_DISPLAY") ?? ""
+    let runtime = std.sys.Env.var("XDG_RUNTIME_DIR") ?? ""
+    if display.len() == 0 || !runtime.starts_with("/") { return .None }
+    .Some(("$runtime/pulse-terminal", display))
+}
+
+/// Starts the drop-down hidden, in a session of its own, so it outlives whoever asked for it.
+pub fn detach(log: str) -> bool needs { std.sys.Fs, std.os.Libc, std.sys.Process } {
+    if std.os.target() is .MacOs { return false }
+    let .Some(exe) = self_path() else { return false }
+    let cmd = std.sys.command("/bin/sh")
+    // Nothing of the pane or the launcher it was typed in goes along.
+    let script = "unset PULSE_SOCKET PULSE_PANE XDG_ACTIVATION_TOKEN DESKTOP_STARTUP_ID; cd \"$$HOME\" 2>/dev/null; setsid \"$$1\" --drop-down --hidden </dev/null >/dev/null 2>\"$$2\" &"
+    for a in ["-c", script, "sh", exe.clone(), log.clone()] { std.sys.arg(mut cmd, a) }
+    try { std.sys.Process.run_status(cmd)?; true } catch { std.sys.IoError { .. } => false }
+}
+
+pub fn runtime_dir() -> Option<str> needs { std.sys.Env, RuntimeSys } {
+    if std.os.target() is .MacOs {
+        let uid = RuntimeSys.uid()
+        let tmp = std.sys.Env.var("TMPDIR") ?? ""
+        if runtime_candidate(tmp, uid) is .Some(dir) && RuntimeSys.private_dir(std.bytes.of_str("$dir\0")) == 1 { return .Some(dir) }
+        let .Some(dir) = runtime_candidate("/tmp", uid) else { return .None }
+        if RuntimeSys.private_dir(std.bytes.of_str("$dir\0")) == 1 { .Some(dir) } else { .None }
+    } else {
+        match std.sys.Env.var("XDG_RUNTIME_DIR") { .Some(d) => if d.starts_with("/") { .Some("$d/pulse-terminal") } else { .None }, .None => .None }
+    }
+}
+
+pub fn runtime_error() -> str {
+    if std.os.target() is .MacOs { "pulse: no private runtime directory is available\n" } else { "pulse: XDG_RUNTIME_DIR is not set\n" }
+}
+
+pub fn self_path() -> Option<str> needs { std.sys.Fs, std.os.Libc } {
+    if std.os.target() is .MacOs { (try std.os.self_path()).ok() } else { (try std.sys.Fs.read_link("/proc/self/exe")).ok() }
+}
+
+pub fn config_root(home: str) -> str needs { std.sys.Env } {
+    let root = std.sys.Env.var("XDG_CONFIG_HOME") ?? ""
+    if root.starts_with("/") { root } else { "$home/.config" }
+}
+
+pub fn cache_root(home: str) -> str needs { std.sys.Env } { std.sys.Env.var("XDG_CACHE_HOME") ?? "$home/.cache" }
+
+/// macOS uses the existing bindings until phase 2.
+pub fn default_keys() -> pulse.keys.Keys {
+    pulse.keys.Keys {
+        open: .Some(pulse.keys.Chord { alt: true, code: 113 }),
+        close: .Some(pulse.keys.Chord { alt: true, shift: true, code: 113 }),
+        zoom: .Some(pulse.keys.Chord { alt: true, code: 122 }),
+        jump: .Some(pulse.keys.Chord { alt: true, code: 106 }),
+        focus: .Some(pulse.keys.Chord { alt: true }),
+        move_pane: .Some(pulse.keys.Chord { alt: true, shift: true }),
+        go: .Some(pulse.keys.Chord { alt: true }),
+        send: .Some(pulse.keys.Chord { alt: true, shift: true }),
+        back: .Some(pulse.keys.Chord { ctrl: true, shift: true, code: 122 }),
+        pin: .Some(pulse.keys.Chord { ctrl: true, shift: true, code: 112 }),
+        settings: .Some(pulse.keys.Chord { ctrl: true, code: 44 }),
+    }
+}
+
+extern service RuntimeSys {
+    fn uid() -> u32 = "geteuid"
+    @target(os: "macos") fn private_dir(@ptr path: [u8]) -> i32 = "pulse_mac_private_dir"
+}
+
+priv fn runtime_candidate(root: str, uid: u32) -> Option<str> {
+    if !root.starts_with("/") { return .None }
+    let end = root.len()
+    while end > 0 && root.byte(end - 1) == 47u8 { end -= 1 }
+    let dir = "${root[0..end]}/pulse-$uid"
+    // sun_path is 104 bytes including NUL. Reserve "/4294967295.sock" for a window ID.
+    if dir.len() + 16 < 104 { .Some(dir) } else { .None }
+}
+
+test "runtime directory candidates leave space for a complete Unix socket path" {
+    assert runtime_candidate("", 501) is .None
+    assert runtime_candidate("relative", 501) is .None
+    assert runtime_candidate("/", 501) == .Some("/pulse-501")
+    assert runtime_candidate("/tmp///", 501) == .Some("/tmp/pulse-501")
+    let root = "/${"a".repeat(76)}"
+    assert runtime_candidate(root, 501) == .Some("$root/pulse-501")
+    assert runtime_candidate("${root}é", 501) is .None
+}

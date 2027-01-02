@@ -1,7 +1,7 @@
 name: macOS
 on:
   push:
-    branches: [main, mac/phase-0]
+    branches: [main]
   pull_request:
 
 permissions:
@@ -26,6 +26,8 @@ jobs:
       - run: bash tools/mac/install-blood.sh macos-arm64
       - run: blood build --dev -o "$RUNNER_TEMP/pulse"
       - run: blood test
+      - run: bash tools/mac/test-host.sh "$RUNNER_TEMP/pulse"
+        timeout-minutes: 2
       - name: Capture Pulse
         run: |
           mkdir -p artifacts

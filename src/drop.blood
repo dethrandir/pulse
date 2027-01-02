@@ -124,23 +124,16 @@ pub fn reveal(p: f32) -> f32 {
 /// The files the drop-down of one session meets its callers in.
 pub struct Paths { pub door: str, pub lock: str, pub error: str, pub log: str }
 
-/// `runtime` is XDG_RUNTIME_DIR and `display` the Wayland display, so that a nested compositor
-/// gets a drop-down of its own. The socket is not named `.sock`, which `pulse notify` calls.
+/// A nested display gets a drop-down of its own. The socket is not named `.sock`, which `pulse notify` calls.
 pub fn paths(runtime: str, display: str) -> Paths {
     let seat = ""
     for part in display.split("/") { seat = part.clone() }
-    let base = "$runtime/pulse-terminal/drop-down-$seat"
+    let base = "$runtime/drop-down-$seat"
     Paths { door: "$base.ctl", lock: "$base.lock", error: "$base.error", log: "$base.log" }
 }
 
 pub fn turkish() -> bool needs { std.sys.Env } {
     (std.sys.Env.var("LC_ALL") ?? std.sys.Env.var("LANG") ?? "").starts_with("tr")
-}
-
-/// Why there is no drop-down here.
-pub fn unsupported(turkish: bool) -> str {
-    if turkish { "pulse: açılır uçbirim, layer-shell destekleyen bir Wayland oturumu ister (X11 ve GNOME desteklemez)\n" }
-    else { "pulse: the drop-down needs a Wayland session with layer-shell (X11 and GNOME have none)\n" }
 }
 
 priv fn turned_off(file: str, turkish: bool) -> str {
@@ -149,14 +142,6 @@ priv fn turned_off(file: str, turkish: bool) -> str {
 }
 
 priv fn say(text: str) needs { std.os.Libc } { std.os.write_stderr(std.bytes.of_str(text)) }
-
-/// Where this session's drop-down is found, or nothing without a Wayland session.
-priv fn here() -> Option<Paths> needs { std.sys.Env } {
-    let display = std.sys.Env.var("WAYLAND_DISPLAY") ?? ""
-    let runtime = std.sys.Env.var("XDG_RUNTIME_DIR") ?? ""
-    if display.len() == 0 || !runtime.starts_with("/") { return .None }
-    .Some(paths(runtime, display))
-}
 
 priv fn allowed(home: str) -> (bool, str) needs { std.sys.Env, std.sys.Fs } {
     let file = pulse.settings.file(home)
@@ -189,30 +174,21 @@ priv fn ask(door: str, call: str, patience_ms: u64) -> bool needs { std.os.Libc 
     ok
 }
 
-/// Starts the drop-down hidden, in a session of its own, so it outlives whoever asked for it.
-priv fn start(log: str) -> bool needs { std.sys.Fs, std.sys.Process } {
-    let exe = try { std.sys.Fs.read_link("/proc/self/exe")? } catch { std.sys.IoError { .. } => return false }
-    let cmd = std.sys.command("/bin/sh")
-    // Nothing of the pane or the launcher it was typed in goes along.
-    let script = "unset PULSE_SOCKET PULSE_PANE XDG_ACTIVATION_TOKEN DESKTOP_STARTUP_ID; cd \"$$HOME\" 2>/dev/null; setsid \"$$1\" --drop-down --hidden </dev/null >/dev/null 2>\"$$2\" &"
-    for a in ["-c", script, "sh", exe.clone(), log.clone()] { std.sys.arg(mut cmd, a) }
-    try { std.sys.Process.run_status(cmd)?; true } catch { std.sys.IoError { .. } => false }
-}
-
 priv const PATIENCE_MS: u64 = 10000
 
 /// `pulse toggle`: shows or hides the drop-down, starting it first when none runs.
 pub fn toggle() -> u8 needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let turkish = turkish()
-    let .Some(at) = here() else { say(unsupported(turkish)); return 1 }
+    let .Some((dir, display)) = pulse.host.drop_session() else { say(pulse.host.drop_unsupported(turkish)); return 1 }
+    let at = paths(dir, display)
     // One that runs holds programs, so it answers even after it was turned off.
     if ask(at.door, "toggle", PATIENCE_MS) { return 0 }
     let (on, file) = allowed(std.sys.Env.var("HOME") ?? "/")
     if !on { say(turned_off(file, turkish)); return 1 }
     std.os.unlink_quiet(at.error)
-    let _ = try { std.sys.Fs.make_dir_all("${std.sys.Env.var("XDG_RUNTIME_DIR") ?? ""}/pulse-terminal")?; true } catch { std.sys.IoError { .. } => false }
+    let _ = try { std.sys.Fs.make_dir_all(dir)?; true } catch { std.sys.IoError { .. } => false }
     let began = std.sys.Clock.now()
-    if start(at.log) {
+    if pulse.host.detach(at.log) {
         while std.sys.Clock.now() - began < PATIENCE_MS * 1000000 {
             if ask(at.door, "toggle", PATIENCE_MS) { return 0 }
             let why = std.text.from_utf8_lossy((match try std.sys.Fs.read_regular_bounded(at.error, 4096) { .Ok(b) => b, .Err(_) => std.bytes.Bytes.new() }).view_of())
@@ -237,14 +213,14 @@ pub enum Start { Serve(Claim), Done(u8) }
 
 pub fn claim(hidden: bool) -> Start needs { std.os.Libc, std.sys.Env, std.sys.Fs } {
     let turkish = turkish()
-    let .Some(at) = here() else { say(unsupported(turkish)); return .Done(1) }
+    let .Some((dir, display)) = pulse.host.drop_session() else { say(pulse.host.drop_unsupported(turkish)); return .Done(1) }
+    let at = paths(dir, display)
     let (on, file) = allowed(std.sys.Env.var("HOME") ?? "/")
     // The login start is quiet about what the user chose.
     if !on {
         if !hidden { say(turned_off(file, turkish)) }
         return .Done(if hidden { 0 } else { 1 })
     }
-    let dir = "${std.sys.Env.var("XDG_RUNTIME_DIR") ?? ""}/pulse-terminal"
     let failed = if turkish { "pulse: $dir altında açılır uçbirimin soketi açılamadı\n" } else { "pulse: the drop-down cannot open its socket under $dir\n" }
     if !(try { std.sys.Fs.make_dir_all(dir)?; true } catch { std.sys.IoError { .. } => false }) { say(failed); return .Done(1) }
     let lock = match move try std.os.open(at.lock, std.os.O_RDWR | std.os.O_CREAT | std.os.O_CLOEXEC, 0o600u32) {
@@ -272,7 +248,7 @@ pub fn claim(hidden: bool) -> Start needs { std.os.Libc, std.sys.Env, std.sys.Fs
 /// Gives the claim up where no drop-down can be shown, and leaves the reason for whoever waits.
 pub fn refuse(move c: Claim) needs { std.os.Libc, std.sys.Env, std.sys.Fs } {
     let Claim { lock, door, paths } = move c
-    let why = unsupported(turkish())
+    let why = pulse.host.drop_unsupported(turkish())
     let _ = try { std.sys.Fs.write_atomic(paths.error, std.bytes.of_str(why))?; true } catch { std.sys.IoError { .. } => false }
     say(why)
     std.os.close_quiet(move door)
@@ -405,8 +381,8 @@ test "it slides one way only and slows down at the end" {
 }
 
 test "each display gets its own drop-down, and notify does not call it" {
-    let a = paths("/run/user/1", "wayland-0")
+    let a = paths("/run/user/1/pulse-terminal", "wayland-0")
     assert a.door == "/run/user/1/pulse-terminal/drop-down-wayland-0.ctl"
-    assert paths("/run/user/1", "/tmp/x/wl").lock == "/run/user/1/pulse-terminal/drop-down-wl.lock"
+    assert paths("/run/user/1/pulse-terminal", "/tmp/x/wl").lock == "/run/user/1/pulse-terminal/drop-down-wl.lock"
     assert !a.door.ends_with(".sock")
 }

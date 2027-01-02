@@ -40,11 +40,6 @@ pub struct Api { door: Vec<std.os.Fd> = [], wake: Option<ui.FdWake> = .None, cli
 
 pub fn event_kind() -> u32 { WAKE }
 
-/// Not `pulse`: that directory belongs to PulseAudio.
-priv fn home() -> Option<str> needs { std.sys.Env } {
-    match std.sys.Env.var("XDG_RUNTIME_DIR") { .Some(d) => if d.starts_with("/") { .Some("$d/pulse-terminal") } else { .None }, .None => .None }
-}
-
 priv fn sockets(dir: str) -> Vec<str> needs { std.os.Libc } {
     let out: Vec<str> = []
     let found: Vec<std.sys.DirEntry> = try { std.os.list_dir(dir)? } catch { std.os.Errno { .. } => [] }
@@ -64,9 +59,9 @@ priv fn dial(path: str) -> Vec<std.os.Fd> needs { std.os.Libc } {
 }
 
 /// Opens this window's socket. Without one Pulse works as before, only silent to callers.
-pub fn open(sh: ui.Window) -> Api needs { ui.WindowHost, std.os.Libc, std.sys.Env, std.sys.Fs, SelfSys } {
+pub fn open(sh: ui.Window) -> Api needs { ui.WindowHost, std.os.Libc, std.sys.Env, std.sys.Fs, SelfSys, pulse.host.RuntimeSys } {
     let a = Api { window: SelfSys.getpid().to_u64() }
-    let .Some(dir) = home() else { return a }
+    let .Some(dir) = pulse.host.runtime_dir() else { return a }
     if !(try { std.sys.Fs.make_dir_all(dir)?; true } catch { std.sys.IoError { .. } => false }) { return a }
     for old in sockets(dir) { for f in move dial(old) { std.os.close_quiet(move f) } }
     let path = "$dir/${a.window}.sock"
@@ -196,7 +191,7 @@ pulse --drop-down          start the drop-down; with --hidden it waits out of si
 "##
 
 /// Runs a subcommand, or `.None` when the arguments ask for a window.
-pub fn command(args: [str]) -> Option<u8> needs { std.os.Libc, std.sys.Env, std.sys.Clock } {
+pub fn command(args: [str]) -> Option<u8> needs { std.os.Libc, std.sys.Env, std.sys.Clock, pulse.host.RuntimeSys } {
     if args.len() == 0 { return .None }
     let word = args[0]
     if word == "help" || word == "--help" || word == "-h" { say(HELP); return .Some(0) }
@@ -211,7 +206,7 @@ pub fn command(args: [str]) -> Option<u8> needs { std.os.Libc, std.sys.Env, std.
     // Inside a pane its own window is meant. From elsewhere every open window hears it.
     let to: Vec<str> = match std.sys.Env.var("PULSE_SOCKET") {
         .Some(p) => [p]
-        .None => match home() { .Some(d) => sockets(d), .None => [] }
+        .None => match pulse.host.runtime_dir() { .Some(d) => sockets(d), .None => [] }
     }
     let said = std.json.encode(Call { call: word.clone(), pane, state, text })
     let line = "$said\n"
@@ -234,8 +229,8 @@ priv fn complain(text: str) needs { std.os.Libc } { std.os.write_stderr(std.byte
 struct Ear { path: str, fd: std.os.Fd, got: Vec<u8> = [] }
 
 /// Follows all windows, also ones that open later. Ends when nobody reads the output.
-priv fn watch() -> u8 needs { std.os.Libc, std.sys.Env } {
-    let .Some(dir) = home() else { complain("pulse: XDG_RUNTIME_DIR is not set\n"); return 1 }
+priv fn watch() -> u8 needs { std.os.Libc, std.sys.Env, pulse.host.RuntimeSys } {
+    let .Some(dir) = pulse.host.runtime_dir() else { complain(pulse.host.runtime_error()); return 1 }
     let ears: Vec<Ear> = []
     let good = true
     while good {

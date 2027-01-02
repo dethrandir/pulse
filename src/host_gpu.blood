@@ -1,5 +1,5 @@
 /// The window's GPU is set up on a thread, so the shell starts and is answered meanwhile.
-namespace pulse.gpu
+namespace pulse.host
 
 /// Set while the Vulkan loader is told to open one driver only. The shell must not get it.
 const SELECT: str = "VK_LOADER_DRIVERS_SELECT"
@@ -8,24 +8,32 @@ const DEFER: u64 = 0
 const POLL: u64 = 1
 
 extern service GpuSys {
-    fn gpu(host: u64, op: u64) -> u64 = "blood_linux_gpu"
-    fn refresh(host: u64) -> u64 = "blood_linux_refresh"
-    fn pending(host: u64) -> u64 = "blood_linux_pending"
+    @target(os: "linux") fn gpu(host: u64, op: u64) -> u64 = "blood_linux_gpu"
+    @target(os: "linux") fn refresh(host: u64) -> u64 = "blood_linux_refresh"
+    @target(os: "linux") fn pending(host: u64) -> u64 = "blood_linux_pending"
 }
 
 @derive(Copy)
 pub enum State { Wait, Ready, Failed }
 
 /// Asks the window opened next not to wait for its GPU.
-pub fn defer() needs { GpuSys } { let _ = GpuSys.gpu(0, DEFER) }
+pub fn defer_gpu() needs { GpuSys } {
+    if !(std.os.target() is .MacOs) { let _ = GpuSys.gpu(0, DEFER) }
+}
 
-pub fn poll(host: u64) -> State needs { GpuSys } { state(GpuSys.gpu(host, POLL)) }
+pub fn gpu(host: u64) -> State needs { GpuSys } {
+    if std.os.target() is .MacOs { .Ready } else { state(GpuSys.gpu(host, POLL)) }
+}
 
 /// The refresh rate in mHz of the display the window is on, 0 when the compositor does not say.
-pub fn refresh(host: u64) -> u64 needs { GpuSys } { GpuSys.refresh(host) }
+pub fn refresh(host: u64) -> u64 needs { GpuSys } {
+    if std.os.target() is .MacOs { 0 } else { GpuSys.refresh(host) }
+}
 
 /// Whether the compositor has yet to take the last frame, so that presenting now would wait for it.
-pub fn busy(host: u64) -> bool needs { GpuSys } { GpuSys.pending(host) != 0 }
+pub fn pending(host: u64) -> bool needs { GpuSys } {
+    if std.os.target() is .MacOs { false } else { GpuSys.pending(host) != 0 }
+}
 
 priv fn state(code: u64) -> State {
     match code {
@@ -36,7 +44,9 @@ priv fn state(code: u64) -> State {
 }
 
 /// What a shell is started without: ours, never a choice the user made. Ask before the window opens.
-pub fn ours() -> Vec<str> needs { std.sys.Env } { without(std.sys.Env.var(SELECT)) }
+pub fn shell_env_to_unset() -> Vec<str> needs { std.sys.Env } {
+    if std.os.target() is .MacOs { [] } else { without(std.sys.Env.var(SELECT)) }
+}
 
 priv fn without(users: Option<str>) -> Vec<str> {
     if users is .Some(_) { return [] }
