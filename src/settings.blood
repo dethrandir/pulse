@@ -91,7 +91,7 @@ pub fn effect_for(rules: [Rule], command: str) -> str {
 /// What one reading of the file gave.
 pub struct Reading { pub set: Settings, pub faults: Vec<str> = [] }
 
-const KEY_NAMES: [str; 10] = ["new_pane", "close_pane", "zoom", "latest_news", "focus", "move", "workspace", "send", "bring_back", "pin"]
+pub const KEY_NAMES: [str; 11] = ["new_pane", "close_pane", "zoom", "latest_news", "focus", "move", "workspace", "send", "bring_back", "pin", "settings"]
 
 /// The line a setting stands on, for messages. 0 when it cannot be found.
 pub fn line_of(text: str, table: str, name: str) -> u64 {
@@ -237,12 +237,13 @@ priv fn rule(e: toml.Entry, text: str, old: Settings, turkish: bool, mut r: Read
     r.faults.push(if turkish { "$at: \"${e.key}\" için efekt adı şunlardan biri ya da kendi efekt dosyanın adı olmalı: none, drip, wipe, ash, tv, flatline, launch, burn" } else { "$at: the effect for \"${e.key}\" must be the name of your own effect or one of: none, drip, wipe, ash, tv, flatline, launch, burn" })
 }
 
-priv fn slot(k: pulse.keys.Keys, i: u64) -> Option<pulse.keys.Chord> {
-    match i { 0 => k.open, 1 => k.close, 2 => k.zoom, 3 => k.jump, 4 => k.focus, 5 => k.move_pane, 6 => k.go, 7 => k.send, 8 => k.back, _ => k.pin }
+/// The binding that goes by `KEY_NAMES[i]`.
+pub fn slot(k: pulse.keys.Keys, i: u64) -> Option<pulse.keys.Chord> {
+    match i { 0 => k.open, 1 => k.close, 2 => k.zoom, 3 => k.jump, 4 => k.focus, 5 => k.move_pane, 6 => k.go, 7 => k.send, 8 => k.back, 9 => k.pin, _ => k.settings }
 }
 
 priv fn put(mut k: pulse.keys.Keys, i: u64, c: Option<pulse.keys.Chord>) {
-    match i { 0 => k.open = c, 1 => k.close = c, 2 => k.zoom = c, 3 => k.jump = c, 4 => k.focus = c, 5 => k.move_pane = c, 6 => k.go = c, 7 => k.send = c, 8 => k.back = c, _ => k.pin = c }
+    match i { 0 => k.open = c, 1 => k.close = c, 2 => k.zoom = c, 3 => k.jump = c, 4 => k.focus = c, 5 => k.move_pane = c, 6 => k.go = c, 7 => k.send = c, 8 => k.back = c, 9 => k.pin = c, _ => k.settings = c }
 }
 
 /// One line of `[keys]`. An empty text turns the key off.
@@ -266,7 +267,7 @@ priv fn bind(e: toml.Entry, text: str, old: pulse.keys.Keys, turkish: bool, mut 
 /// Two jobs on one key: the first one in the list gets it.
 priv fn clash(turkish: bool, mut r: Reading) {
     let k = r.set.keys
-    for (a, b) in [(0u64, 1u64), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3), (0, 8), (1, 8), (2, 8), (3, 8), (0, 9), (1, 9), (2, 9), (3, 9), (8, 9), (4, 5), (6, 7)] {
+    for (a, b) in [(0u64, 1u64), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3), (0, 8), (1, 8), (2, 8), (3, 8), (0, 9), (1, 9), (2, 9), (3, 9), (8, 9), (0, 10), (1, 10), (2, 10), (3, 10), (8, 10), (9, 10), (4, 5), (6, 7)] {
         if slot(k, a) is .None || slot(k, a) != slot(k, b) { continue }
         let (x, y) = (KEY_NAMES[a], KEY_NAMES[b])
         r.faults.push(if turkish { "pulse.toml: $x ve $y aynı tuşta, $x çalışır" } else { "pulse.toml: $x and $y share a key, $x wins" })
@@ -411,6 +412,36 @@ pub fn File.changed(mut f: File, now: u64) -> Option<str> needs { std.sys.Fs } {
     text
 }
 
+/// Makes sure there is a file to change, from the template when there is none. Behind a link whose
+/// file is gone, the template goes where the link points.
+pub fn File.ready(f: File, turkish: bool) -> bool needs { std.sys.Fs } {
+    try {
+        let target = std.sys.Fs.resolve(f.path)?
+        if std.sys.Fs.exists(target)? { return true }
+        if target == f.path { return f.create(turkish) }
+        std.sys.Fs.write_atomic(target, std.bytes.of_str(if turkish { TEMPLATE_TR } else { TEMPLATE }))?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+/// The text as it is now, for a change made from inside Pulse. Nothing when it cannot be read.
+pub fn File.read_now(f: File) -> Option<str> needs { std.sys.Fs } { text_of(f.path) }
+
+/// Writes the text through a link, keeping the file's permissions, and takes it as seen so it is not
+/// applied a second time.
+pub fn File.write(mut f: File, text: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    if text.len() > MAX_BYTES { return false }
+    let written = try {
+        std.os.save_atomic(std.sys.Fs.resolve(f.path)?, std.bytes.of_str(text))?
+        true
+    } catch { std.sys.IoError { .. } => false, std.os.Errno { .. } => false }
+    if written {
+        f.seen = .Some(text.clone())
+        f.next = .Some(text.clone())
+    }
+    written
+}
+
 /// Writes a file that explains itself. One that is there gets the settings it does not mention yet.
 pub fn File.create(f: File, turkish: bool) -> bool needs { std.sys.Fs } {
     try {
@@ -483,6 +514,8 @@ const TEMPLATE_TR: str = r##"# Pulse ayarları. Kaydedince hemen uygulanır, Pul
 #bring_back = "ctrl+shift+z"
 # Yalnız açılır uçbirimde: odak başka yere gidince de ekranda kalsın (raptiye).
 #pin = "ctrl+shift+p"
+# Ayar panelini açar ve kapatır.
+#settings = "ctrl+,"
 
 # Bunlar ok tuşlarıyla birlikte basılır.
 #focus = "alt"
@@ -557,6 +590,8 @@ const TEMPLATE: str = r##"# Pulse settings. They apply as soon as you save, no r
 #bring_back = "ctrl+shift+z"
 # Only in the drop-down: stay when the focus goes elsewhere (the pin).
 #pin = "ctrl+shift+p"
+# Opens and closes the settings panel.
+#settings = "ctrl+,"
 
 # Held together with the arrows.
 #focus = "alt"

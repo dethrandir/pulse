@@ -27,6 +27,8 @@ pub fn smart(code: i32, mods: vt.KeyMods, has_selection: bool, clipboard_has_tex
     Back
     /// Keeps the drop-down when the focus leaves it, or lets it go again.
     Pin
+    /// Opens the settings panel, or closes it.
+    Settings
 }
 
 /// A key with the modifiers held for it. Code 0 stands for the modifiers alone.
@@ -47,6 +49,8 @@ pub fn smart(code: i32, mods: vt.KeyMods, has_selection: bool, clipboard_has_tex
     pub back: Option<Chord> = .Some(Chord { ctrl: true, shift: true, code: 122 })
     /// Only the drop-down has it, elsewhere the key is the program's.
     pub pin: Option<Chord> = .Some(Chord { ctrl: true, shift: true, code: 112 })
+    /// Ctrl+comma sends a terminal nothing of its own, so no shell misses it.
+    pub settings: Option<Chord> = .Some(Chord { ctrl: true, code: 44 })
 }
 
 const NAMED: [(str, i32); 17] = [
@@ -88,11 +92,31 @@ pub fn chord(text: str, bare: bool) -> Option<Chord> {
     .Some(c)
 }
 
+/// A chord as the file writes it. Empty when it cannot be read back as itself.
+pub fn spelled(c: Chord) -> str {
+    let out = ""
+    for (on, name) in [(c.ctrl, "ctrl"), (c.alt, "alt"), (c.shift, "shift"), (c.meta, "super")] {
+        if on { out = if out.len() == 0 { name.clone() } else { "$out+$name" } }
+    }
+    let bare = c.code == 0
+    if !bare {
+        let key = ""
+        for (name, code) in NAMED { if code == c.code { key = name.clone() } }
+        if key.len() == 0 && c.code >= F1 && c.code < F1 + 12 { key = "f${c.code - F1 + 1}" }
+        if key.len() == 0 && c.code > 32 && c.code < 0xF700 { std.text.push_scalar(mut key, c.code.to_u32()) }
+        if key.len() == 0 { return "" }
+        out = if out.len() == 0 { key } else { "$out+$key" }
+    }
+    if chord(out, bare) == .Some(c) { out } else { "" }
+}
+
 /// A chord as the menu shows it.
 pub fn label(c: Option<Chord>) -> str {
     let .Some(k) = c else { return "" }
     let out = ""
     for (on, name) in [(k.ctrl, "Ctrl+"), (k.alt, "Alt+"), (k.shift, "Shift+"), (k.meta, "Super+")] { if on { out = "$out$name" } }
+    // Modifiers alone, as for the arrows and digits.
+    if k.code == 0 { return if out.len() == 0 { out } else { out[0..out.len() - 1].clone() } }
     for (name, code) in NAMED { if code == k.code { return "$out${name[0..1].upper()}${name[1..name.len()]}" } }
     if k.code >= F1 && k.code < F1 + 12 { return "${out}F${k.code - F1 + 1}" }
     std.text.push_scalar(mut out, if k.code >= 97 && k.code <= 122 { (k.code - 32).to_u32() } else { k.code.to_u32() })
@@ -107,7 +131,8 @@ pub fn command(k: Keys, code: i32, mods: vt.KeyMods, repeat: bool) -> Option<Com
     let only: Option<Chord> = .Some(held)
     let mine: Option<Command> = if pressed == k.open { .Some(.Open) } else if pressed == k.close { .Some(.Close) }
         else if pressed == k.zoom { .Some(.Zoom) } else if pressed == k.jump { .Some(.Jump) }
-        else if pressed == k.back { .Some(.Back) } else if pressed == k.pin { .Some(.Pin) } else { .None }
+        else if pressed == k.back { .Some(.Back) } else if pressed == k.pin { .Some(.Pin) }
+        else if pressed == k.settings { .Some(.Settings) } else { .None }
     // A held key must not open or close one pane after another.
     if mine is .Some(_) { return if repeat { .None } else { mine } }
     let way: Option<pulse.tiles.Way> = if code == ui.engine.HOST_KEY_LEFT { .Some(.Left) } else if code == ui.engine.HOST_KEY_RIGHT { .Some(.Right) }
@@ -158,6 +183,7 @@ test "a chord is read as it is written, and shown the same way" {
     assert label(chord("super+enter", false)) == "Super+Enter"
     assert label(chord("f11", false)) == "F11"
     assert chord("ctrl+alt", true) == .Some(Chord { ctrl: true, alt: true })
+    assert label(chord("ctrl+alt", true)) == "Ctrl+Alt"
 }
 
 test "a chord that would take a key from typing is refused" {
@@ -171,4 +197,17 @@ test "changed keys work and the old ones go back to the shell" {
     assert command(k, 113, vt.KeyMods { alt: true }, false) is .None
     assert command(k, 122, vt.KeyMods { alt: true }, false) is .None
     assert command(k, 50, vt.KeyMods { ctrl: true }, false) == .Some(.Go(1))
+}
+
+test "a recorded chord is written so that it reads back" {
+    for text in ["ctrl+,", "alt+shift+q", "super+enter", "f11", "ctrl+plus", "alt+left", "ctrl+alt+shift+super+ç"] {
+        let c = chord(text, false) ?? Chord {}
+        assert spelled(c) == text
+    }
+    assert spelled(Chord { alt: true, shift: true }) == "alt+shift"
+    // A letter alone, Shift alone and a key without a name cannot be bound.
+    assert spelled(Chord { code: 113 }) == "" && spelled(Chord { shift: true }) == ""
+    assert spelled(Chord { ctrl: true, code: 63300 }) == ""
+    assert command(Keys {}, 44, vt.KeyMods { ctrl: true }, false) == .Some(.Settings)
+    assert command(Keys {}, 44, vt.KeyMods { ctrl: true }, true) is .None
 }

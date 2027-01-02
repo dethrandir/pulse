@@ -18,7 +18,15 @@ struct Hand {
 @derive(Copy) struct Hold { node: u64, dx: f32, dy: f32 }
 
 /// What the loop has to do after an event.
-@derive(Copy, Eq) enum Wish { None, Quit, Open, Close, Settings, Shut(u64), Hide }
+@derive(Copy, Eq) enum Wish {
+    None, Quit, Open, Close, Shut(u64), Hide
+    /// Opens the settings panel.
+    Settings
+    /// Opens the settings file in the user's editor.
+    File
+    /// The panel asks for what `App.edits` holds to be written.
+    Edit
+}
 
 priv fn hold(s: pulse.tiles.Seam, st: Hand) -> Hold {
     Hold { node: s.node, dx: st.x - (s.at.x + s.at.w / 2.0), dy: st.y - (s.at.y + s.at.h / 2.0) }
@@ -306,6 +314,80 @@ priv fn ask_took(ev: ui.engine.HostEvent, mut app: App, mut sh: ui.Window, mut s
     true
 }
 
+/// While the panel is open every key and the pointer are its own, so nothing reaches a program.
+/// The header bar and the window's edges still work.
+priv fn panel_took(ev: ui.engine.HostEvent, mut app: App, mut sh: ui.Window, st: Hand, now: u64, mut asked: Vec<Asked>) -> Option<Wish>
+    needs { ui.WindowHost, pulse.frame.FrameSys }
+{
+    let pointer = ev.kind == ui.engine.EV_MOVE || is_down(ev) || is_up(ev)
+    let keyed = ev.kind == ui.engine.EV_KEY || ev.kind == ui.engine.EV_TEXT
+    if !pointer && !keyed && ev.kind != ui.engine.EV_SCROLL && ev.kind != ui.engine.EV_PREEDIT && ev.kind != ui.engine.EV_COMMIT { return .None }
+    let (w, h, top) = (app.frame.w, app.frame.h, app.frame.top())
+    if pointer {
+        // A hidden bar is not called from over the panel, which in a small window fills it.
+        let over = match app.panel { .Some(p) => pulse.tiles.inside(p.sheet(app.set, w, h, top).card, st.x, st.y), .None => false }
+        if app.frame.shown > 0.0 || !over || pulse.frame.edge_at(st.x, st.y, w, h) != 0 {
+            if frame_took(ev, mut app, mut sh, st, now, mut asked) is .Some(wish) { return .Some(wish) }
+        }
+    }
+    let .Some(was) = std.mem.replace(mut app.panel, .None) else { return .None }
+    let p = was
+    let sheet = p.sheet(app.set, w, h, app.frame.top())
+    let act = pulse.panel.Act.None
+    if pointer {
+        let left = ui.engine.button_from_mods(ev.mods) is .Left
+        if p.point(sheet, st.x, st.y) { app.dirty = true }
+        let over = p.hot
+        let _ = sh.set_cursor(if over == .None { .Default } else if over == .Pattern { .Text } else { .Pointer })
+        if is_down(ev) && left { p.press(sheet, st.x, st.y); app.dirty = true }
+        if is_up(ev) && left {
+            act = p.release(app.set, sheet, st.x, st.y)
+            app.dirty = true
+            let after = p.sheet(app.set, w, h, app.frame.top())
+            // A list opened near the bottom is brought into view, and nothing else moves.
+            p.settle(after, p.open is .Some(_) || p.draft is .Some(_))
+        }
+    } else if ev.kind == ui.engine.EV_SCROLL {
+        if p.wheel(sheet, -(ev.b.to_f32() / 16.0)) { app.dirty = true }
+    } else if ev.kind == ui.engine.EV_COMMIT {
+        if sh.has_cap(ui.CAP_IME) && p.typed(ui.field_ime_text(sh.host_handle(), ev)) { app.dirty = true }
+    } else if keyed {
+        let mods = ui.terminal.mods_from_host(ev.mods)
+        let repeat = ev.mods & ui.engine.MOD_REPEAT != 0
+        let typing = ev.kind == ui.engine.EV_TEXT && p.recording is .None && !mods.ctrl && !mods.super_key && p.focus == .Pattern
+        if typing {
+            // A space has come as a key already.
+            if ev.b > 32 && p.typed(std.text.from_scalar(ev.b.to_u32())) { app.dirty = true }
+        } else if ev.kind == ui.engine.EV_KEY || ev.b != 32 {
+            let code = if ev.a != 0 { ev.a } else { ev.b }
+            // A command is often copied from where it was run.
+            if p.recording is .None && p.focus == .Pattern && mods.ctrl && !mods.alt && (code == 118 || code == 86) {
+                if sh.clipboard_read() is .Some(text) { let _ = p.typed(text.trim().clone()) }
+            }
+            act = p.key(app.set, sheet, code, mods, repeat)
+            app.dirty = true
+        }
+        let after = p.sheet(app.set, w, h, app.frame.top())
+        p.settle(after, pulse.panel.Panel.follows(ev.a))
+    }
+    match move act {
+        .None => {}
+        .Close => {
+            app.dirty = true
+            let _ = sh.set_cursor(.Text)
+            return .Some(.None)
+        }
+        .Open => { app.panel = .Some(move p); return .Some(.File) }
+        .Write(changes) => {
+            app.edits = move changes
+            app.panel = .Some(move p)
+            return .Some(.Edit)
+        }
+    }
+    app.panel = .Some(move p)
+    .Some(.None)
+}
+
 /// Carries out one of Pulse's own keys. False leaves the key to the program.
 priv fn command_took(c: pulse.keys.Command, mut app: App, now: u64, mut asked: Vec<Asked>) -> Option<Wish> {
     let area = app.area()
@@ -314,6 +396,7 @@ priv fn command_took(c: pulse.keys.Command, mut app: App, now: u64, mut asked: V
         .Close => return .Some(.Close)
         // In a normal window the key is the program's.
         .Pin => return if app.drop is .Some(_) { app.pin_drop(); .Some(.None) } else { .None }
+        .Settings => return .Some(.Settings)
         .Back => {
             let .Some(i) = app.here() else { return .None }
             // Without the button the key is the program's.
@@ -385,6 +468,14 @@ priv fn route(ev: ui.engine.HostEvent, mut app: App, mut scene: ui.Scene<u8>, mu
         app.awake = ev.kind == ui.engine.EV_FOCUS
         app.frame.awake = app.awake
         if app.drop is .Some(was) { let d = was; d.focus(app.awake); app.drop = .Some(d) }
+        // Keys pressed elsewhere are not the ones being recorded.
+        if !app.awake && app.panel is .Some(_) {
+            if std.mem.replace(mut app.panel, .None) is .Some(was) {
+                let p = was
+                p.let_go()
+                app.panel = .Some(move p)
+            }
+        }
         app.settle(now, mut asked)
     }
     let pointer = ev.kind == ui.engine.EV_MOVE || is_down(ev) || is_up(ev)
@@ -410,6 +501,9 @@ priv fn route(ev: ui.engine.HostEvent, mut app: App, mut scene: ui.Scene<u8>, mu
     if app.ask is .Some(_) && st.held is .None && st.grip is .None {
         if pointer && frame_took(ev, mut app, mut sh, st, now, mut asked) is .Some(wish) { return wish }
         if ask_took(ev, mut app, mut sh, mut st, mut asked) { return .None }
+    }
+    if app.panel is .Some(_) && st.held is .None && st.grip is .None {
+        if panel_took(ev, mut app, mut sh, st, now, mut asked) is .Some(wish) { return wish }
     }
     if pointer && st.held is .None {
         if st.grip is .None && frame_took(ev, mut app, mut sh, st, now, mut asked) is .Some(wish) { return wish }
