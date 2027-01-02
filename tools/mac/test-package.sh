@@ -326,7 +326,7 @@ printf 'always_show_bar = true\nborder = true\n[drop_down]\nenabled = true\nwidt
 
 curl -fsSL "http://127.0.0.1:$port/install.sh" | env HOME="$clean_home" PATH="/usr/bin:/bin" \
     PULSE_RELEASE_API="http://127.0.0.1:$port/releases-good.json" \
-    /bin/bash > "$work/pipe.out" 2> "$work/pipe.err"
+    /bin/sh > "$work/pipe.out" 2> "$work/pipe.err"
 cat "$work/pipe.out" | tee -a "$log"
 test -d /Applications/Pulse.app
 test -x "$clean_home/.local/bin/pulse"

@@ -132,7 +132,10 @@ fetch_url() {
 parse_release_json() {
     tar_name=$1
     sha_name=$2
-    awk -v tar_name="$tar_name" -v sha_name="$sha_name" '
+    # grep puts one token on each line. Walking the whole text inside awk gets slow on long release lists.
+    tr -d '\r' |
+        LC_ALL=C grep -oE '"([^"\\]|\\.)*"|[][{}:,]|[^][{}:,"[:space:]]+' |
+        LC_ALL=C awk -v tar_name="$tar_name" -v sha_name="$sha_name" '
     function unescape(s,    out, i, c, n) {
         out = ""
         n = length(s)
@@ -224,59 +227,11 @@ parse_release_json() {
     }
     BEGIN {
         depth = 0; arr_depth = 0; rel_depth = 0; in_assets = 0; assets_arr_depth = 0
-        root = ""; done = 0; buf = ""
+        root = ""; done = 0
     }
-    {
-        if (buf != "") buf = buf "\n" $0
-        else buf = $0
-    }
-    END {
-        len = length(buf)
-        i = 1
-        while (i <= len && !done) {
-            c = substr(buf, i, 1)
-            if (c == " " || c == "\t" || c == "\n" || c == "\r") {
-                i++
-                continue
-            }
-            if (c == "{" || c == "}" || c == "[" || c == "]" || c == ":" || c == ",") {
-                emit_token(c, c)
-                i++
-                continue
-            }
-            if (c == "\"") {
-                j = i + 1
-                raw = ""
-                while (j <= len) {
-                    ch = substr(buf, j, 1)
-                    if (ch == "\\" && j < len) {
-                        raw = raw ch substr(buf, j + 1, 1)
-                        j += 2
-                        continue
-                    }
-                    if (ch == "\"") {
-                        j++
-                        break
-                    }
-                    raw = raw ch
-                    j++
-                }
-                emit_token("str", unescape(raw))
-                i = j
-                continue
-            }
-            j = i
-            lit = ""
-            while (j <= len) {
-                ch = substr(buf, j, 1)
-                if (ch == " " || ch == "\t" || ch == "\n" || ch == "\r" || ch == "," || ch == "}" || ch == "]") break
-                lit = lit ch
-                j++
-            }
-            emit_token("lit", lit)
-            i = j
-        }
-    }
+    /^"/ { emit_token("str", unescape(substr($0, 2, length($0) - 2))); next }
+    /^[][{}:,]$/ { emit_token($0, $0); next }
+    { emit_token("lit", $0) }
     '
 }
 
@@ -796,7 +751,7 @@ linux_find_repo() {
     case ${0:-} in
         */*)
             if [ -f "$0" ]; then
-                cand=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+                cand=$(CDPATH="" cd -- "$(dirname -- "$0")" && pwd)
                 if [ -f "$cand/package.blood" ] && [ -f "$cand/assets/pulse.svg" ] && [ -f "$cand/install.sh" ]; then
                     printf '%s\n' "$cand"
                     return 0
@@ -1041,6 +996,13 @@ linux_main() {
 
         chmod 755 "$pkg_root/bin/pulse" "$pkg_root/lib/pulse-terminal/libwgpu_native.so"
         linux_check_libs "$pkg_root/bin/pulse"
+        # Catches systems without a usual glibc loader, such as Alpine and NixOS. 126 is a temp directory that forbids running.
+        rc=0
+        "$pkg_root/bin/pulse" --help >/dev/null 2>&1 || rc=$?
+        case $rc in
+            0 | 126) ;;
+            *) die "the packaged Pulse does not start on this system (exit $rc). Nothing was installed." ;;
+        esac
 
         cp -- "$pkg_root/bin/pulse" "$stage/pulse"
         cp -- "$pkg_root/lib/pulse-terminal/libwgpu_native.so" "$stage/libwgpu_native.so"

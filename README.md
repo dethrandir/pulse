@@ -66,15 +66,57 @@ Medians from one machine, in a hidden KWin session, with default settings. Launc
 
 ## Install
 
-### macOS (beta)
-
-You need Apple Silicon (`arm64`) and macOS 15 or later; there is no Intel build. The macOS build is a beta. So far it has only run on test machines, and until the first beta package is published the line below says that there is none yet.
+On Linux and on a Mac:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/dethrandir/pulse/main/install.sh | sh
 ```
 
-This downloads the newest release package (prereleases included), checks its SHA-256, installs `Pulse.app` into `/Applications` (or `~/Applications` if `/Applications` is not writable without `sudo`), and adds a `~/.local/bin/pulse` launcher for it. It never uses `sudo`. If `~/.local/bin` is not in your `PATH`, it prints the line to add without editing your shell files.
+Run it again to upgrade. Until the first release is published, it says that there is no package yet.
+
+### Linux
+
+The line downloads the newest `x86_64` or `aarch64` package (prereleases included), checks its SHA-256, checks your glibc and system libraries, and installs Pulse for your user with no `sudo`. It works with `curl` or `wget`, and with `| sh` or `| bash`. It bundles `wgpu-native` beside the binary (found via `$ORIGIN`, never `LD_LIBRARY_PATH`) and uses your system fonts, fontconfig, and GPU drivers.
+
+You get `~/.local/bin/pulse`, `~/.local/lib/pulse-terminal/libwgpu_native.so`, license texts in `~/.local/share/pulse-terminal/licenses`, an entry in the application menu, `F12` for the drop-down in KDE, and a hidden start of it at login. If another program, such as Yakuake, already has `F12`, the key stays with it and the script says so.
+
+Run the same line again to upgrade; open windows and the drop-down keep the old version until you close them or log in again. Common options:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/dethrandir/pulse/main/install.sh | sh -s -- --no-autostart
+curl -fsSL https://raw.githubusercontent.com/dethrandir/pulse/main/install.sh | sh -s -- --archive /path/to/pulse-linux-x86_64.tar.gz
+curl -fsSL https://raw.githubusercontent.com/dethrandir/pulse/main/install.sh | sh -s -- --uninstall
+```
+
+Uninstall removes what the script installed and keeps your settings in `~/.config/pulse-terminal`.
+
+You need a 64-bit Linux desktop (`x86_64` or `aarch64`), glibc 2.34 or newer, a Vulkan loader and GPU driver, and the usual desktop libraries (`wayland-client`, `xkbcommon`, `cairo`, `xcb`, `xcb-randr`, `harfbuzz`, `fontconfig`, `freetype`). If a library is missing, the installer stops before installing and names the package for your distro. Colour emoji also need cairo 1.18 and a colour emoji font. The shell features need zsh or bash. On X11 you get the desktop's title bar instead of the header bar.
+
+The Linux package is tested in CI containers on Ubuntu 22.04, Ubuntu 24.04 (`x86_64` and `aarch64`), Debian 12, Debian 13, Fedora 43, and Arch Linux.
+
+#### Build from source
+
+To build Pulse yourself, you need Linux, [Blood](https://github.com/anomalyco/blood) 0.0.28 and what its [`ui` package needs](https://github.com/anomalyco/blood/tree/v0.0.28/pkg/ui), including `wgpu-native` v29 in `/usr/local`.
+
+```sh
+git clone https://github.com/dethrandir/pulse && cd pulse
+./install.sh                  # for your user, no root
+./install.sh --no-autostart   # the drop-down starts on the first F12, not at login
+./install.sh --uninstall      # removes it, keeps your settings
+```
+
+If the build cannot find `wgpu-native`, point `BLOOD_CC` at a script like this:
+
+```sh
+#!/bin/sh
+exec /usr/bin/clang -DUI_LINUX_HAS_WGPU=1 -L/usr/local/lib -Wl,-rpath,/usr/local/lib "$@"
+```
+
+### macOS (beta)
+
+You need Apple Silicon (`arm64`) and macOS 15 or later; there is no Intel build. The macOS build is a beta. So far it has only run on test machines.
+
+The line downloads the newest release package (prereleases included), checks its SHA-256, installs `Pulse.app` into `/Applications` (or `~/Applications` if `/Applications` is not writable without `sudo`), and adds a `~/.local/bin/pulse` launcher for it. It never uses `sudo`. If `~/.local/bin` is not in your `PATH`, it prints the line to add without editing your shell files.
 
 To install a package file you already have:
 
@@ -113,50 +155,6 @@ Not there yet on macOS:
 - Common prompt symbols are bundled in **Pulse Symbols** (Powerline, Powerline Extra, Octicons, Font Awesome Free, Devicons, Codicons, Material Design Icons, Weather Icons, Seti-UI, Pomicons, and Progress Indicators). Distro and OS brand logos from Font Logos (`U+F300..U+F385`) are left out because their licensing is unclear; install a Nerd Font if you need them.
 - macOS may ask for permission the first time your shell reads Desktop or Documents; that is expected.
 - For manual testing on a Mac, see [docs/mac-beta.md](docs/mac-beta.md).
-
-### Linux
-
-Until the first Linux package is published, the line below says that there is none yet.
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/dethrandir/pulse/main/install.sh | sh
-```
-
-This downloads the newest `x86_64` or `aarch64` package (prereleases included), checks its SHA-256, checks your glibc and system libraries, and installs Pulse for your user with no `sudo`. It works with `curl` or `wget`, and with `| sh` or `| bash`. It bundles `wgpu-native` beside the binary (found via `$ORIGIN`, never `LD_LIBRARY_PATH`) and uses your system fonts, fontconfig, and GPU drivers.
-
-You get `~/.local/bin/pulse`, `~/.local/lib/pulse-terminal/libwgpu_native.so`, license texts in `~/.local/share/pulse-terminal/licenses`, an entry in the application menu, `F12` for the drop-down in KDE, and a hidden start of it at login. If another program, such as Yakuake, already has `F12`, the key stays with it and the script says so.
-
-Run the same line again to upgrade; open windows and the drop-down keep the old version until you close them or log in again. Common options:
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/dethrandir/pulse/main/install.sh | sh -s -- --no-autostart
-curl -fsSL https://raw.githubusercontent.com/dethrandir/pulse/main/install.sh | sh -s -- --archive /path/to/pulse-linux-x86_64.tar.gz
-curl -fsSL https://raw.githubusercontent.com/dethrandir/pulse/main/install.sh | sh -s -- --uninstall
-```
-
-Uninstall removes what the script installed and keeps your settings in `~/.config/pulse-terminal`.
-
-You need a 64-bit Linux desktop (`x86_64` or `aarch64`), glibc 2.34 or newer, a Vulkan loader and GPU driver, and the usual desktop libraries (`wayland-client`, `xkbcommon`, `cairo`, `xcb`, `xcb-randr`, `harfbuzz`, `fontconfig`, `freetype`). If a library is missing, the installer stops before installing and names the package for your distro. Colour emoji also need cairo 1.18 and a colour emoji font. The shell features need zsh or bash. On X11 you get the desktop's title bar instead of the header bar.
-
-The Linux package is tested in CI containers on Ubuntu 22.04, Ubuntu 24.04 (`x86_64` and `aarch64`), Debian 12, Debian 13, Fedora 43, and Arch Linux.
-
-#### Build from source
-
-To build Pulse yourself, you need Linux, [Blood](https://github.com/anomalyco/blood) 0.0.28 and what its [`ui` package needs](https://github.com/anomalyco/blood/tree/v0.0.28/pkg/ui), including `wgpu-native` v29 in `/usr/local`.
-
-```sh
-git clone https://github.com/dethrandir/pulse && cd pulse
-./install.sh                  # for your user, no root
-./install.sh --no-autostart   # the drop-down starts on the first F12, not at login
-./install.sh --uninstall      # removes it, keeps your settings
-```
-
-If the build cannot find `wgpu-native`, point `BLOOD_CC` at a script like this:
-
-```sh
-#!/bin/sh
-exec /usr/bin/clang -DUI_LINUX_HAS_WGPU=1 -L/usr/local/lib -Wl,-rpath,/usr/local/lib "$@"
-```
 
 ## Working on it
 
