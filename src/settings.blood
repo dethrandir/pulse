@@ -701,7 +701,7 @@ test "the opening has names of its own" {
 }
 
 test "the written examples are settings that work" {
-    for text in [TEMPLATE, TEMPLATE_TR] {
+    for text in [template(false), template(true)] {
         let live = ""
         for line in text.split("\n") { live = if line.starts_with("#") && !line.starts_with("# ") { "$live${line[1..line.len()]}\n" } else { "$live$line\n" } }
         assert live.contains("\nsend = ")

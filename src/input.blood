@@ -555,7 +555,11 @@ priv fn route(ev: ui.engine.HostEvent, mut app: App, mut scene: ui.Scene<u8>, mu
         if ev.mods & ui.engine.MOD_REPEAT == 0 { app.veil = false }
         let mods = ui.terminal.mods_from_host(ev.mods)
         let code = if ev.a != 0 { ev.a } else { ev.b }
-        if pulse.keys.command(app.set.keys, code, mods, ev.mods & ui.engine.MOD_REPEAT != 0) is .Some(c) {
+        let mac_clipboard = pulse.host.native_frame() && mods.super_key && !mods.alt && !mods.ctrl && !mods.shift &&
+            (code == 99 || code == 67 || code == 118 || code == 86)
+        let mac_ctrl_letter = pulse.host.native_frame() && mods.ctrl && !mods.super_key && !mods.alt && !mods.shift &&
+            ((code >= 65 && code <= 90) || (code >= 97 && code <= 122))
+        if !mac_clipboard && !mac_ctrl_letter && pulse.keys.command(app.set.keys, code, mods, ev.mods & ui.engine.MOD_REPEAT != 0) is .Some(c) {
             if command_took(c, mut app, now, mut asked) is .Some(wish) { return wish }
         }
     }

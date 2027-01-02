@@ -318,9 +318,15 @@ pub fn Panel.clash(p: Panel, keys: pulse.keys.Keys, i: u64) -> str {
             return p.say("Takes it from \"$name\".", "\"$name\" için bu tuş artık çalışmaz.")
         }
     }
+    if pulse.host.native_frame() && !mine.alt && !mine.shift {
+        if mine.meta && !mine.ctrl && (mine.code == 99 || mine.code == 118) {
+            return p.say("Copy and paste use this key.", "Kopyalama ve yapıştırma bu tuşu kullanır.")
+        }
+        if mine.ctrl && !mine.meta && mine.code == 99 { return p.say("Interrupt uses this key.", "Kesme bu tuşu kullanır.") }
+    }
     if mine.ctrl && !mine.alt && !mine.meta {
         let c = mine.code
-        if !mine.shift && (c == 99 || c == 118) { return p.say("Copy, paste and interrupt use this key.", "Kopyalama, yapıştırma ve kesme bu tuşu kullanır.") }
+        if !pulse.host.native_frame() && !mine.shift && (c == 99 || c == 118) { return p.say("Copy, paste and interrupt use this key.", "Kopyalama, yapıştırma ve kesme bu tuşu kullanır.") }
         if mine.shift && c == 102 { return p.say("Find uses this key.", "Bul bu tuşu kullanır.") }
         if !mine.shift && (c == 100 || c == 122) { return p.say("The shell will no longer get this key.", "Bu tuş artık kabuğa gitmez.") }
     }
