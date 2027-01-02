@@ -1,0 +1,231 @@
+namespace pulse.panel
+
+priv fn set() -> pulse.settings.Settings { pulse.settings.Settings {} }
+
+priv fn open_at(section: u64) -> Panel {
+    let p = new(false)
+    p.section = section
+    p.fonts = ["DejaVu Sans Mono", "Hack"]
+    p.fonts_state = .Found
+    p.take("[effects.commands]\n\"git push\" = \"launch\"\n\"rm -rf *\" = \"burn\"\n")
+    p
+}
+
+priv fn sheet(p: Panel, w: f32, h: f32) -> Sheet { p.sheet(set(), w, h, 0.0) }
+
+priv fn tap(mut p: Panel, code: i32, w: f32, h: f32) -> Act {
+    let act = p.key(set(), sheet(p, w, h), code, vt.KeyMods {}, false)
+    p.settle(sheet(p, w, h), true)
+    move act
+}
+
+/// The middle of a target, in window coordinates, with the body scrolled so that it shows.
+priv fn middle(mut p: Panel, s: Sheet, t: Target) -> Option<(f32, f32)> {
+    for c in s.fixed { if c.target == t { return .Some((c.at.x + c.at.w / 2.0, c.at.y + c.at.h / 2.0)) } }
+    for l in s.lines {
+        for i in 0..l.pieces.len() {
+            let c = l.pieces[l.pieces.len() - 1 - i]
+            if c.target != t { continue }
+            p.scroll = std.num.clamp(l.y, 0.0, s.most())
+            return .Some((s.body.x + c.at.x + c.at.w / 2.0, s.body.y + l.y - p.scroll + c.at.y + c.at.h / 2.0))
+        }
+    }
+    .None
+}
+
+priv fn click(mut p: Panel, t: Target, w: f32, h: f32) -> Act {
+    let s = sheet(p, w, h)
+    let (x, y) = middle(mut p, s, t) ?? (-1.0, -1.0)
+    p.press(sheet(p, w, h), x, y)
+    p.release(set(), sheet(p, w, h), x, y)
+}
+
+priv fn said(move act: Act) -> str {
+    match move act {
+        .None => "none"
+        .Open => "open"
+        .Close => "close"
+        .Write(all) => {
+            let out = ""
+            for c in all {
+                let what = match c.op {
+                    .Set { literal, .. } => "set $literal"
+                    .Put { literal } => "put $literal"
+                    .Add { literal } => "add $literal"
+                    .Remove => "remove"
+                    .Rename { to } => "rename $to"
+                }
+                out = "$out${c.table}/${c.key}:$what;"
+            }
+            out
+        }
+    }
+}
+
+test "everything lies inside the card, and controls do not lie on each other" {
+    for (w, h) in [(240.0f32, 140.0f32), (300.0, 200.0), (576.0, 400.0), (960.0, 600.0), (1152.0, 400.0)] {
+        for section in 0u64..4 {
+            let p = open_at(section)
+            let s = sheet(p, w, h)
+            assert s.card.x >= 0.0 && s.card.y >= 0.0 && s.card.x + s.card.w <= w && s.card.y + s.card.h <= h
+            assert s.body.h >= 30.0
+            for c in s.fixed { assert c.at.x >= s.card.x && c.at.x + c.at.w <= s.card.x + s.card.w + 0.5 }
+            for l in s.lines {
+                assert l.h <= s.body.h + 4.5
+                for c in l.pieces {
+                    assert c.at.x >= 0.0 && c.at.x + c.at.w <= s.body.w + 0.5 && c.at.y + c.at.h <= l.h + 0.5
+                    for d in l.pieces {
+                        if !c.stop || !d.stop || c.target == d.target { continue }
+                        assert c.at.x + c.at.w <= d.at.x + 0.5 || d.at.x + d.at.w <= c.at.x + 0.5
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "every setting has a control, and the keyboard reaches all of them in a small window" {
+    let want: Vec<(u64, Vec<Target>)> = [
+        (0, [Target.Value(.Notifications), .Value(.Calm), .Value(.TopBar), .Value(.Border), .Value(.Font), .Value(.Size), .Value(.Fps)])
+        (1, [Target.Value(.Clear), .Value(.ClosePane), .Value(.CloseWindow), .Value(.OpenWindow), .Value(.Rule(0)), .Edit(1), .Delete(1), .Add])
+        (2, [Target.Value(.Key(0)), .Off(0), .Reset(10), .Value(.Key(4)), .Value(.Key(7))])
+        (3, [Target.Value(.DropEnabled), .Value(.Width), .Value(.Height)])
+    ]
+    for (section, targets) in want {
+        let p = open_at(section)
+        p.focus = .OpenFile
+        let seen: Vec<Target> = []
+        for _ in 0..80 {
+            let _ = tap(mut p, ui.engine.HOST_KEY_TAB, 240.0, 140.0)
+            seen.push(p.focus)
+            let s = sheet(p, 240.0, 140.0)
+            // What has the focus is in view.
+            for l in s.lines { for c in l.pieces { if c.stop && c.target == p.focus { assert l.y >= p.scroll - 0.5 && l.y + l.h <= p.scroll + s.body.h + 4.5 } } }
+        }
+        for t in targets { assert seen.contains(t) }
+        assert seen.contains(.Close) && seen.contains(.Section(section))
+    }
+}
+
+test "a click hits what is drawn there, and acts only when released on it" {
+    let p = open_at(0)
+    assert said(click(mut p, .Value(.Border), 960.0, 600.0)) == "/border:set false;"
+    assert said(click(mut p, .More(.Size), 960.0, 600.0)) == "/font_size:set 15;"
+    assert said(click(mut p, .Less(.Fps), 960.0, 600.0)) == "none"
+    assert said(click(mut p, .More(.Fps), 960.0, 600.0)) == "/max_fps:set 10;"
+    assert said(click(mut p, .OpenFile, 240.0, 140.0)) == "open"
+    assert said(click(mut p, .Close, 240.0, 140.0)) == "close"
+    let s = sheet(p, 960.0, 600.0)
+    let (x, y) = middle(mut p, s, .Close) ?? (0.0, 0.0)
+    p.press(s, x, y)
+    assert said(p.release(set(), sheet(p, 960.0, 600.0), 5.0, 5.0)) == "none"
+}
+
+test "a list opens, is walked with the keys and picks" {
+    let p = open_at(1)
+    p.focus = .Value(.Clear)
+    let _ = tap(mut p, ui.engine.HOST_KEY_ENTER, 960.0, 600.0)
+    // "drip" is the second entry.
+    assert p.open == .Some(.Clear) && p.focus == .Option(1)
+    let _ = tap(mut p, ui.engine.HOST_KEY_DOWN, 960.0, 600.0)
+    assert said(tap(mut p, ui.engine.HOST_KEY_ENTER, 960.0, 600.0)) == "effects/clear:set \"wipe\";"
+    assert p.open is .None && p.focus == .Value(.Clear)
+    let _ = tap(mut p, ui.engine.HOST_KEY_SPACE, 960.0, 600.0)
+    assert said(tap(mut p, ui.engine.HOST_KEY_ESCAPE, 960.0, 600.0)) == "none"
+    assert p.open is .None && said(tap(mut p, ui.engine.HOST_KEY_ESCAPE, 960.0, 600.0)) == "close"
+}
+
+test "arrows switch, step and change sections" {
+    let p = open_at(0)
+    assert said(tap(mut p, ui.engine.HOST_KEY_LEFT, 960.0, 600.0)) == "/notifications:set false;"
+    assert said(tap(mut p, ui.engine.HOST_KEY_RIGHT, 960.0, 600.0)) == "none"
+    p.focus = .Value(.Size)
+    assert said(tap(mut p, ui.engine.HOST_KEY_LEFT, 960.0, 600.0)) == "/font_size:set 13;"
+    p.focus = .Section(0)
+    let _ = tap(mut p, ui.engine.HOST_KEY_LEFT, 960.0, 600.0)
+    assert p.section == 3 && p.focus == .Section(3)
+}
+
+test "a binding is recorded, refused without a modifier, and Esc gives up" {
+    let p = open_at(2)
+    let _ = click(mut p, .Value(.Key(2)), 960.0, 600.0)
+    assert p.recording == .Some(2)
+    let s = sheet(p, 960.0, 600.0)
+    assert said(p.key(set(), s, 113, vt.KeyMods {}, false)) == "none" && p.recording == .Some(2) && p.hint.len() > 0 && p.notice == ""
+    assert said(p.key(set(), sheet(p, 960.0, 600.0), 113, vt.KeyMods { ctrl: true }, false)) == "keys/zoom:set \"ctrl+q\";"
+    assert p.recording is .None && p.hint == ""
+    let _ = click(mut p, .Value(.Key(2)), 960.0, 600.0)
+    assert said(tap(mut p, ui.engine.HOST_KEY_ESCAPE, 960.0, 600.0)) == "none" && p.recording is .None
+    assert said(click(mut p, .Off(0), 960.0, 600.0)) == "keys/new_pane:set \"\";"
+    assert said(click(mut p, .Reset(0), 960.0, 600.0)) == "keys/new_pane:set \"alt+q\";"
+}
+
+test "the settings key closes the panel, and other Pulse keys do nothing" {
+    let p = open_at(0)
+    assert said(p.key(set(), sheet(p, 960.0, 600.0), 44, vt.KeyMods { ctrl: true }, false)) == "close"
+    assert said(p.key(set(), sheet(p, 960.0, 600.0), 113, vt.KeyMods { alt: true }, false)) == "none"
+}
+
+test "two jobs on one key are told, with the one that wins" {
+    let p = new(false)
+    let k = pulse.keys.Keys {}
+    assert p.clash(k, 2) == ""
+    k.zoom = k.open
+    assert p.clash(k, 2) == "Also \"New pane\". \"New pane\" wins."
+    assert p.clash(k, 0).contains("Zoom pane")
+    k.zoom = pulse.keys.chord("alt+left", false)
+    assert p.clash(k, 2).contains("Focus, with arrows")
+    k.zoom = pulse.keys.chord("ctrl+c", false)
+    assert p.clash(k, 2).len() > 0
+    k.go = pulse.keys.chord("alt", true)
+    k.send = k.go
+    assert p.clash(k, 7).contains("Workspace")
+    assert new(true).clash(pulse.keys.Keys { zoom: pulse.keys.chord("alt+q", false) }, 2).contains("Yeni panel")
+}
+
+test "a command rule is added, edited and deleted" {
+    let p = open_at(1)
+    assert said(click(mut p, .Delete(0), 960.0, 600.0)) == "effects.commands/git push:remove;"
+    assert said(click(mut p, .Add, 960.0, 600.0)) == "none" && p.focus == .Pattern
+    assert said(tap(mut p, ui.engine.HOST_KEY_ENTER, 960.0, 600.0)) == "none" && p.hint.len() > 0
+    assert p.typed("make")
+    let _ = tap(mut p, ui.engine.HOST_KEY_SPACE, 960.0, 600.0)
+    assert p.typed("ç*")
+    let _ = tap(mut p, ui.engine.HOST_KEY_BACKSPACE, 960.0, 600.0)
+    let _ = tap(mut p, ui.engine.HOST_KEY_LEFT, 960.0, 600.0)
+    assert p.typed("x")
+    assert said(tap(mut p, ui.engine.HOST_KEY_ENTER, 960.0, 600.0)) == "effects.commands/make xç:add \"launch\";"
+    p.answered(false)
+    assert p.draft is .Some(_)
+    let _ = tap(mut p, ui.engine.HOST_KEY_ENTER, 960.0, 600.0)
+    p.answered(true)
+    assert p.draft is .None && p.focus == .Add
+    let _ = click(mut p, .Edit(1), 960.0, 600.0)
+    assert p.typed(".")
+    assert said(tap(mut p, ui.engine.HOST_KEY_ENTER, 960.0, 600.0)) == "effects.commands/rm -rf *:rename rm -rf *.;effects.commands/rm -rf *.:put \"burn\";"
+}
+
+test "a list of a rule closes when the rules move under it" {
+    let p = open_at(1)
+    let _ = click(mut p, .Value(.Rule(0)), 960.0, 600.0)
+    assert p.open == .Some(.Rule(0))
+    p.take("[effects.commands]\n\"ls\" = \"tv\"\n")
+    assert p.open is .None && p.rules.len() == 1
+    // A file that cannot be read leaves what was there.
+    p.take("x = \n")
+    assert p.rules.len() == 1
+}
+
+test "the names offered are the ones the file takes, the user's own too" {
+    let p = new(false)
+    p.own = ["bleed"]
+    assert p.choices(set(), .Clear).contains("bleed") && p.choices(set(), .Clear).contains("none")
+    assert p.choices(set(), .OpenWindow) == ["none", "heartbeat", "tv"]
+    for name in p.choices(set(), .Clear) {
+        let r = pulse.settings.read("[effects]\nclear = \"$name\"\n", set(), false)
+        assert r.faults.len() == 0
+    }
+    // A font that is set but not listed stays on offer.
+    let s = pulse.settings.Settings { font: "Terminus" }
+    assert p.choices(s, .Font).contains("Terminus") && p.choices(s, .Font)[0] == ""
+}

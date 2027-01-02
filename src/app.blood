@@ -51,6 +51,14 @@ struct App {
     /// The user's own effects, and what is wrong with the settings file.
     book: pulse.book.Book = pulse.book.Book {}
     said: Vec<str> = []
+    /// The settings panel, while it is open.
+    panel: Option<pulse.panel.Panel> = .None
+    /// What the panel wants written.
+    edits: Vec<pulse.edit.Change> = []
+    /// The text of the settings file as it was last applied.
+    source: str = ""
+    /// The monospaced fonts of the system, once they have been asked for.
+    fonts: Vec<str> = []
     /// `--bar` keeps the header bar in view, whatever the settings say.
     bar: bool = false
     /// Frames are counted and told on standard error.
@@ -252,6 +260,7 @@ fn close_pane(mut app: App, mut shells: Shells, mut sh: ui.Window, id: u64, now:
         if last {
             app.husk = move gone
             if app.drop is .Some(was) { let d = was; d.hide(); app.drop = .Some(d) }
+            app.panel = .None
         }
     }
     for i in 0..shells.lines.len() {
@@ -426,6 +435,9 @@ priv fn content(app: App, mut v: ui.View<u8>) {
         v.col("gone", ui.Box { h: .Fill, pad: ui.Insets { left: g.area.x, top: g.area.y, right: 0.0, bottom: 0.0 } }) { mut v => pulse.ghost.draw(g, [], 0, mut v) }
     }
     pulse.digest.draw(app.digest, app.frame.w, app.frame.h, mut v)
+    if app.panel is .Some(p) {
+        pulse.panel.draw(p, app.set, app.frame.w, app.frame.h, app.frame.top(), app.kit.face, app.kit.cell.cell_w * 12.0 / app.kit.pt, mut v)
+    }
     pulse.menu.draw(app.menu, app.set.keys, mut v)
     if app.ask is .Some(a) { pulse.paste.draw(a, app.frame.w, app.frame.h, app.kit.face, app.menu.turkish, mut v) }
     pulse.frame.draw(app.frame, app.tabs(), mut v)

@@ -1,0 +1,617 @@
+/// Changes one setting in the text of `pulse.toml` and leaves every other byte as it was. It is
+/// pure: text comes in and text goes out. Whatever it cannot be sure of it refuses, and every result
+/// is parsed again and compared with what was there, so a wrong edit is never written.
+namespace pulse.edit
+
+/// What to do at one place.
+pub enum Op {
+    /// The value as TOML writes it, and the default written the same way.
+    Set { literal: str, fallback: str }
+    /// A new line, or a new value for one that is there. No default to fall back to.
+    Put { literal: str }
+    /// A new line, refused when the name is taken.
+    Add { literal: str }
+    Remove
+    /// Gives the last part of the path another name. The line stays where it is.
+    Rename { to: str }
+}
+
+pub struct Change { pub table: str, pub key: str, pub op: Op }
+
+/// Why the file was left alone.
+@derive(Copy, Eq, Show) pub enum Refusal {
+    /// It is not valid TOML. The number is the line of the mistake.
+    Broken(u64)
+    /// The table is written on one line as `name = { .. }`, and a line cannot be added to it.
+    Inline
+    /// What was to be changed is no longer there.
+    Gone
+    /// The new name is taken.
+    Taken
+    /// The result would not say what was meant.
+    Unsure
+}
+
+/// One `key = value`, with where its parts stand.
+struct Entry {
+    path: Vec<str>
+    line_from: u64
+    /// Just past the newline.
+    line_end: u64
+    key_from: u64
+    key_to: u64
+    from: u64
+    to: u64
+    /// Where the comment after the value begins, 0 without one.
+    note: u64 = 0
+    /// Written inside `{ }`.
+    inline: bool = false
+    /// Under an `[[array]]` heading.
+    listed: bool = false
+}
+
+struct Head { path: Vec<str>, line_from: u64, line_end: u64, listed: bool }
+
+/// A comment with a line of its own, and the table it stands in.
+struct Note { line_from: u64, line_end: u64, hash: u64, table: Vec<str> }
+
+struct Doc { entries: Vec<Entry> = [], heads: Vec<Head> = [], notes: Vec<Note> = [] }
+
+priv fn blank(b: u8) -> bool { b == ' ' || b == '\t' || b == '\r' }
+
+priv fn skip(text: str, i: u64) -> u64 {
+    let at = i
+    while at < text.len() && blank(text.byte(at)) { at += 1 }
+    at
+}
+
+/// Just past the next newline.
+priv fn next_line(text: str, i: u64) -> u64 {
+    let at = i
+    while at < text.len() && text.byte(at) != '\n' { at += 1 }
+    std.num.min(at + 1, text.len())
+}
+
+priv fn starts(text: str, at: u64, what: str) -> bool {
+    if at + what.len() > text.len() { return false }
+    for i in 0..what.len() { if text.byte(at + i) != what.byte(i) { return false } }
+    true
+}
+
+/// Past a string that starts at `i`, in any of the four ways TOML has.
+priv fn past_string(text: str, i: u64) -> Option<u64> {
+    let q = text.byte(i)
+    let escapes = q == '"'
+    let long = starts(text, i, if escapes { "\"\"\"" } else { "'''" })
+    let at = i + if long { 3 } else { 1 }
+    while at < text.len() {
+        let b = text.byte(at)
+        if escapes && b == '\\' { at += 2; continue }
+        if b == q {
+            if !long { return .Some(at + 1) }
+            if starts(text, at, if escapes { "\"\"\"" } else { "'''" }) {
+                let end = at + 3
+                // Up to two quotes may belong to the string itself.
+                while end < text.len() && text.byte(end) == q && end < at + 5 { end += 1 }
+                return .Some(end)
+            }
+        }
+        if b == '\n' && !long { return .None }
+        at += 1
+    }
+    .None
+}
+
+priv fn bare(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '-' }
+
+priv fn hex_of(b: u8) -> Option<u32> {
+    if b >= '0' && b <= '9' { .Some((b - '0').to_u32()) } else if b >= 'a' && b <= 'f' { .Some((b - 'a').to_u32() + 10) } else if b >= 'A' && b <= 'F' { .Some((b - 'A').to_u32() + 10) } else { .None }
+}
+
+/// The text a quoted key stands for. `from` and `to` take in the quotes.
+priv fn unquote(text: str, from: u64, to: u64) -> str {
+    let inner = text[from + 1..to - 1].clone()
+    if text.byte(from) == '\'' || !inner.contains("\\") { return inner }
+    let out = ""
+    let at = 0u64
+    let plain = 0u64
+    while at < inner.len() {
+        if inner.byte(at) != '\\' || at + 1 >= inner.len() { at += 1; continue }
+        out.push(inner[plain..at])
+        let c = inner.byte(at + 1)
+        at += 2
+        if c == 'n' { out.push("\n") } else if c == 't' { out.push("\t") } else if c == 'r' { out.push("\r") }
+        else if c == 'b' { std.text.push_scalar(mut out, 8) } else if c == 'f' { std.text.push_scalar(mut out, 12) }
+        else if c == 'u' || c == 'U' {
+            let long: u64 = if c == 'u' { 4 } else { 8 }
+            let code = 0u32
+            for _ in 0..long {
+                if at >= inner.len() { break }
+                code = code * 16 + (hex_of(inner.byte(at)) ?? 0)
+                at += 1
+            }
+            std.text.push_scalar(mut out, code)
+        } else if c == '"' { out.push("\"") } else { out.push("\\") }
+        plain = at
+    }
+    out.push(inner[plain..inner.len()])
+    out
+}
+
+/// A key, perhaps dotted and quoted. Gives its parts and where it ends.
+priv fn key_at(text: str, i: u64) -> Option<(Vec<str>, u64)> {
+    let parts: Vec<str> = []
+    let at = skip(text, i)
+    loop {
+        if at >= text.len() { return .None }
+        let b = text.byte(at)
+        let end = at
+        if b == '"' || b == '\'' {
+            let .Some(past) = past_string(text, at) else { return .None }
+            end = past
+            parts.push(unquote(text, at, end))
+        } else {
+            while end < text.len() && bare(text.byte(end)) { end += 1 }
+            if end == at { return .None }
+            parts.push(text[at..end].clone())
+        }
+        let dot = skip(text, end)
+        if dot >= text.len() || text.byte(dot) != '.' { return .Some((move parts, end)) }
+        at = skip(text, dot + 1)
+    }
+}
+
+/// Past a value that starts at `i`.
+priv fn past_value(text: str, i: u64) -> Option<u64> {
+    if i >= text.len() { return .None }
+    let b = text.byte(i)
+    if b == '"' || b == '\'' { return past_string(text, i) }
+    if b == '[' || b == '{' {
+        let depth = 0u64
+        let at = i
+        while at < text.len() {
+            let c = text.byte(at)
+            if c == '"' || c == '\'' {
+                let .Some(past) = past_string(text, at) else { return .None }
+                at = past
+                continue
+            }
+            if c == '#' { at = next_line(text, at); continue }
+            if c == '[' || c == '{' { depth += 1 }
+            if c == ']' || c == '}' {
+                depth -= 1
+                if depth == 0 { return .Some(at + 1) }
+            }
+            at += 1
+        }
+        return .None
+    }
+    let at = i
+    while at < text.len() {
+        let c = text.byte(at)
+        if c == '#' || c == ',' || c == ']' || c == '}' || c == '\n' { break }
+        at += 1
+    }
+    while at > i && blank(text.byte(at - 1)) { at -= 1 }
+    if at == i { .None } else { .Some(at) }
+}
+
+priv fn joined(a: [str], b: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in a { out.push(p.clone()) }
+    for p in b { out.push(p.clone()) }
+    out
+}
+
+/// Takes in the entries between the braces of an inline table.
+priv fn inner(text: str, open: u64, close: u64, path: [str], line_from: u64, line_end: u64, listed: bool, mut doc: Doc) {
+    let at = skip(text, open + 1)
+    while at < close - 1 {
+        let b = text.byte(at)
+        if b == ',' || b == '\n' || blank(b) { at += 1; continue }
+        if b == '#' { at = next_line(text, at); continue }
+        let .Some((parts, key_to)) = key_at(text, at) else { return }
+        let eq = skip(text, key_to)
+        if eq >= text.len() || text.byte(eq) != '=' { return }
+        let from = skip(text, eq + 1)
+        let .Some(to) = past_value(text, from) else { return }
+        let full = joined(path, parts.view_of())
+        doc.entries.push(Entry { path: joined(full.view_of(), []), line_from, line_end, key_from: at, key_to, from, to, inline: true, listed })
+        if text.byte(from) == '{' { inner(text, from, to, full.view_of(), line_from, line_end, listed, mut doc) }
+        at = to
+    }
+}
+
+/// Finds every heading, entry and comment. Nothing when the text cannot be followed.
+priv fn scan(text: str) -> Option<Doc> {
+    let doc = Doc {}
+    let table: Vec<str> = []
+    let listed = false
+    let line: u64 = if starts(text, 0, "\u{feff}") { 3 } else { 0 }
+    while line < text.len() {
+        let at = skip(text, line)
+        if at >= text.len() { break }
+        let b = text.byte(at)
+        if b == '\n' { line = at + 1; continue }
+        if b == '#' {
+            let end = next_line(text, at)
+            doc.notes.push(Note { line_from: line, line_end: end, hash: at, table: joined(table.view_of(), []) })
+            // A heading that is switched off ends the table for the lines switched off with it.
+            let rest = skip(text, at + 1)
+            if rest < text.len() && text.byte(rest) == '[' {
+                if key_at(text, rest + 1) is .Some(_) { table = ["#"] }
+            }
+            line = end
+            continue
+        }
+        if b == '[' {
+            listed = starts(text, at, "[[")
+            let .Some((parts, to)) = key_at(text, at + if listed { 2 } else { 1 }) else { return .None }
+            let close = skip(text, to)
+            if close >= text.len() || text.byte(close) != ']' { return .None }
+            let end = next_line(text, close)
+            doc.heads.push(Head { path: joined(parts.view_of(), []), line_from: line, line_end: end, listed })
+            table = move parts
+            line = end
+            continue
+        }
+        let .Some((parts, key_to)) = key_at(text, at) else { return .None }
+        let eq = skip(text, key_to)
+        if eq >= text.len() || text.byte(eq) != '=' { return .None }
+        let from = skip(text, eq + 1)
+        let .Some(to) = past_value(text, from) else { return .None }
+        let tail = skip(text, to)
+        let note = if tail < text.len() && text.byte(tail) == '#' { tail } else { 0 }
+        let end = next_line(text, to)
+        let full = joined(table.view_of(), parts.view_of())
+        doc.entries.push(Entry { path: joined(full.view_of(), []), line_from: line, line_end: end, key_from: at, key_to, from, to, note, listed })
+        if text.byte(from) == '{' { inner(text, from, to, full.view_of(), line, end, listed, mut doc) }
+        line = end
+    }
+    .Some(move doc)
+}
+
+priv fn same_path(a: [str], b: [str]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if a[i] != b[i] { return false } }
+    true
+}
+
+priv fn under(path: [str], table: [str]) -> bool {
+    if path.len() < table.len() { return false }
+    for i in 0..table.len() { if path[i] != table[i] { return false } }
+    true
+}
+
+/// A key as it is written: bare when it can be, quoted otherwise.
+pub fn key_text(name: str) -> str {
+    let plain = name.len() > 0
+    for i in 0..name.len() { if !bare(name.byte(i)) { plain = false } }
+    if plain { name.clone() } else { quote(name) }
+}
+
+/// A basic TOML string.
+pub fn quote(text: str) -> str {
+    let out = "\""
+    for c: u32 in text.chars() {
+        if c == 34 { out.push("\\\"") } else if c == 92 { out.push("\\\\") }
+        else if c == 9 { out.push("\\t") } else if c == 10 { out.push("\\n") } else if c == 13 { out.push("\\r") }
+        else if c < 32 || c == 127 {
+            let hex = "0123456789abcdef"
+            let (high, low) = ((c / 16).to_u64(), (c % 16).to_u64())
+            out.push("\\u00${hex[high..high + 1]}${hex[low..low + 1]}")
+        } else { std.text.push_scalar(mut out, c) }
+    }
+    out.push("\"")
+    out
+}
+
+priv fn dotted(parts: [str]) -> str {
+    let out = ""
+    for p in parts { out = if out.len() == 0 { key_text(p) } else { "$out.${key_text(p)}" } }
+    out
+}
+
+priv fn splice(text: str, from: u64, to: u64, with: str) -> str { "${text[0..from]}$with${text[to..text.len()]}" }
+
+/// Where the line break that ends a line begins.
+priv fn text_end(text: str, line_end: u64) -> u64 {
+    let at = line_end
+    while at > 0 && (text.byte(at - 1) == '\n' || text.byte(at - 1) == '\r') { at -= 1 }
+    at
+}
+
+/// Puts whole lines in at `at`, which is the start of a line or the end of the text. A file without a
+/// final newline stays without one.
+priv fn add_lines(text: str, at: u64, lines: [str]) -> str {
+    let eol = if text.contains("\r\n") { "\r\n" } else { "\n" }
+    let body = ""
+    for i in 0..lines.len() { body = if i == 0 { lines[i].clone() } else { "$body$eol${lines[i]}" } }
+    if at == text.len() && at > 0 && text.byte(at - 1) != '\n' { return "$text$eol$body" }
+    splice(text, at, at, "$body$eol")
+}
+
+/// The value of a comment that is a setting switched off: the entry it would be, in the line
+/// without its `#`.
+priv fn switched_off(text: str, n: Note) -> Option<(str, Entry)> {
+    let end = text_end(text, n.line_end)
+    let line = text[n.hash + 1..end].clone()
+    let doc = scan(line)
+    let .Some(d) = move doc else { return .None }
+    if d.entries.len() != 1 || d.heads.len() != 0 { return .None }
+    let e = d.entries[0]
+    // Prose with an equals sign in it is not a setting.
+    if e.note == 0 && skip(line, e.to) != line.len() { return .None }
+    let found = Entry { path: joined(e.path.view_of(), []), line_from: e.line_from, line_end: e.line_end, key_from: e.key_from, key_to: e.key_to, from: e.from, to: e.to, note: e.note }
+    .Some((line.clone(), move found))
+}
+
+priv fn parsed(literal: str) -> str {
+    match try toml.parse("x = $literal") {
+        .Ok(v) => match v { .Table { entries } => if entries.len() == 1 { shape(entries[0].value) } else { "" }, _ => "" }
+        .Err(_) => ""
+    }
+}
+
+/// A value written one way only, to compare two of them.
+priv fn shape(value: toml.Value) -> str {
+    match value {
+        .Str { v } => "s${quote(v)}"
+        .Int { v } => "i$v"
+        .Float { v } => "f$v"
+        .Bool { v } => "b$v"
+        .DateTime { raw, .. } => "d$raw"
+        .Array { items } => {
+            let out = "["
+            for i in items { out = "$out${shape(i)}," }
+            "$out]"
+        }
+        .Table { entries } => {
+            let out = "{"
+            for e in entries { out = "$out${quote(e.key)}=${shape(e.value)}," }
+            "$out}"
+        }
+    }
+}
+
+struct Leaf { path: Vec<str>, value: str }
+
+priv fn leaves(v: toml.Value, at: [str], mut out: Vec<Leaf>) {
+    if v is .Table { entries } {
+        for e in entries {
+            let here = joined(at, [e.key.clone()])
+            leaves(e.value, here.view_of(), mut out)
+        }
+        return
+    }
+    out.push(Leaf { path: joined(at, []), value: shape(v) })
+}
+
+/// Whether the new document is the old one with exactly this place changed. `value` is the new shape,
+/// empty when the place is gone, and `to` where it is now.
+priv fn only(old: toml.Value, new: toml.Value, path: [str], to: [str], value: str) -> bool {
+    let a: Vec<Leaf> = []
+    let b: Vec<Leaf> = []
+    leaves(old, [], mut a)
+    leaves(new, [], mut b)
+    let seen = false
+    let kept = 0u64
+    for leaf in b {
+        if same_path(leaf.path.view_of(), to) {
+            if value.len() == 0 || leaf.value != value { return false }
+            seen = true
+            continue
+        }
+        let found = false
+        for o in a { if same_path(o.path.view_of(), leaf.path.view_of()) && o.value == leaf.value { found = true } }
+        if !found || same_path(leaf.path.view_of(), path) { return false }
+        kept += 1
+    }
+    let others = 0u64
+    for o in a { if !same_path(o.path.view_of(), path) && !same_path(o.path.view_of(), to) { others += 1 } }
+    kept == others && (seen || value.len() == 0)
+}
+
+priv fn path_of(table: str, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if table.len() > 0 { for p in table.split(".") { out.push(p.clone()) } }
+    out.push(key.clone())
+    out
+}
+
+priv fn tree(text: str) -> Option<toml.Value> {
+    match try toml.parse(text) { .Ok(v) => .Some(v), .Err(_) => .None }
+}
+
+priv fn find(doc: Doc, path: [str]) -> Option<u64> {
+    for i in 0..doc.entries.len() { if !doc.entries[i].listed && same_path(doc.entries[i].path.view_of(), path) { return .Some(i) } }
+    .None
+}
+
+/// The line of a commented-out setting or heading block above `at`, so that nothing is put between a
+/// comment and what it explains.
+priv fn above(doc: Doc, at: u64) -> u64 {
+    let line = at
+    loop {
+        let moved = false
+        for n in doc.notes { if n.line_end == line { line = n.line_from; moved = true; break } }
+        if !moved { return line }
+    }
+}
+
+/// How many parts the heading above a line has.
+priv fn depth(doc: Doc, line_from: u64) -> u64 {
+    let n = 0u64
+    for h in doc.heads { if h.line_from < line_from { n = h.path.len() } }
+    n
+}
+
+/// A new line for `path`, in the table it belongs to.
+priv fn add(text: str, doc: Doc, path: [str], literal: str) -> str fails { Refusal } {
+    let table = path[0..path.len() - 1]
+    let name = path[path.len() - 1]
+    let line = "${key_text(name)} = $literal"
+    // A setting switched off in the same table is where the new one belongs.
+    let beside: Option<u64> = .None
+    let head: Option<u64> = .None
+    for i in 0..doc.heads.len() { if !doc.heads[i].listed && same_path(doc.heads[i].path.view_of(), table) { head = .Some(i) } }
+    for n in doc.notes {
+        if !same_path(n.table.view_of(), table) { continue }
+        let .Some((_, e)) = switched_off(text, n) else { continue }
+        if same_path(e.path.view_of(), [name.clone()]) { return add_lines(text, n.line_end, [line]) }
+        beside = .Some(n.line_end)
+    }
+    if head is .Some(_) || table.len() == 0 {
+        let from = match head { .Some(h) => doc.heads[h].line_end, .None => 0 }
+        let to = text.len()
+        for h in doc.heads { if h.line_from >= from { to = std.num.min(to, h.line_from) } }
+        let after: Option<u64> = .None
+        for e in doc.entries { if !e.inline && e.line_from >= from && e.line_from < to { after = .Some(e.line_end) } }
+        if after is .Some(at) { return add_lines(text, at, [line]) }
+        if beside is .Some(at) { return add_lines(text, at, [line]) }
+        if table.len() > 0 { return add_lines(text, from, [line]) }
+        // The first setting of a file without any: above its first table.
+        if to == text.len() { return add_lines(text, to, [line]) }
+        return add_lines(text, above(doc, to), [line, ""])
+    }
+    // The table has no heading of its own. It may be spelled out in dotted keys, or not be there.
+    let like: Option<u64> = .None
+    for i in 0..doc.entries.len() {
+        let e = doc.entries[i]
+        if e.listed { continue }
+        if e.path.len() <= table.len() && under(table, e.path.view_of()) { fail .Inline }
+        // Under a heading of one of its own tables it says nothing about how this one is written.
+        if under(e.path.view_of(), table) && depth(doc, e.line_from) < table.len() {
+            if e.inline { fail .Inline }
+            like = .Some(i)
+        }
+    }
+    if like is .Some(i) {
+        let e = doc.entries[i]
+        // The dotted key is read from the heading it stands under.
+        let home = depth(doc, e.line_from)
+        return add_lines(text, e.line_end, ["${dotted(path[home..path.len()])} = $literal"])
+    }
+    // A table that comes after one of its own goes above it, as the template orders them.
+    for h in doc.heads {
+        if under(h.path.view_of(), table) { return add_lines(text, above(doc, h.line_from), ["[${dotted(table)}]", line, ""]) }
+    }
+    let end = text.len()
+    let gap = end > 0 && !text.ends_with("\n\n") && !text.ends_with("\n\r\n")
+    let heading = "[${dotted(table)}]"
+    if gap { add_lines(text, end, ["", heading, line]) } else { add_lines(text, end, [heading, line]) }
+}
+
+priv fn set(text: str, doc: Doc, path: [str], literal: str, fallback: str) -> str fails { Refusal } {
+    let back = fallback.len() > 0 && parsed(literal) == parsed(fallback)
+    if find(doc, path) is .Some(i) {
+        let e = doc.entries[i]
+        if parsed(text[e.from..e.to]) == parsed(literal) { return text.clone() }
+        let out = splice(text, e.from, e.to, literal)
+        // Back at its default a setting is switched off again, as the template has it.
+        if back && !e.inline && !text[e.line_from..e.to].contains("\n") { out = splice(out, e.key_from, e.key_from, "#") }
+        return out
+    }
+    if back { return text.clone() }
+    for n in doc.notes {
+        let .Some((line, e)) = switched_off(text, n) else { continue }
+        if !same_path(joined(n.table.view_of(), e.path.view_of()).view_of(), path) { continue }
+        // Only the default is the template's own line. Anything else is a note of the user's.
+        if fallback.len() == 0 || parsed(line[e.from..e.to]) != parsed(fallback) { continue }
+        let on = splice(line, e.from, e.to, literal)
+        return splice(text, n.hash, text_end(text, n.line_end), on[skip(on, 0)..on.len()])
+    }
+    add(text, doc, path, literal)?
+}
+
+priv fn change(text: str, c: Change) -> str fails { Refusal } {
+    let old = match try toml.parse(text) { .Ok(v) => v, .Err(e) => fail .Broken(e.line) }
+    let .Some(doc) = scan(text) else { fail .Unsure }
+    let path = path_of(c.table, c.key)
+    let p = path.view_of()
+    let to = joined(p, [])
+    let value = ""
+    let out = ""
+    match c.op {
+        .Set { literal, fallback } => {
+            out = set(text, doc, p, literal, fallback)?
+            value = parsed(literal)
+        }
+        .Put { literal } => {
+            out = set(text, doc, p, literal, "")?
+            value = parsed(literal)
+        }
+        .Add { literal } => {
+            if find(doc, p) is .Some(_) { fail .Taken }
+            out = add(text, doc, p, literal)?
+            value = parsed(literal)
+        }
+        .Remove => {
+            let .Some(i) = find(doc, p) else { fail .Gone }
+            let e = doc.entries[i]
+            if e.inline { fail .Inline }
+            if e.note != 0 {
+                // What was said after it stays, on a line of its own.
+                out = splice(text, e.key_from, e.note, "")
+            } else if e.line_end == text.len() && !text.ends_with("\n") {
+                out = text[0..text_end(text, e.line_from)].clone()
+            } else {
+                out = splice(text, e.line_from, e.line_end, "")
+            }
+        }
+        .Rename { to: new } => {
+            let .Some(i) = find(doc, p) else { fail .Gone }
+            let e = doc.entries[i]
+            to[to.len() - 1] = new.clone()
+            if find(doc, to.view_of()) is .Some(_) && new != c.key { fail .Taken }
+            value = parsed(text[e.from..e.to])
+            // Its own name changes nothing, and so only asks whether the line is still there.
+            if new == c.key { return text.clone() }
+            // Only a key of one part can be swapped without rewriting the rest of the line.
+            let .Some((parts, _)) = key_at(text, e.key_from) else { fail .Unsure }
+            out = if parts.len() == 1 { splice(text, e.key_from, e.key_to, key_text(new)) }
+                else { splice(text, e.key_from, e.key_to, dotted(joined(parts[0..parts.len() - 1], [new.clone()]).view_of())) }
+        }
+    }
+    let .Some(new) = tree(out) else { fail .Unsure }
+    // A setting left at its default may be absent.
+    let commented = value.len() > 0 && !there(new, to.view_of()) && c.op is .Set { .. }
+    if c.op is .Set { literal, fallback } { if commented && parsed(literal) != parsed(fallback) { fail .Unsure } }
+    if !only(old, new, p, to.view_of(), if commented { "" } else { value }) { fail .Unsure }
+    out
+}
+
+priv fn there(v: toml.Value, path: [str]) -> bool {
+    let all: Vec<Leaf> = []
+    leaves(v, [], mut all)
+    for l in all { if same_path(l.path.view_of(), path) { return true } }
+    false
+}
+
+/// All the changes, or none of them.
+pub fn apply(text: str, changes: [Change]) -> str fails { Refusal } {
+    let out = text.clone()
+    for c in changes { out = change(out, c)? }
+    out
+}
+
+/// The text of every pair in a table, in the order it is written. The value is empty when it is not
+/// a string. Nothing when the text is not valid.
+pub fn pairs(text: str, table: str) -> Option<Vec<(str, str)>> {
+    let .Some(root) = tree(text) else { return .None }
+    let at: Vec<str> = []
+    for p in table.split(".") { at.push(p.clone()) }
+    let all: Vec<Leaf> = []
+    leaves(root, [], mut all)
+    let .Some(doc) = scan(text) else { return .None }
+    let out: Vec<(str, str)> = []
+    for e in doc.entries {
+        if e.listed || e.path.len() != at.len() + 1 || !under(e.path.view_of(), at.view_of()) { continue }
+        let value = match try toml.parse("x = ${text[e.from..e.to]}") {
+            .Ok(v) => match v { .Table { entries } => match entries[0].value { .Str { v } => v.clone(), _ => "" }, _ => "" }
+            .Err(_) => ""
+        }
+        out.push((e.path[e.path.len() - 1].clone(), value))
+    }
+    .Some(move out)
+}

@@ -69,6 +69,7 @@ priv fn face_for(name: str, slot: u8, mut sh: ui.Window) -> Option<u8> needs { u
 /// Puts changed settings to work in every pane.
 priv fn apply(text: str, mut app: App, mut sh: ui.Window, now: u64, mut asked: Vec<Asked>) needs { ui.WindowHost, std.sys.Fs } {
     let turkish = app.menu.turkish
+    app.source = text.clone()
     let pulse.settings.Reading { set, faults } = pulse.settings.read(text, app.set, turkish)
     let face = app.kit.face
     if set.font != app.set.font {
@@ -121,6 +122,13 @@ priv fn complain(mut app: App, sh: ui.Window, now: u64, mut asked: Vec<Asked>) n
     let all: Vec<str> = []
     for f in app.said { all.push(f.clone()) }
     for f in app.book.faults() { all.push(f.clone()) }
+    if std.mem.replace(mut app.panel, .None) is .Some(was) {
+        let p = was
+        p.take(app.source)
+        p.faults = []
+        for f in all { p.faults.push(f.clone()) }
+        app.panel = .Some(move p)
+    }
     warn(all.view_of(), mut app, sh, now, mut asked)
 }
 
@@ -274,6 +282,109 @@ priv fn answer(c: pulse.api.Call, mut app: App, sh: ui.Window, now: u64, mut ask
     let _ = say(to, text, mut app, sh, now, mut asked)
 }
 
+/// The names of the monospaced fonts of the system, as fontconfig has them. Empty when it cannot
+/// be asked.
+priv fn list_fonts() -> Vec<str> needs { std.sys.Process } {
+    let cmd = std.sys.command("/bin/sh")
+    // fontconfig calls a font mono (100) or a character cell (110). Emoji have no Latin letters.
+    for a in ["-c", "for s in 100 110; do timeout 5 fc-list \":spacing=$$s:lang=en\" family; done 2>/dev/null; true"] { std.sys.arg(mut cmd, a) }
+    let out: Vec<str> = []
+    // Without fontconfig there is no list, and the panel says so.
+    let done: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+    let .Some(answer) = done else { return out }
+    for line in answer.stdout.split("\n") {
+        // The first of its names is the one that is always there.
+        let names = line.split(",")
+        let name = names[0].replace("\\", "").trim().clone()
+        if name.len() > 0 && !out.contains(name) { out.push(name) }
+    }
+    out.sort()
+    out
+}
+
+/// The user's own effects, by the names of their files.
+priv fn own_effects(dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let all = try { std.sys.Fs.list(dir)? } catch { std.sys.IoError { .. } => [] }
+    for e in all {
+        if !e.name.ends_with(".toml") { continue }
+        let name = e.name[0..e.name.len() - 5].clone()
+        if pulse.book.named(name) && pulse.motion.preset(name) is .None && name != "none" { out.push(name) }
+    }
+    out.sort()
+    out
+}
+
+/// Opens the settings panel on what the file holds now, and asks for the fonts without waiting.
+priv fn open_panel(mut app: App, file: pulse.settings.File, mut hunting: Vec<std.sys.Thread<Vec<str>>>) needs { std.sys.Fs, std.sys.Process, std.sys.Threads } {
+    let p = pulse.panel.new(app.menu.turkish)
+    p.take(file.read_now() ?? app.source)
+    for f in app.said { p.faults.push(f.clone()) }
+    for f in app.book.faults() { p.faults.push(f.clone()) }
+    p.own = own_effects(app.book.dir)
+    for f in app.fonts { p.fonts.push(f.clone()) }
+    if p.fonts.len() > 0 { p.fonts_state = .Found }
+    if hunting.len() == 0 {
+        match move std.sys.Thread.spawn(0u64, { move _ => list_fonts() }) {
+            .Ok(t) => hunting.push(move t)
+            .Err(e) => { let _ = move e; p.fonts_state = .Missing }
+        }
+    }
+    app.menu.open = false
+    app.panel = .Some(move p)
+    app.dirty = true
+}
+
+/// Writes what the panel asked for into the file as it is now, and puts it to work. Every refusal
+/// leaves the file alone and is said in the panel.
+priv fn save(mut app: App, mut file: pulse.settings.File, mut sh: ui.Window, now: u64, mut asked: Vec<Asked>) needs { ui.WindowHost, std.sys.Fs, std.os.Libc } {
+    let turkish = app.menu.turkish
+    let changes = std.mem.replace(mut app.edits, [])
+    let refused = ""
+    let done: Option<str> = .None
+    let old: Option<str> = if file.ready(turkish) { file.read_now() } else { .None }
+    if old is .Some(text) {
+        match try pulse.edit.apply(text, changes.view_of()) {
+            .Ok(new) => {
+                let font = pulse.settings.read(new, app.set, turkish).set.font
+                let spare = if app.kit.face == ui.FACE_USER { ui.FACE_USER + 1 } else { ui.FACE_USER }
+                if font != app.set.font && face_for(font, spare, mut sh) is .None {
+                    refused = if turkish { "$font eş aralıklı bir yazı tipi değil, dosyaya yazılmadı." } else { "$font is not a monospaced font, so it was not written." }
+                } else if new != text && !file.write(new) {
+                    refused = if turkish { "pulse.toml yazılamadı." } else { "pulse.toml could not be written." }
+                } else { done = .Some(new.clone()) }
+            }
+            .Err(why) => refused = refusal(why, turkish)
+        }
+    } else {
+        refused = if turkish { "pulse.toml oluşturulamadı ya da okunamadı." } else { "pulse.toml could not be created or read." }
+    }
+    // The same path as for a change made in an editor.
+    if done is .Some(text) && text != app.source { apply(text, mut app, mut sh, now, mut asked) }
+    if std.mem.replace(mut app.panel, .None) is .Some(was) {
+        let p = was
+        if done is .Some(text) { p.take(text) }
+        p.answered(done is .Some(_))
+        if refused.len() > 0 { p.notice = refused.clone() }
+        // A message or a warning may have moved what has the focus.
+        let follow = p.ring
+        let sheet = p.sheet(app.set, app.frame.w, app.frame.h, app.frame.top())
+        p.settle(sheet, follow)
+        app.panel = .Some(move p)
+    }
+    app.dirty = true
+}
+
+priv fn refusal(why: pulse.edit.Refusal, turkish: bool) -> str {
+    match why {
+        .Broken(line) => if turkish { "pulse.toml, satır $line: yazım hatası. Düzeltilene kadar buradan değiştirilemez." } else { "pulse.toml, line $line is not valid TOML. Fix it before changing anything here." }
+        .Inline => if turkish { "Bu tablo dosyada tek satırda yazılmış. Bu ayarı metin dosyasından ekle." } else { "This table is written on one line. Add the setting in the text file." }
+        .Gone => if turkish { "Dosya bu arada değişti, bir şey yazılmadı." } else { "The file has changed meanwhile, so nothing was written." }
+        .Taken => if turkish { "Bu komut zaten listede." } else { "That command is already in the list." }
+        .Unsure => if turkish { "Bu değişiklik dosyaya güvenle yazılamadı. Metin dosyasından yap." } else { "This change cannot be made safely. Make it in the text file." }
+    }
+}
+
 /// The window carries the title of the focused pane.
 priv fn name_window(mut app: App, sh: ui.Window) needs { ui.WindowHost } {
     let .Some(i) = app.here() else { return }
@@ -345,6 +456,7 @@ priv fn run(opts: Options, move door: Vec<pulse.drop.Claim>) -> u8
     let app = App { tiles: pulse.tiles.new(), desks: no_desks(), digest: pulse.digest.new(), window: api.window, kit, frame: pulse.frame.new(960.0, 600.0), menu, set }
     app.book.dir = "${file.path[0..file.path.len() - "/pulse.toml".len()]}/effects"
     open_book(pulse.settings.Settings {}, mut app)
+    app.source = file.read_now() ?? ""
     app.settle_motion()
     app.meter = std.sys.Env.var("PULSE_FRAMES") is .Some(_)
     app.slow = slow_of(std.sys.Env.var("PULSE_EFFECT_SLOW") ?? "")
@@ -367,7 +479,9 @@ priv fn run(opts: Options, move door: Vec<pulse.drop.Claim>) -> u8
     // The shells must be closed even when the session fails, so errors stop here.
     let alerts = pulse.alert.new()
     let guard: Vec<std.sys.Thread<bool>> = []
-    let result = try serve(opts, faults, mut file, mut api, mut ctl, mut shells, mut alerts, mut app, mut guard, mut sh)
+    // The list of fonts comes from another process, on its own thread.
+    let hunting: Vec<std.sys.Thread<Vec<str>>> = []
+    let result = try serve(opts, faults, mut file, mut api, mut ctl, mut shells, mut alerts, mut app, mut guard, mut hunting, mut sh)
     alerts.withdraw(.None)
     if alerts.any() { std.sys.Clock.sleep(std.time.millis(LAST_WORD_MS)) }
     for p in mut app.panes { p.state.release_gpu_media(mut sh) }
@@ -378,6 +492,7 @@ priv fn run(opts: Options, move door: Vec<pulse.drop.Claim>) -> u8
     let Shells { lines, leaving } = move shells
     for line in move lines { pulse.pane.leave(move line, mut leaving) }
     pulse.alert.close(move alerts, mut leaving)
+    for t in move hunting { let _ = std.sys.Thread.join(move t) }
     for t in move leaving { let _ = std.sys.Thread.join(move t) }
     let code: u8 = if result is .Ok(_) { 0 } else { 1 }
     // Everything is closed. Leaving here does not wait for the watchdog of the closing effect.
@@ -386,7 +501,7 @@ priv fn run(opts: Options, move door: Vec<pulse.drop.Claim>) -> u8
     code
 }
 
-priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mut api: pulse.api.Api, mut ctl: pulse.api.Api, mut shells: Shells, mut alerts: pulse.alert.Alerts, mut app: App, mut guard: Vec<std.sys.Thread<bool>>, mut sh: ui.Window)
+priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mut api: pulse.api.Api, mut ctl: pulse.api.Api, mut shells: Shells, mut alerts: pulse.alert.Alerts, mut app: App, mut guard: Vec<std.sys.Thread<bool>>, mut hunting: Vec<std.sys.Thread<Vec<str>>>, mut sh: ui.Window)
     needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Process, std.sys.Threads, std.sys.Fs, std.sys.Clock, pulse.frame.FrameSys, pulse.alert.RaiseSys, ui.terminal.KittyTransferSys, pulse.watch.NotifySys, pulse.gpu.GpuSys } fails { std.sys.IoError }
 {
     let scene = ui.Scene.open<u8>(512, 960.0, 600.0)
@@ -457,6 +572,17 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
                 if c.call == "toggle" { d.toggle(now) }
                 if c.call == "show" { d.show(now) }
                 app.drop = .Some(d)
+            }
+        }
+        if hunting.len() > 0 && std.sys.Thread.is_finished(hunting[0]) {
+            if move hunting.try_remove(0) is .Some(t) { app.fonts = std.sys.Thread.join(move t) }
+            if std.mem.replace(mut app.panel, .None) is .Some(was) {
+                let p = was
+                p.fonts = []
+                for f in app.fonts { p.fonts.push(f.clone()) }
+                p.fonts_state = if p.fonts.len() > 0 { .Found } else { .Missing }
+                app.panel = .Some(move p)
+                app.dirty = true
             }
         }
         let restless = eye.restless(watched(file, app.book).view_of(), now)
@@ -561,6 +687,7 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
         let wait = if flooded { 0 } else if !visible { idle } else if moving { step } else { std.num.min(app.digest.due(step) ?? idle, app.frame.due(now, step) ?? idle) }
         if hold is .Some(ms) { if visible { wait = std.num.min(wait, ms) } }
         if !drawable { wait = std.num.min(wait, 2) }
+        if hunting.len() > 0 { wait = std.num.min(wait, 20) }
         for i in 0..app.panes.len() {
             if shells.lines[i].wake is .None { wait = std.num.min(wait, 4) }
             if visible && app.panes[i].shown && app.panes[i].state.next_tick_deadline_ns(now) is .Some(at) {
@@ -617,9 +744,20 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
                 .Hide => if app.drop is .Some(was) { let d = was; d.hide(); app.drop = .Some(d) }
                 // A window without room or processes to spare keeps the panes it has.
                 .Open => { let _ = open_pane(mut app, mut shells, sh, at, mut asked) }
-                .Settings => if file.create(app.menu.turkish) { xdg_open(file.path) } else {
-                    let text = if app.menu.turkish { "Ayar dosyası oluşturulamadı" } else { "The settings file could not be created" }
-                    let _ = say(0, text, mut app, sh, at, mut asked)
+                .Settings => if app.panel is .None { open_panel(mut app, file, mut hunting) }
+                .Edit => {
+                    save(mut app, mut file, mut sh, at, mut asked)
+                    if !app.set.notifications { alerts.withdraw(.None) }
+                    perform(mut asked, mut app, mut shells, sh, at)
+                }
+                // The user goes on in the editor, so the panel has done its part.
+                .File => {
+                    app.panel = .None
+                    app.dirty = true
+                    if file.create(app.menu.turkish) { xdg_open(file.path) } else {
+                        let text = if app.menu.turkish { "Ayar dosyası oluşturulamadı" } else { "The settings file could not be created" }
+                        let _ = say(0, text, mut app, sh, at, mut asked)
+                    }
                 }
                 .Shut(n) => for id in app.panes_of(n) { close_pane(mut app, mut shells, mut sh, id, at, mut asked) }
                 .Close => {
@@ -652,6 +790,11 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
 priv fn App.put_away(mut app: App, mut sh: ui.Window) needs { ui.WindowHost } {
     app.frame.let_go()
     app.menu.open = false
+    if std.mem.replace(mut app.panel, .None) is .Some(was) {
+        let p = was
+        p.let_go()
+        app.panel = .Some(move p)
+    }
     app.gone = .None
     app.slides = []
     app.veil = false

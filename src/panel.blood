@@ -1,0 +1,1039 @@
+/// The settings panel: what it holds, where everything in it lies, and what a click or a key does.
+/// It never touches the file. It says which settings to change, and shows what has been read back.
+/// Layout and hit testing are pure, so they are tested without a window.
+namespace pulse.panel
+
+const MOST_W: f32 = 620.0
+const MOST_H: f32 = 520.0
+/// Every line of the body is at most this high, so one always fits whole in the smallest window.
+const LINE: f32 = 30.0
+const NOTE: f32 = 18.0
+const BUTTON: f32 = 24.0
+const GAP: f32 = 6.0
+const SECTIONS: u64 = 4
+const PATTERN_MAX: u64 = 200
+
+/// One setting that has a control.
+@derive(Copy, Eq, Show) pub enum Id {
+    Notifications, Calm, TopBar, Border, Font, Size, Fps
+    Clear, ClosePane, CloseWindow, OpenWindow
+    DropEnabled, Width, Height
+    /// A binding, by its place in `KEY_NAMES`.
+    Key(u64)
+    /// The effect of a command rule, and of the one being written.
+    Rule(u64), Draft
+}
+
+/// Something a pointer or the keyboard can be on.
+@derive(Copy, Eq, Show) pub enum Target {
+    None
+    OpenFile, Close, Section(u64)
+    Value(Id), Less(Id), More(Id)
+    /// An entry of the open list.
+    Option(u64)
+    Off(u64), Reset(u64)
+    Edit(u64), Delete(u64), Add
+    Pattern, Save, Cancel
+    /// The button beside a message, which opens the text file too.
+    Fix
+}
+
+@derive(Copy, Eq, Show) pub enum Look { Title, Text, Head, Dim, Warn, Code, Switch, Button, Main, Value, Step, Option, Tab, Field, Cross }
+
+pub struct Piece {
+    pub at: ui.Rect
+    pub look: Look
+    pub text: str = ""
+    pub target: Target = .None
+    /// Tab reaches it.
+    pub stop: bool = false
+    /// Switched on, selected, or recording.
+    pub on: bool = false
+}
+
+/// One line of the body. Pieces are placed from its top left.
+pub struct Line { pub y: f32, pub h: f32, pub pieces: Vec<Piece> = [] }
+
+pub struct Sheet {
+    pub card: ui.Rect
+    /// Header, section names and message, in window coordinates.
+    pub fixed: Vec<Piece> = []
+    /// Where the lines scroll.
+    pub body: ui.Rect
+    pub lines: Vec<Line> = []
+    pub tall: f32 = 0.0
+}
+
+/// A command rule that is being written.
+pub struct Draft {
+    /// The pattern it had, and nothing for a new one.
+    pub was: Option<str> = .None
+    pub text: str = ""
+    /// A byte position between two letters.
+    pub at: u64 = 0
+    pub effect: str = ""
+}
+
+/// Whether the fonts of the system are known yet.
+@derive(Copy, Eq, Show) pub enum Fonts { Finding, Found, Missing }
+
+pub struct Panel {
+    pub turkish: bool = false
+    pub section: u64 = 0
+    pub focus: Target = .Value(.Notifications)
+    /// The focus is outlined once the keyboard is used.
+    pub ring: bool = false
+    pub hot: Target = .None
+    pressed: Target = .None
+    /// The setting whose list is open.
+    pub open: Option<Id> = .None
+    /// The binding waiting for its keys.
+    pub recording: Option<u64> = .None
+    pub draft: Option<Draft> = .None
+    /// The draft has been sent to the file.
+    priv saving: bool = false
+    pub scroll: f32 = 0.0
+    /// Why the last change was not made.
+    pub notice: str = ""
+    /// What a recording or a command being written still lacks. It stands beside the control.
+    pub hint: str = ""
+    /// What is wrong with the file, as Pulse reports it.
+    pub faults: Vec<str> = []
+    pub fonts: Vec<str> = []
+    pub fonts_state: Fonts = .Finding
+    /// The user's own effects.
+    pub own: Vec<str> = []
+    /// The command rules as the file has them.
+    pub rules: Vec<pulse.settings.Rule> = []
+}
+
+/// What the window has to do after an event.
+pub enum Act {
+    None
+    /// Opens the text file, as the menu item did before there was a panel.
+    Open
+    Close
+    Write(Vec<pulse.edit.Change>)
+}
+
+/// A panel just opened. The first section is in view.
+pub fn new(turkish: bool) -> Panel { Panel { turkish } }
+
+/// Takes in the command rules of a file. A file that cannot be read leaves what was there.
+pub fn Panel.take(mut p: Panel, text: str) {
+    let .Some(all) = pulse.edit.pairs(text, "effects.commands") else { return }
+    let rules: Vec<pulse.settings.Rule> = []
+    for (pattern, effect) in all { rules.push(pulse.settings.Rule { pattern: pattern.clone(), effect: effect.clone() }) }
+    let same = rules.len() == p.rules.len()
+    if same { for i in 0..rules.len() { if rules[i].pattern != p.rules[i].pattern { same = false } } }
+    // A list or a button of a rule that has moved would act on another one.
+    if !same && p.open is .Some(.Rule(_)) { p.open = .None }
+    if !same { p.pressed = .None }
+    p.rules = move rules
+}
+
+/// Forgets what only lasts while the window is in use: a recording and a button held down.
+pub fn Panel.let_go(mut p: Panel) {
+    p.hint = ""
+    p.recording = .None
+    p.pressed = .None
+    p.hot = .None
+}
+
+priv fn Panel.say(p: Panel, en: str, tr: str) -> str { if p.turkish { tr.clone() } else { en.clone() } }
+
+priv fn letters(text: str) -> u64 {
+    let n = 0u64
+    for c: u32 in text.chars() { let _ = c; n += 1 }
+    n
+}
+
+/// Room for a button with this on it.
+priv fn wide_for(text: str) -> f32 { letters(text).to_f32() * 7.2 + 22.0 }
+
+priv fn section_name(p: Panel, i: u64) -> str {
+    match i { 0 => p.say("General", "Genel"), 1 => p.say("Effects", "Efektler"), 2 => p.say("Keys", "Tuşlar"), _ => p.say("Drop-down", "Açılır uçbirim") }
+}
+
+priv fn label(p: Panel, id: Id) -> str {
+    match id {
+        .Notifications => p.say("Notifications", "Bildirimler")
+        .Calm => p.say("Reduced motion", "Az hareket")
+        .TopBar => p.say("Always show the header bar", "Üst çubuk hep açık")
+        .Border => p.say("Window border", "Pencere çerçevesi")
+        .Font => p.say("Font", "Yazı tipi")
+        .Size => p.say("Font size", "Yazı boyutu")
+        .Fps => p.say("Most frames a second", "Saniyede en çok kare")
+        .Clear => p.say("Clearing the screen", "Ekran temizlenince")
+        .ClosePane => p.say("Closing a pane", "Panel kapanırken")
+        .CloseWindow => p.say("Closing the window", "Pencere kapanırken")
+        .OpenWindow => p.say("Opening the window", "Pencere açılırken")
+        .DropEnabled => p.say("Start at login", "Oturum açınca başlasın")
+        .Width => p.say("Width", "Genişlik")
+        .Height => p.say("Height", "Yükseklik")
+        .Key(i) => key_label(p, i)
+        .Rule(_) => ""
+        .Draft => p.say("Effect", "Efekt")
+    }
+}
+
+priv fn key_label(p: Panel, i: u64) -> str {
+    match i {
+        0 => p.say("New pane", "Yeni panel")
+        1 => p.say("Close pane", "Paneli kapat")
+        2 => p.say("Zoom pane", "Paneli büyüt")
+        3 => p.say("Go to the news", "Habere git")
+        4 => p.say("Focus, with arrows", "Odak, ok tuşlarıyla")
+        5 => p.say("Move pane, with arrows", "Paneli taşı, ok tuşlarıyla")
+        6 => p.say("Workspace, with 1-9", "Çalışma alanı, 1-9 ile")
+        7 => p.say("Send pane, with 1-9", "Paneli gönder, 1-9 ile")
+        8 => p.say("Bring back a program", "Askıdaki programı getir")
+        9 => p.say("Pin the drop-down", "Açılır uçbirimi sabitle")
+        _ => p.say("Settings", "Ayarlar")
+    }
+}
+
+/// A line under a setting that does not explain itself.
+priv fn help(p: Panel, id: Id) -> str {
+    match id {
+        .Notifications => p.say("While another window has the keyboard.", "Başka bir penceredeyken.")
+        .Calm => p.say("Still marks instead of sliding and beating.", "Kayma ve nabız yerine durağan işaretler.")
+        .Border => p.say("Red where you type, grey elsewhere.", "Yazdığın pencerede kırmızı, diğerlerinde gri.")
+        .Fps => p.say("Typing and clicks do not wait for it.", "Yazdığın, tıkladığın şey bunu beklemez.")
+        .DropEnabled => p.say("Hidden until \"pulse toggle\" (F12 on KDE).", "Gizli bekler, \"pulse toggle\" ile iner (KDE'de F12).")
+        _ => ""
+    }
+}
+
+/// The effect's name as the list shows it. Names are what the file takes, so they stay as they are.
+priv fn shown_effect(p: Panel, name: str) -> str { if name == "none" { p.say("none", "yok") } else { name.clone() } }
+
+const MODS: [str; 8] = ["alt", "alt+shift", "ctrl", "ctrl+shift", "ctrl+alt", "ctrl+alt+shift", "super", "super+shift"]
+
+priv fn bare(i: u64) -> bool { i >= 4 && i < 8 }
+
+priv fn chord_text(p: Panel, c: Option<pulse.keys.Chord>) -> str {
+    if c is .None { return p.say("off", "kapalı") }
+    pulse.keys.label(c)
+}
+
+priv fn effect_now(set: pulse.settings.Settings, id: Id) -> str {
+    match id { .Clear => set.clear.clone(), .ClosePane => set.close_pane.clone(), .CloseWindow => set.close_window.clone(), .OpenWindow => set.open_window.clone(), _ => "" }
+}
+
+/// The names that can be chosen for a setting, as the file takes them.
+pub fn Panel.choices(p: Panel, set: pulse.settings.Settings, id: Id) -> Vec<str> {
+    let out: Vec<str> = []
+    let now: str = match id {
+        .Font => set.font.clone()
+        .Rule(i) => if i < p.rules.len() { p.rules[i].effect.clone() } else { "" }
+        .Draft => match p.draft { .Some(d) => d.effect.clone(), .None => "" }
+        .Key(i) => if pulse.settings.slot(set.keys, i) is .Some(c) { pulse.keys.spelled(c) } else { "" }
+        _ => effect_now(set, id)
+    }
+    match id {
+        .Font => {
+            out.push("")
+            for f in p.fonts { out.push(f.clone()) }
+        }
+        .Clear | .ClosePane | .CloseWindow | .Rule(_) | .Draft => {
+            for n in ["none", "drip", "wipe", "ash", "tv", "flatline", "launch", "burn"] { out.push(n.clone()) }
+            for n in p.own { if !out.contains(n) { out.push(n.clone()) } }
+        }
+        .OpenWindow => { for n in ["none", "heartbeat", "tv"] { out.push(n.clone()) } }
+        .Key(_) => {
+            for m in MODS { out.push(m.clone()) }
+            if now.len() > 0 && !out.contains(now) { out.push(now.clone()) }
+            out.push("")
+            return out
+        }
+        _ => {}
+    }
+    if !out.contains(now) { out.push(now.clone()) }
+    out
+}
+
+priv fn default_of(id: Id) -> str {
+    let d = pulse.settings.Settings {}
+    match id {
+        .Font => ""
+        .Key(i) => if pulse.settings.slot(d.keys, i) is .Some(c) { pulse.keys.spelled(c) } else { "" }
+        _ => effect_now(d, id)
+    }
+}
+
+priv fn option_text(p: Panel, id: Id, name: str) -> str {
+    let text: str = match id {
+        .Font => if name.len() == 0 { p.say("Pulse chooses", "Pulse seçsin") } else { name.clone() }
+        .Key(i) => {
+            let said = chord_text(p, pulse.keys.chord(name, true))
+            if name == default_of(.Key(i)) { "$said  ${p.say("(default)", "(varsayılan)")}" } else { said }
+        }
+        _ => shown_effect(p, name)
+    }
+    text
+}
+
+priv fn current(p: Panel, set: pulse.settings.Settings, id: Id) -> str {
+    match id {
+        .Font => set.font.clone()
+        .Rule(i) => if i < p.rules.len() { p.rules[i].effect.clone() } else { "" }
+        .Draft => match p.draft { .Some(d) => d.effect.clone(), .None => "" }
+        .Key(i) => if pulse.settings.slot(set.keys, i) is .Some(c) { pulse.keys.spelled(c) } else { "" }
+        _ => effect_now(set, id)
+    }
+}
+
+/// What is wrong with a binding, in words. Empty when nothing is.
+pub fn Panel.clash(p: Panel, keys: pulse.keys.Keys, i: u64) -> str {
+    let .Some(mine) = pulse.settings.slot(keys, i) else { return "" }
+    if bare(i) {
+        // The arrows have two jobs and so do the digits.
+        let other = if i < 6 { 9 - i } else { 13 - i }
+        if pulse.settings.slot(keys, other) != .Some(mine) { return "" }
+        let (first, name) = (std.num.min(i, other), key_label(p, other))
+        let winner = key_label(p, first)
+        return p.say("Same as \"$name\". \"$winner\" wins.", "\"$name\" ile aynı. \"$winner\" çalışır.")
+    }
+    // Pulse looks at its keys in the order of their names, so the first one gets it.
+    for j in 0..pulse.settings.KEY_NAMES.len() {
+        if j == i || bare(j) || pulse.settings.slot(keys, j) != .Some(mine) { continue }
+        let (name, winner) = (key_label(p, j), key_label(p, std.num.min(i, j)))
+        return p.say("Also \"$name\". \"$winner\" wins.", "\"$name\" de bu tuşta. \"$winner\" çalışır.")
+    }
+    let held = pulse.keys.Chord { code: 0, ..mine }
+    let arrow = mine.code >= ui.engine.HOST_KEY_UP && mine.code <= ui.engine.HOST_KEY_RIGHT
+    let digit = mine.code >= 49 && mine.code <= 57
+    for j in 4u64..8 {
+        if (if j < 6 { arrow } else { digit }) && pulse.settings.slot(keys, j) == .Some(held) {
+            let name = key_label(p, j)
+            return p.say("Takes it from \"$name\".", "\"$name\" için bu tuş artık çalışmaz.")
+        }
+    }
+    if mine.ctrl && !mine.alt && !mine.meta {
+        let c = mine.code
+        if !mine.shift && (c == 99 || c == 118) { return p.say("Copy, paste and interrupt use this key.", "Kopyalama, yapıştırma ve kesme bu tuşu kullanır.") }
+        if mine.shift && c == 102 { return p.say("Find uses this key.", "Bul bu tuşu kullanır.") }
+        if !mine.shift && (c == 100 || c == 122) { return p.say("The shell will no longer get this key.", "Bu tuş artık kabuğa gitmez.") }
+    }
+    ""
+}
+
+priv fn piece(at: ui.Rect, look: Look, text: str) -> Piece { Piece { at, look, text: text.clone() } }
+
+priv fn button(at: ui.Rect, look: Look, text: str, target: Target) -> Piece { Piece { at, look, text: text.clone(), target, stop: true } }
+
+priv fn Sheet.line(mut s: Sheet, h: f32, move pieces: Vec<Piece>) {
+    s.lines.push(Line { y: s.tall, h, pieces: move pieces })
+    s.tall += h
+}
+
+priv fn Sheet.note(mut s: Sheet, look: Look, text: str) {
+    if text.len() == 0 { return }
+    let w = s.body.w
+    // Roughly what fits on a line, so that a long sentence is broken rather than cut.
+    let fits = std.num.max((w / 6.4).to_u64(), 12)
+    let rest = ""
+    for word in text.split(" ") {
+        if rest.len() > 0 && letters(rest) + 1 + letters(word) > fits {
+            s.line(NOTE, [piece(ui.Rect.new(0.0, 0.0, w, NOTE), look, rest)])
+            rest = word.clone()
+        } else { rest = if rest.len() == 0 { word.clone() } else { "$rest $word" } }
+    }
+    if rest.len() > 0 { s.line(NOTE, [piece(ui.Rect.new(0.0, 0.0, w, NOTE), look, rest)]) }
+}
+
+/// A name and its control: side by side when there is room, else the control below.
+priv fn Sheet.named(mut s: Sheet, name: str, control_w: f32, move control: Vec<Piece>) {
+    let w = s.body.w
+    let beside = w >= control_w + 190.0
+    let left = if beside { w - control_w } else { 0.0 }
+    for c in mut control { c.at = ui.Rect.new(c.at.x + left, c.at.y + (LINE - c.at.h) / 2.0, c.at.w, c.at.h) }
+    if beside {
+        control.push(piece(ui.Rect.new(0.0, 0.0, w - control_w - GAP, LINE), .Text, name))
+        s.line(LINE, move control)
+    } else {
+        s.line(24.0, [piece(ui.Rect.new(0.0, 0.0, w, 24.0), .Text, name)])
+        s.line(LINE, move control)
+    }
+}
+
+priv fn Sheet.toggle(mut s: Sheet, p: Panel, id: Id, on: bool) {
+    let w = s.body.w
+    let knob = Piece { at: ui.Rect.new(w - 38.0, 5.0, 36.0, 20.0), look: .Switch, target: .Value(id), stop: true, on }
+    let name = Piece { at: ui.Rect.new(0.0, 0.0, w - 46.0, LINE), look: .Text, text: label(p, id), target: .Value(id) }
+    // The name first, so that a click on the switch itself is the switch's.
+    s.line(LINE, [move name, move knob])
+    s.note(.Dim, help(p, id))
+}
+
+priv fn Sheet.stepper(mut s: Sheet, p: Panel, id: Id, value: str) {
+    let mid: f32 = if id == .Fps { 136.0 } else { 64.0 }
+    let all = mid + 2.0 * (BUTTON + GAP)
+    let minus = Piece { at: ui.Rect.new(0.0, 0.0, BUTTON, BUTTON), look: .Step, text: "−", target: .Less(id) }
+    let shown = button(ui.Rect.new(BUTTON + GAP, 0.0, mid, BUTTON), .Step, value, .Value(id))
+    let plus = Piece { at: ui.Rect.new(BUTTON + mid + 2.0 * GAP, 0.0, BUTTON, BUTTON), look: .Step, text: "+", target: .More(id) }
+    s.named(label(p, id), all, [move minus, move shown, move plus])
+    s.note(.Dim, help(p, id))
+}
+
+/// The entries of an open list.
+priv fn Sheet.list(mut s: Sheet, p: Panel, set: pulse.settings.Settings, id: Id) {
+    if p.open != .Some(id) { return }
+    let all = p.choices(set, id)
+    let now = current(p, set, id)
+    let w = s.body.w
+    let inset: f32 = if w > 300.0 { 16.0 } else { 0.0 }
+    for i in 0..all.len() {
+        let text = option_text(p, id, all[i])
+        s.line(24.0, [Piece { at: ui.Rect.new(inset, 0.0, w - inset, 24.0), look: .Option, text, target: .Option(i), stop: true, on: all[i] == now }])
+    }
+    if id == .Font && p.fonts_state == .Finding { s.note(.Dim, p.say("Looking for fonts…", "Yazı tipleri aranıyor…")) }
+}
+
+priv fn Sheet.choice(mut s: Sheet, p: Panel, set: pulse.settings.Settings, id: Id) {
+    let room: f32 = std.num.min(if id == .Font { 240.0 } else { 160.0 }, s.body.w)
+    let value = option_text(p, id, current(p, set, id))
+    let box = Piece { at: ui.Rect.new(0.0, 0.0, room, BUTTON), look: .Value, text: value, target: .Value(id), stop: true, on: p.open == .Some(id) }
+    s.named(label(p, id), room, [move box])
+    s.list(p, set, id)
+}
+
+priv fn Sheet.bind(mut s: Sheet, p: Panel, keys: pulse.keys.Keys, i: u64) {
+    let recording = p.recording == .Some(i)
+    let now = pulse.settings.slot(keys, i)
+    let text = if recording { p.say("Press keys, Esc cancels", "Tuşlara bas, Esc vazgeçer") } else { chord_text(p, now) }
+    let (off, back) = (p.say("Turn off", "Kapat"), p.say("Default", "Varsayılan"))
+    let (off_w, back_w) = (wide_for(off), wide_for(back))
+    let w = s.body.w
+    let room = std.num.min(w, 190.0 + off_w + back_w + 2.0 * GAP)
+    let box_w = room - off_w - back_w - 2.0 * GAP
+    let box = Piece { at: ui.Rect.new(0.0, 0.0, box_w, BUTTON), look: .Value, text, target: .Value(.Key(i)), stop: true, on: recording }
+    // While recording the other two give their room to the words.
+    let row: Vec<Piece> = [move box]
+    if recording { row[0].at.w = room } else {
+        row.push(button(ui.Rect.new(box_w + GAP, 0.0, off_w, BUTTON), .Button, off, .Off(i)))
+        row.push(button(ui.Rect.new(box_w + off_w + 2.0 * GAP, 0.0, back_w, BUTTON), .Button, back, .Reset(i)))
+    }
+    if row.len() == 3 && box_w < 110.0 {
+        // No room for a chord beside the buttons: they go below it.
+        let second = row.try_remove(2)
+        let first = row.try_remove(1)
+        row[0].at.w = w
+        s.named(key_label(p, i), w, move row)
+        let under: Vec<Piece> = []
+        if move first is .Some(c) { under.push(c) }
+        if move second is .Some(c) { under.push(c) }
+        for c in mut under { c.at.x -= box_w + GAP; c.at.y = (LINE - BUTTON) / 2.0 }
+        s.line(LINE, move under)
+    } else { s.named(key_label(p, i), room, move row) }
+    if recording { s.note(.Warn, p.hint) }
+    s.note(.Warn, p.clash(keys, i))
+}
+
+priv fn Sheet.rule(mut s: Sheet, p: Panel, set: pulse.settings.Settings, i: u64) {
+    let r = p.rules[i]
+    let (edit, delete) = (p.say("Edit", "Düzenle"), p.say("Delete", "Sil"))
+    let (edit_w, delete_w) = (wide_for(edit), wide_for(delete))
+    let room = 110.0 + edit_w + delete_w + 2.0 * GAP
+    let box = Piece { at: ui.Rect.new(0.0, 0.0, 110.0, BUTTON), look: .Value, text: shown_effect(p, r.effect), target: .Value(.Rule(i)), stop: true, on: p.open == .Some(.Rule(i)) }
+    let first = button(ui.Rect.new(110.0 + GAP, 0.0, edit_w, BUTTON), .Button, edit, .Edit(i))
+    let second = button(ui.Rect.new(110.0 + edit_w + 2.0 * GAP, 0.0, delete_w, BUTTON), .Button, delete, .Delete(i))
+    let w = s.body.w
+    if w >= room + 140.0 {
+        let left = w - room
+        let row: Vec<Piece> = [move box, move first, move second]
+        for c in mut row { c.at.x += left; c.at.y = (LINE - BUTTON) / 2.0 }
+        row.push(piece(ui.Rect.new(0.0, 0.0, left - GAP, LINE), .Code, r.pattern))
+        s.line(LINE, move row)
+    } else {
+        s.line(22.0, [piece(ui.Rect.new(0.0, 0.0, w, 22.0), .Code, r.pattern)])
+        let row: Vec<Piece> = [move box, move first, move second]
+        // The three share a narrow window.
+        if w < room {
+            row[0].at.w = std.num.max(w - edit_w - delete_w - 2.0 * GAP, 44.0)
+            row[1].at.x = row[0].at.w + GAP
+            row[2].at.x = row[1].at.x + edit_w + GAP
+        }
+        for c in mut row { c.at.y = (LINE - BUTTON) / 2.0 }
+        s.line(LINE, move row)
+    }
+    s.list(p, set, .Rule(i))
+}
+
+priv fn Sheet.draft(mut s: Sheet, p: Panel, set: pulse.settings.Settings) {
+    let .Some(d) = p.draft else { return }
+    let w = s.body.w
+    s.line(NOTE + 2.0, [piece(ui.Rect.new(0.0, 0.0, w, NOTE), .Dim, p.say("Command, such as git push", "Komut, örneğin git push"))])
+    s.line(LINE, [Piece { at: ui.Rect.new(0.0, 2.0, w, 26.0), look: .Field, text: d.text.clone(), target: .Pattern, stop: true }])
+    s.note(.Warn, p.hint)
+    s.choice(p, set, .Draft)
+    let (save, cancel) = (p.say("Save", "Kaydet"), p.say("Cancel", "Vazgeç"))
+    let (save_w, cancel_w) = (wide_for(save), wide_for(cancel))
+    s.line(LINE, [button(ui.Rect.new(0.0, 3.0, save_w, BUTTON), .Main, save, .Save), button(ui.Rect.new(save_w + GAP, 3.0, cancel_w, BUTTON), .Button, cancel, .Cancel)])
+}
+
+priv fn percent(p: Panel, n: u64) -> str { if p.turkish { "%$n" } else { "$n%" } }
+
+priv fn size_text(size: f32) -> str {
+    let tenths = (size * 10.0 + 0.5).to_u64()
+    if tenths % 10 == 0 { "${tenths / 10}" } else { "${tenths / 10}.${tenths % 10}" }
+}
+
+priv fn Sheet.fill(mut s: Sheet, p: Panel, set: pulse.settings.Settings) {
+    if p.section == 0 {
+        s.toggle(p, .Notifications, set.notifications)
+        s.toggle(p, .Calm, set.calm)
+        s.toggle(p, .TopBar, set.top_bar)
+        s.toggle(p, .Border, set.border)
+        s.choice(p, set, .Font)
+        if p.fonts_state == .Missing { s.note(.Dim, p.say("The font list is not available. Write a name in the text file.", "Yazı tipi listesi alınamadı. Adı metin dosyasına yazabilirsin.")) }
+        s.stepper(p, .Size, size_text(set.size))
+        s.stepper(p, .Fps, if set.max_fps == 0 { p.say("follow the display", "ekranın hızında") } else { "${set.max_fps}" })
+    } else if p.section == 1 {
+        for id in [Id.Clear, Id.ClosePane, Id.CloseWindow, Id.OpenWindow] { s.choice(p, set, id) }
+        s.line(LINE + 4.0, [piece(ui.Rect.new(0.0, 8.0, s.body.w, 22.0), .Head, p.say("When a command succeeds", "Komut başarıyla bitince"))])
+        s.note(.Dim, p.say("* matches anything. The most specific pattern wins.", "* her şeye uyar. En ayrıntılı kalıp kazanır."))
+        for i in 0..p.rules.len() {
+            if p.draft is .Some(d) && d.was is .Some(was) && was == p.rules[i].pattern { s.draft(p, set) } else { s.rule(p, set, i) }
+        }
+        if p.draft is .Some(d) {
+            // A rule that has left the file while it was edited is written as a new one.
+            let placed = false
+            if d.was is .Some(was) { for r in p.rules { if r.pattern == was { placed = true } } }
+            if !placed { s.draft(p, set) }
+        } else {
+            let add = p.say("Add a command", "Komut ekle")
+            s.line(LINE, [button(ui.Rect.new(0.0, 3.0, wide_for(add), BUTTON), .Button, add, .Add)])
+        }
+    } else if p.section == 2 {
+        for i in [0u64, 1, 2, 3, 8, 9, 10] { s.bind(p, set.keys, i) }
+        for i in 4u64..8 {
+            s.choice(p, set, .Key(i))
+            s.note(.Warn, p.clash(set.keys, i))
+        }
+    } else {
+        s.toggle(p, .DropEnabled, set.drop_down)
+        s.stepper(p, .Width, percent(p, set.drop_width))
+        s.stepper(p, .Height, percent(p, set.drop_height))
+        s.note(.Dim, p.say("A new size shows the next time it comes down.", "Yeni boyut bir sonraki inişte görünür."))
+    }
+}
+
+/// Everything in its place, for a window of `w` by `h` with `top` taken by a pinned header bar.
+pub fn Panel.sheet(p: Panel, set: pulse.settings.Settings, w: f32, h: f32, top: f32) -> Sheet {
+    let high = std.num.max(h - top, 0.0)
+    // A small window is all panel.
+    let margin: f32 = if w >= 480.0 && high >= 300.0 { 24.0 } else { 0.0 }
+    let cw = std.num.max(std.num.min(MOST_W, w - 2.0 * margin), 0.0)
+    let ch = std.num.max(std.num.min(MOST_H, high - 2.0 * margin), 0.0)
+    let card = ui.Rect.new((w - cw) / 2.0, top + (high - ch) / 2.0, cw, ch)
+    let low = ch < 220.0
+    let pad: f32 = if cw < 340.0 { 8.0 } else { 16.0 }
+    let head: f32 = if low { 32.0 } else { 44.0 }
+    let names: f32 = if low { 24.0 } else { 30.0 }
+    let s = Sheet { card, body: ui.Rect.new(0.0, 0.0, 0.0, 0.0) }
+
+    let cross = ui.Rect.new(card.x + cw - pad - BUTTON, card.y + (head - BUTTON) / 2.0, BUTTON, BUTTON)
+    let open = if cw < 300.0 { p.say("Text file", "Metin dosyası") } else { p.say("Open the text file", "Metin dosyasını aç") }
+    let open_w = std.num.min(wide_for(open), std.num.max(cw - 2.0 * pad - BUTTON - GAP, 0.0))
+    let button_x = cross.x - GAP - open_w
+    let title_w = button_x - card.x - pad - GAP
+    if title_w >= 70.0 { s.fixed.push(piece(ui.Rect.new(card.x + pad, card.y, std.num.min(title_w, 120.0), head), .Title, p.say("Settings", "Ayarlar"))) }
+    s.fixed.push(button(ui.Rect.new(button_x, cross.y, open_w, BUTTON), .Main, open, .OpenFile))
+    s.fixed.push(button(cross, .Cross, "", .Close))
+
+    let y = card.y + head
+    let inner = std.num.max(cw - 2.0 * pad, 0.0)
+    if inner >= 420.0 {
+        let x = card.x + pad
+        for i in 0..SECTIONS {
+            let name = section_name(p, i)
+            let each = wide_for(name) + 6.0
+            s.fixed.push(Piece { at: ui.Rect.new(x, y, each, names), look: .Tab, text: name, target: .Section(i), stop: i == p.section, on: i == p.section })
+            x += each + GAP
+        }
+    } else {
+        // One name at a time, with its neighbours a step away.
+        let before = (p.section + SECTIONS - 1) % SECTIONS
+        let after = (p.section + 1) % SECTIONS
+        s.fixed.push(Piece { at: ui.Rect.new(card.x + pad, y, BUTTON + 4.0, names), look: .Step, text: "‹", target: .Section(before) })
+        s.fixed.push(Piece { at: ui.Rect.new(card.x + pad + BUTTON + 8.0, y, std.num.max(inner - 2.0 * (BUTTON + 8.0), 0.0), names), look: .Tab, text: section_name(p, p.section), target: .Section(p.section), stop: true, on: true })
+        s.fixed.push(Piece { at: ui.Rect.new(card.x + cw - pad - BUTTON - 4.0, y, BUTTON + 4.0, names), look: .Step, text: "›", target: .Section(after) })
+    }
+
+    let said: str = if p.notice.len() > 0 { p.notice.clone() } else if p.faults.len() > 0 { p.faults[0].clone() } else { "" }
+    let foot: f32 = if said.len() == 0 { 0.0 } else if low { 30.0 } else { 44.0 }
+    if foot > 0.0 {
+        let fix = p.say("Open the text file", "Metin dosyasını aç")
+        let fix_w: f32 = if inner >= 420.0 { wide_for(fix) } else { 0.0 }
+        let fy = card.y + ch - foot
+        let side: f32 = if fix_w > 0.0 { fix_w + GAP } else { 0.0 }
+        s.fixed.push(piece(ui.Rect.new(card.x + pad, fy, std.num.max(inner - side, 0.0), foot - 2.0), .Warn, said))
+        if fix_w > 0.0 { s.fixed.push(button(ui.Rect.new(card.x + cw - pad - fix_w, fy + (foot - BUTTON) / 2.0, fix_w, BUTTON), .Button, fix, .Fix)) }
+    }
+
+    let from = y + names + 4.0
+    s.body = ui.Rect.new(card.x + pad, from, inner, std.num.max(card.y + ch - from - std.num.max(foot, 6.0), 0.0))
+    s.fill(p, set)
+    s
+}
+
+/// How far the body can scroll.
+pub fn Sheet.most(s: Sheet) -> f32 { std.num.max(s.tall - s.body.h, 0.0) }
+
+/// What is under a point.
+pub fn Sheet.at(s: Sheet, scroll: f32, x: f32, y: f32) -> Target {
+    let found = Target.None
+    for p in s.fixed { if p.target != .None && pulse.tiles.inside(p.at, x, y) { found = p.target } }
+    if !pulse.tiles.inside(s.body, x, y) { return found }
+    let (bx, by) = (x - s.body.x, y - s.body.y + std.num.min(scroll, s.most()))
+    for l in s.lines {
+        if by < l.y || by >= l.y + l.h { continue }
+        for p in l.pieces { if p.target != .None && pulse.tiles.inside(p.at, bx, by - l.y) { found = p.target } }
+    }
+    found
+}
+
+/// What Tab walks through, in order: each with its height, for moving up and down.
+priv fn stops(s: Sheet) -> Vec<(Target, f32)> {
+    let out: Vec<(Target, f32)> = []
+    let foot = s.body.y + s.body.h
+    for p in s.fixed { if p.stop && p.at.y < s.body.y { out.push((p.target, p.at.y - 10000.0)) } }
+    for l in s.lines { for p in l.pieces { if p.stop { out.push((p.target, l.y)) } } }
+    for p in s.fixed { if p.stop && p.at.y >= foot - 1.0 { out.push((p.target, 100000.0)) } }
+    out
+}
+
+priv fn index_of(all: [(Target, f32)], t: Target) -> Option<u64> {
+    for i in 0..all.len() { if all[i].0 == t { return .Some(i) } }
+    .None
+}
+
+/// Keeps the scroll in range, and with `follow` brings the focused control into view. A focus that
+/// is gone moves to the first control of the body.
+pub fn Panel.settle(mut p: Panel, s: Sheet, follow: bool) {
+    let all = stops(s)
+    if index_of(all.view_of(), p.focus) is .None {
+        p.focus = .Section(p.section)
+        for l in s.lines { for c in l.pieces { if c.stop && p.focus == .Section(p.section) { p.focus = c.target } } }
+    }
+    if follow {
+        for i in 0..s.lines.len() {
+            let l = s.lines[i]
+            let mine = false
+            for c in l.pieces { if c.stop && c.target == p.focus { mine = true } }
+            if !mine { continue }
+            // The name above a control that stands on its own line comes along.
+            let top = if i > 0 && l.y + l.h - s.lines[i - 1].y <= s.body.h { s.lines[i - 1].y } else { l.y }
+            if top < p.scroll { p.scroll = top }
+            if l.y + l.h > p.scroll + s.body.h { p.scroll = l.y + l.h - s.body.h }
+            if i == 0 { p.scroll = 0.0 }
+        }
+    }
+    p.scroll = std.num.clamp(p.scroll, 0.0, s.most())
+}
+
+/// The wheel, in points. Positive moves down through the lines.
+pub fn Panel.wheel(mut p: Panel, s: Sheet, by: f32) -> bool {
+    let to = std.num.clamp(p.scroll + by, 0.0, s.most())
+    let moved = to != p.scroll
+    p.scroll = to
+    moved
+}
+
+/// The frame rates the buttons step through. 0 follows the display.
+const RATES: [u64; 17] = [0, 10, 20, 30, 40, 50, 60, 75, 90, 100, 120, 144, 165, 240, 360, 500, 1000]
+
+priv fn change(table: str, key: str, move op: pulse.edit.Op) -> pulse.edit.Change { pulse.edit.Change { table: table.clone(), key: key.clone(), op: move op } }
+
+priv fn write(table: str, key: str, literal: str, fallback: str) -> Act {
+    .Write([change(table, key, .Set { literal: literal.clone(), fallback: fallback.clone() })])
+}
+
+priv fn flag(on: bool) -> str { if on { "true" } else { "false" } }
+
+/// The change that makes a switch stand at `on`.
+priv fn switch(set: pulse.settings.Settings, id: Id, on: bool) -> Act {
+    let d = pulse.settings.Settings {}
+    match id {
+        .Notifications => write("", "notifications", flag(on), flag(d.notifications))
+        .Calm => write("", "reduced_motion", flag(on), flag(d.calm))
+        .TopBar => write("", "always_show_bar", flag(on), flag(d.top_bar))
+        .Border => write("", "border", flag(on), flag(d.border))
+        .DropEnabled => write("drop_down", "enabled", flag(on), flag(d.drop_down))
+        _ => .None
+    }
+}
+
+priv fn is_on(set: pulse.settings.Settings, id: Id) -> Option<bool> {
+    match id {
+        .Notifications => .Some(set.notifications)
+        .Calm => .Some(set.calm)
+        .TopBar => .Some(set.top_bar)
+        .Border => .Some(set.border)
+        .DropEnabled => .Some(set.drop_down)
+        _ => .None
+    }
+}
+
+/// One step of a number, within what the setting takes. Nothing changes at an end.
+priv fn step(set: pulse.settings.Settings, id: Id, up: bool) -> Act {
+    let d = pulse.settings.Settings {}
+    match id {
+        .Size => {
+            let to = std.num.clamp(if up { set.size + 1.0 } else { set.size - 1.0 }, 6.0, 72.0)
+            if to == set.size { return .None }
+            write("", "font_size", size_text(to), size_text(d.size))
+        }
+        .Fps => {
+            let to = set.max_fps
+            if up { for r in RATES { if r > set.max_fps { to = r; break } } } else { for r in RATES { if r < set.max_fps { to = r } } }
+            if to == set.max_fps { return .None }
+            write("", "max_fps", "$to", "${d.max_fps}")
+        }
+        .Width | .Height => {
+            let wide = id == .Width
+            let now = if wide { set.drop_width } else { set.drop_height }
+            let least: u64 = if wide { 30 } else { 20 }
+            let to = if up { std.num.min(now + 5, 100) } else if now >= least + 5 { now - 5 } else { least }
+            if to == now { return .None }
+            write("drop_down", if wide { "width" } else { "height" }, "$to", "${if wide { d.drop_width } else { d.drop_height }}")
+        }
+        _ => .None
+    }
+}
+
+priv fn bind(i: u64, name: str) -> Act {
+    write("keys", pulse.settings.KEY_NAMES[i], pulse.edit.quote(name), pulse.edit.quote(default_of(.Key(i))))
+}
+
+/// Takes the named entry for a setting.
+priv fn Panel.pick(mut p: Panel, id: Id, name: str) -> Act {
+    match id {
+        .Draft => {
+            if p.draft is .Some(_) {
+                let .Some(d) = std.mem.replace(mut p.draft, .None) else { return .None }
+                let next = d
+                next.effect = name.clone()
+                p.draft = .Some(move next)
+            }
+            .None
+        }
+        .Rule(i) => {
+            if i >= p.rules.len() { return .None }
+            let pattern = p.rules[i].pattern.clone()
+            // Asking for its own name first refuses when the rule has left the file.
+            .Write([
+                change("effects.commands", pattern, .Rename { to: pattern.clone() })
+                change("effects.commands", pattern, .Put { literal: pulse.edit.quote(name) })
+            ])
+        }
+        .Font => write("", "font", pulse.edit.quote(name), pulse.edit.quote(""))
+        .Clear => write("effects", "clear", pulse.edit.quote(name), pulse.edit.quote(default_of(id)))
+        .ClosePane => write("effects", "close_pane", pulse.edit.quote(name), pulse.edit.quote(default_of(id)))
+        .CloseWindow => write("effects", "close_window", pulse.edit.quote(name), pulse.edit.quote(default_of(id)))
+        .OpenWindow => write("effects", "open_window", pulse.edit.quote(name), pulse.edit.quote(default_of(id)))
+        .Key(i) => bind(i, name)
+        _ => .None
+    }
+}
+
+priv fn Panel.show_list(mut p: Panel, set: pulse.settings.Settings, id: Id) {
+    p.open = .Some(id)
+    let all = p.choices(set, id)
+    let now = current(p, set, id)
+    p.focus = .Option(0)
+    for i in 0..all.len() { if all[i] == now { p.focus = .Option(i) } }
+}
+
+priv fn Panel.to_section(mut p: Panel, i: u64) {
+    if i == p.section { return }
+    p.section = i
+    p.scroll = 0.0
+    p.open = .None
+    p.recording = .None
+    p.draft = .None
+    p.hint = ""
+}
+
+priv fn Panel.save(mut p: Panel) -> Act {
+    let .Some(d) = p.draft else { return .None }
+    let pattern = d.text.trim().clone()
+    if pattern.len() == 0 {
+        p.hint = p.say("Write the command first.", "Önce komutu yaz.")
+        return .None
+    }
+    let effect = pulse.edit.quote(d.effect)
+    let out: Vec<pulse.edit.Change> = []
+    if d.was is .Some(was) {
+        out.push(change("effects.commands", was, .Rename { to: pattern.clone() }))
+        out.push(change("effects.commands", pattern, .Put { literal: effect }))
+    } else {
+        out.push(change("effects.commands", pattern, .Add { literal: effect }))
+    }
+    p.saving = true
+    .Write(move out)
+}
+
+/// What became of the last write. A rule that reached the file is no longer being written.
+pub fn Panel.answered(mut p: Panel, written: bool) {
+    let saving = std.mem.replace(mut p.saving, false)
+    if !written { return }
+    p.notice = ""
+    if saving {
+        p.draft = .None
+        p.open = .None
+        p.focus = .Add
+    }
+}
+
+/// A click or Enter on something.
+priv fn Panel.press_on(mut p: Panel, set: pulse.settings.Settings, t: Target) -> Act {
+    match t {
+        .OpenFile | .Fix => .Open
+        .Close => .Close
+        .Section(i) => { p.to_section(i); .None }
+        .Less(id) => step(set, id, false)
+        .More(id) => step(set, id, true)
+        .Value(id) => {
+            if is_on(set, id) is .Some(on) { return switch(set, id, !on) }
+            if id is .Key(i) && !bare(i) {
+                p.open = .None
+                p.recording = .Some(i)
+                return .None
+            }
+            if id == .Size || id == .Fps || id == .Width || id == .Height { return .None }
+            if p.open == .Some(id) { p.open = .None; p.focus = .Value(id) } else { p.show_list(set, id) }
+            .None
+        }
+        .Option(n) => {
+            let .Some(id) = p.open else { return .None }
+            let all = p.choices(set, id)
+            p.open = .None
+            p.focus = .Value(id)
+            if n >= all.len() || all[n] == current(p, set, id) { return .None }
+            p.pick(id, all[n])
+        }
+        .Off(i) => bind(i, "")
+        .Reset(i) => bind(i, default_of(.Key(i)))
+        .Add => {
+            p.open = .None
+            p.draft = .Some(Draft { effect: "launch" })
+            p.focus = .Pattern
+            .None
+        }
+        .Edit(i) => {
+            if i >= p.rules.len() { return .None }
+            let r = p.rules[i]
+            p.open = .None
+            p.draft = .Some(Draft { was: .Some(r.pattern.clone()), text: r.pattern.clone(), at: r.pattern.len(), effect: r.effect.clone() })
+            p.focus = .Pattern
+            .None
+        }
+        .Delete(i) => {
+            if i >= p.rules.len() { return .None }
+            p.draft = .None
+            .Write([change("effects.commands", p.rules[i].pattern, .Remove)])
+        }
+        .Save => p.save()
+        .Cancel => { p.draft = .None; p.open = .None; p.focus = .Add; .None }
+        .Pattern | .None => .None
+    }
+}
+
+/// Where the keyboard goes after a click, so that it carries on from there.
+priv fn focus_of(t: Target) -> Target {
+    match t { .Less(id) | .More(id) => .Value(id), .Fix => .OpenFile, _ => t }
+}
+
+/// The pointer moved. True means the highlight changed.
+pub fn Panel.point(mut p: Panel, s: Sheet, x: f32, y: f32) -> bool {
+    let hot = s.at(p.scroll, x, y)
+    let changed = hot != p.hot
+    p.hot = hot
+    changed
+}
+
+pub fn Panel.press(mut p: Panel, s: Sheet, x: f32, y: f32) {
+    p.pressed = s.at(p.scroll, x, y)
+    p.ring = false
+    // A click elsewhere gives up a recording.
+    if p.recording is .Some(i) && p.pressed != .Value(.Key(i)) { p.recording = .None; p.hint = "" }
+}
+
+/// A button acts on release, and only if the press started on it.
+pub fn Panel.release(mut p: Panel, set: pulse.settings.Settings, s: Sheet, x: f32, y: f32) -> Act {
+    let from = std.mem.replace(mut p.pressed, .None)
+    let t = s.at(p.scroll, x, y)
+    if from == .None || from != t { return .None }
+    if p.recording is .Some(_) { return .None }
+    p.notice = ""
+    p.hint = ""
+    if !(t is .Option(_)) { p.focus = focus_of(t) }
+    // A click outside an open list closes it.
+    if !(t is .Option(_)) && p.open is .Some(id) && t != .Value(id) { p.open = .None }
+    p.press_on(set, t)
+}
+
+/// Text typed into the field, already free of control characters.
+pub fn Panel.typed(mut p: Panel, text: str) -> bool {
+    if p.focus != .Pattern || p.draft is .None { return false }
+    let .Some(d) = std.mem.replace(mut p.draft, .None) else { return false }
+    let next = d
+    let clean = ""
+    for c: u32 in text.chars() { if c >= 32 && c != 127 && !(c >= 128 && c < 160) { std.text.push_scalar(mut clean, c) } }
+    if next.text.len() + clean.len() <= PATTERN_MAX {
+        next.text = "${next.text[0..next.at]}$clean${next.text[next.at..next.text.len()]}"
+        next.at += clean.len()
+    }
+    p.draft = .Some(move next)
+    p.hint = ""
+    true
+}
+
+/// The byte position of the letter before or after `at`.
+priv fn neighbour(text: str, at: u64, forward: bool) -> u64 {
+    let i = at
+    if forward {
+        if i >= text.len() { return i }
+        i += 1
+        while i < text.len() && !text.is_char_boundary(i) { i += 1 }
+    } else {
+        if i == 0 { return 0 }
+        i -= 1
+        while i > 0 && !text.is_char_boundary(i) { i -= 1 }
+    }
+    i
+}
+
+/// A key that edits the field. False leaves it to the panel.
+priv fn Panel.edit_key(mut p: Panel, code: i32) -> bool {
+    let .Some(was) = std.mem.replace(mut p.draft, .None) else { return false }
+    let d = was
+    let mine = true
+    if code == ui.engine.HOST_KEY_LEFT { d.at = neighbour(d.text, d.at, false) }
+    else if code == ui.engine.HOST_KEY_RIGHT { d.at = neighbour(d.text, d.at, true) }
+    else if code == ui.engine.HOST_KEY_HOME { d.at = 0 }
+    else if code == ui.engine.HOST_KEY_END { d.at = d.text.len() }
+    else if code == ui.engine.HOST_KEY_BACKSPACE {
+        let from = neighbour(d.text, d.at, false)
+        d.text = "${d.text[0..from]}${d.text[d.at..d.text.len()]}"
+        d.at = from
+    } else if code == ui.engine.HOST_KEY_DELETE {
+        let to = neighbour(d.text, d.at, true)
+        d.text = "${d.text[0..d.at]}${d.text[to..d.text.len()]}"
+    } else { mine = false }
+    p.draft = .Some(move d)
+    mine
+}
+
+/// The keys a binding being recorded gets.
+priv fn Panel.record(mut p: Panel, i: u64, code: i32, mods: vt.KeyMods) -> Act {
+    if code == ui.engine.HOST_KEY_ESCAPE && !mods.ctrl && !mods.alt && !mods.super_key {
+        p.recording = .None
+        p.hint = ""
+        return .None
+    }
+    let lowered = if code >= 65 && code <= 90 { code + 32 } else { code }
+    let c = pulse.keys.Chord { ctrl: mods.ctrl, alt: mods.alt, shift: mods.shift, meta: mods.super_key, code: lowered }
+    let name = pulse.keys.spelled(c)
+    if name.len() == 0 {
+        p.hint = p.say("Hold Ctrl, Alt or Super with the key. F1 to F12 work alone.", "Tuşla birlikte Ctrl, Alt ya da Super'e bas. F1-F12 tek başına olur.")
+        return .None
+    }
+    p.recording = .None
+    p.hint = ""
+    if pulse.keys.chord(name, false) == pulse.keys.chord(default_of(.Key(i)), false) { return bind(i, default_of(.Key(i))) }
+    bind(i, name)
+}
+
+/// Takes a key. `code` is the key's character without Shift.
+pub fn Panel.key(mut p: Panel, set: pulse.settings.Settings, s: Sheet, code: i32, mods: vt.KeyMods, repeat: bool) -> Act {
+    if p.recording is .Some(i) { return if repeat || code == 0 { .None } else { p.record(i, code, mods) } }
+    // The key that opens the panel closes it.
+    if set.keys.settings == .Some(pulse.keys.Chord { ctrl: mods.ctrl, alt: mods.alt, shift: mods.shift, meta: mods.super_key, code }) {
+        return if repeat { .None } else { .Close }
+    }
+    if mods.ctrl || mods.alt || mods.super_key { return .None }
+    let all = stops(s)
+    let here = index_of(all.view_of(), p.focus) ?? 0
+    let n = all.len()
+    if n == 0 { return if code == ui.engine.HOST_KEY_ESCAPE { .Close } else { .None } }
+    if code == ui.engine.HOST_KEY_ESCAPE {
+        if repeat { return .None }
+        p.notice = ""
+        p.hint = ""
+        if p.open is .Some(id) { p.open = .None; p.focus = .Value(id); return .None }
+        if p.draft is .Some(_) { p.draft = .None; p.focus = .Add; return .None }
+        return .Close
+    }
+    p.ring = true
+    if p.focus == .Pattern && p.draft is .Some(_) {
+        if p.edit_key(code) { return .None }
+        if code == ui.engine.HOST_KEY_ENTER { return if repeat { .None } else { p.save() } }
+        // A space is a letter here, and arrives as a key.
+        if code == ui.engine.HOST_KEY_SPACE { let _ = p.typed(" "); return .None }
+    }
+    if code == ui.engine.HOST_KEY_TAB {
+        let next = all[if mods.shift { (here + n - 1) % n } else { (here + 1) % n }].0
+        if !(next is .Option(_)) { p.open = .None }
+        p.focus = next
+        return .None
+    }
+    let down = code == ui.engine.HOST_KEY_DOWN
+    if down || code == ui.engine.HOST_KEY_UP {
+        // To the first control of the next line, or of the one above.
+        let line = all[here].1
+        let to: Option<u64> = .None
+        if down {
+            for i in here + 1..n { if all[i].1 > line { to = .Some(i); break } }
+        } else {
+            let above: Option<f32> = .None
+            for i in 0..here {
+                if all[i].1 >= line { continue }
+                if above != .Some(all[i].1) { above = .Some(all[i].1); to = .Some(i) }
+            }
+        }
+        if to is .Some(i) {
+            if p.open is .Some(_) && !(all[i].0 is .Option(_)) { return .None }
+            p.focus = all[i].0
+        }
+        return .None
+    }
+    let right = code == ui.engine.HOST_KEY_RIGHT
+    if right || code == ui.engine.HOST_KEY_LEFT {
+        match p.focus {
+            .Section(i) => { p.to_section((i + if right { 1 } else { SECTIONS - 1 }) % SECTIONS); p.focus = .Section(p.section); return .None }
+            .Value(id) => {
+                if is_on(set, id) is .Some(on) { return if on == right { .None } else { switch(set, id, right) } }
+                if id == .Size || id == .Fps || id == .Width || id == .Height { return step(set, id, right) }
+                // A binding has its buttons beside it.
+                if !(id is .Key(i)) || bare(i) {
+                    let choices = p.choices(set, id)
+                    let now = current(p, set, id)
+                    let at = 0u64
+                    for i in 0..choices.len() { if choices[i] == now { at = i } }
+                    let to = if right { std.num.min(at + 1, choices.len() - 1) } else if at > 0 { at - 1 } else { 0 }
+                    return if to == at || p.open is .Some(_) { .None } else { p.pick(id, choices[to]) }
+                }
+            }
+            _ => {}
+        }
+        let to = if right { std.num.min(here + 1, n - 1) } else if here > 0 { here - 1 } else { 0 }
+        if all[to].1 == all[here].1 { p.focus = all[to].0 }
+        return .None
+    }
+    if code == ui.engine.HOST_KEY_PAGE_DOWN { let _ = p.wheel(s, s.body.h); return .None }
+    if code == ui.engine.HOST_KEY_PAGE_UP { let _ = p.wheel(s, -s.body.h); return .None }
+    if code == ui.engine.HOST_KEY_ENTER || code == ui.engine.HOST_KEY_SPACE {
+        if repeat { return .None }
+        p.notice = ""
+        let at = p.focus
+        return p.press_on(set, at)
+    }
+    .None
+}
+
+/// Whether keys of this event's kind are followed by what follows the focus.
+pub fn Panel.follows(code: i32) -> bool { code != ui.engine.HOST_KEY_PAGE_DOWN && code != ui.engine.HOST_KEY_PAGE_UP }

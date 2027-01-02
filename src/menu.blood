@@ -120,7 +120,7 @@ priv fn label(item: Item, turkish: bool) -> str {
 }
 
 priv fn keys_for(item: Item, k: pulse.keys.Keys) -> str {
-    match item { .Copy => "Ctrl+C", .Paste => "Ctrl+V", .Find => "Ctrl+Shift+F", .OpenLink => "Ctrl+Click", .CopyOutput => "", .Open => pulse.keys.label(k.open), .Close => pulse.keys.label(k.close), .Settings => "" }
+    match item { .Copy => "Ctrl+C", .Paste => "Ctrl+V", .Find => "Ctrl+Shift+F", .OpenLink => "Ctrl+Click", .CopyOutput => "", .Open => pulse.keys.label(k.open), .Close => pulse.keys.label(k.close), .Settings => pulse.keys.label(k.settings) }
 }
 
 pub fn draw<Msg>(m: Menu, k: pulse.keys.Keys, mut v: ui.View<Msg>) {

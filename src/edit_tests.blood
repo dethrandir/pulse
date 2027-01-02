@@ -1,0 +1,134 @@
+namespace pulse.edit
+
+priv fn set_of(table: str, key: str, literal: str, fallback: str) -> Change { Change { table: table.clone(), key: key.clone(), op: .Set { literal: literal.clone(), fallback: fallback.clone() } } }
+
+priv fn put_of(table: str, key: str, literal: str) -> Change { Change { table: table.clone(), key: key.clone(), op: .Put { literal: literal.clone() } } }
+
+priv fn done(text: str, move c: Change) -> str {
+    match try apply(text, [move c]) { .Ok(s) => s, .Err(e) => "refused $e" }
+}
+
+priv fn refused(text: str, move c: Change) -> Option<Refusal> {
+    match try apply(text, [move c]) { .Ok(_) => .None, .Err(e) => .Some(e) }
+}
+
+test "only the value changes, with everything around it kept" {
+    let text = "# mine\nfont_size   =  12   # small\nunknown = { a = 1 }\n\n[keys]\nzoom=\"alt+x\"\n"
+    assert done(text, set_of("", "font_size", "16", "14")) == "# mine\nfont_size   =  16   # small\nunknown = { a = 1 }\n\n[keys]\nzoom=\"alt+x\"\n"
+    assert done(text, set_of("keys", "zoom", "\"alt+y\"", "\"alt+z\"")) == "# mine\nfont_size   =  12   # small\nunknown = { a = 1 }\n\n[keys]\nzoom=\"alt+y\"\n"
+    // The same value is no change, however it was written.
+    assert done("font = 'Hack'\n", set_of("", "font", "\"Hack\"", "\"\"")) == "font = 'Hack'\n"
+}
+
+test "a switched-off default line is used in place, and comes back at the default" {
+    let text = "# Border?\n#border = true\n\n[keys]\n  # zoom key\n  #zoom = \"alt+z\"  # z\n"
+    let off = done(text, set_of("", "border", "false", "true"))
+    assert off == "# Border?\nborder = false\n\n[keys]\n  # zoom key\n  #zoom = \"alt+z\"  # z\n"
+    assert done(off, set_of("", "border", "true", "true")) == text
+    let zoom = done(text, set_of("keys", "zoom", "\"alt+u\"", "\"alt+z\""))
+    assert zoom.contains("\n  zoom = \"alt+u\"  # z\n")
+    assert done(zoom, set_of("keys", "zoom", "\"alt+z\"", "\"alt+z\"")) == text
+}
+
+test "a switched-off line with another value is the user's note and stays" {
+    let text = "#font_size = 20\nborder = false\n"
+    assert done(text, set_of("", "font_size", "16", "14")) == "#font_size = 20\nfont_size = 16\nborder = false\n"
+    // Prose is not a setting.
+    assert done("# border = the line around = it\n", set_of("", "border", "false", "true")) == "# border = the line around = it\nborder = false\n"
+    // Nor is a default that stands in another table.
+    assert done("[drop_down]\n#border = true\n", set_of("", "border", "false", "true")) == "border = false\n\n[drop_down]\n#border = true\n"
+}
+
+test "a default that is not written needs nothing" {
+    assert done("# x\n", set_of("", "border", "true", "true")) == "# x\n"
+    assert done("", set_of("keys", "zoom", "\"alt+z\"", "\"alt+z\"")) == ""
+}
+
+test "the template takes every kind of change and reads it back" {
+    let t = "#border = true\n[effects]\n#clear = \"drip\"\n\n[effects.commands]\n#\"git push\" = \"launch\"\n\n[drop_down]\n#width = 90\n"
+    let a = done(t, set_of("effects", "clear", "\"ash\"", "\"drip\""))
+    assert a.contains("[effects]\nclear = \"ash\"\n")
+    let b = done(a, put_of("effects.commands", "git push", "\"burn\""))
+    assert b.contains("#\"git push\" = \"launch\"\n\"git push\" = \"burn\"\n")
+    let c = done(b, set_of("drop_down", "width", "70", "90"))
+    assert c.ends_with("[drop_down]\nwidth = 70\n")
+}
+
+test "carriage returns are kept and new lines get them too" {
+    let text = "a = 1\r\n#border = true\r\n[drop_down]\r\nwidth = 50\r\n"
+    assert done(text, set_of("", "border", "false", "true")) == "a = 1\r\nborder = false\r\n[drop_down]\r\nwidth = 50\r\n"
+    assert done(text, set_of("drop_down", "height", "60", "50")) == "a = 1\r\n#border = true\r\n[drop_down]\r\nwidth = 50\r\nheight = 60\r\n"
+    assert done(text, set_of("keys", "zoom", "\"\"", "\"alt+z\"")).ends_with("width = 50\r\n\r\n[keys]\r\nzoom = \"\"\r\n")
+}
+
+test "a file without a final newline stays without one" {
+    assert done("font_size = 12", set_of("", "font_size", "13", "14")) == "font_size = 13"
+    assert done("font_size = 12", set_of("", "border", "false", "true")) == "font_size = 12\nborder = false"
+    assert done("[drop_down]", set_of("drop_down", "width", "50", "90")) == "[drop_down]\nwidth = 50"
+    assert done("\"a\" = \"x\"\n\"b\" = \"y\"", Change { table: "", key: "b", op: .Remove }) == "\"a\" = \"x\""
+}
+
+test "a missing table is added, and a root setting stays above the tables" {
+    assert done("", set_of("keys", "zoom", "\"alt+y\"", "\"alt+z\"")) == "[keys]\nzoom = \"alt+y\""
+        || done("", set_of("keys", "zoom", "\"alt+y\"", "\"alt+z\"")) == "[keys]\nzoom = \"alt+y\"\n"
+    assert done("font_size = 12\n", put_of("effects.commands", "rm -rf *", "\"burn\"")) == "font_size = 12\n\n[effects.commands]\n\"rm -rf *\" = \"burn\"\n"
+    assert done("# About keys.\n[keys]\nzoom = \"\"\n", set_of("", "border", "false", "true")) == "border = false\n\n# About keys.\n[keys]\nzoom = \"\"\n"
+    assert done("[effects.commands]\n\"a\" = \"ash\"\n", set_of("effects", "clear", "\"tv\"", "\"drip\"")) == "[effects]\nclear = \"tv\"\n\n[effects.commands]\n\"a\" = \"ash\"\n"
+}
+
+test "dotted and quoted keys are found, and new ones are written alike" {
+    let text = "drop_down.width = 50 # half\n\"font_size\" = 12\n"
+    assert done(text, set_of("drop_down", "width", "60", "90")) == "drop_down.width = 60 # half\n\"font_size\" = 12\n"
+    assert done(text, set_of("drop_down", "height", "60", "50")) == "drop_down.width = 50 # half\ndrop_down.height = 60\n\"font_size\" = 12\n"
+    assert done(text, set_of("", "font_size", "13", "14")) == "drop_down.width = 50 # half\n\"font_size\" = 13\n"
+    assert done(text, set_of("drop_down", "width", "90", "90")) == "#drop_down.width = 90 # half\n\"font_size\" = 12\n"
+    assert done("[effects]\ncommands.'git push' = \"ash\"\n", put_of("effects.commands", "ls", "\"tv\"")) == "[effects]\ncommands.'git push' = \"ash\"\ncommands.ls = \"tv\"\n"
+    assert done("[ keys ]\n 'zoom' = 'alt+x'\n", set_of("keys", "zoom", "\"alt+y\"", "\"alt+z\"")) == "[ keys ]\n 'zoom' = \"alt+y\"\n"
+}
+
+test "a hash or a bracket inside a string is not a comment or a heading" {
+    let text = "note = \"\"\"\n[keys]\n#border = true\n\"\"\"\nfont = \"A # B\" # c\n"
+    assert done(text, set_of("", "font", "\"Hack\"", "\"\"")) == "note = \"\"\"\n[keys]\n#border = true\n\"\"\"\nfont = \"Hack\" # c\n"
+    assert done(text, set_of("", "border", "false", "true")) == "note = \"\"\"\n[keys]\n#border = true\n\"\"\"\nfont = \"A # B\" # c\nborder = false\n"
+}
+
+test "inline tables are edited inside and never added to" {
+    let text = "effects = { clear = \"ash\", commands = { x = \"tv\" } }\n"
+    assert done(text, set_of("effects", "clear", "\"drip\"", "\"drip\"")) == "effects = { clear = \"drip\", commands = { x = \"tv\" } }\n"
+    assert refused(text, set_of("effects", "close_pane", "\"ash\"", "\"tv\"")) == .Some(.Inline)
+    assert refused(text, put_of("effects.commands", "y", "\"tv\"")) == .Some(.Inline)
+    assert refused(text, Change { table: "effects.commands", key: "x", op: .Remove }) == .Some(.Inline)
+}
+
+test "what cannot be done safely is refused" {
+    assert refused("font_size = \n", set_of("", "font_size", "12", "14")) == .Some(.Broken(1))
+    assert refused("a = 1\nfont_size = 1\nfont_size = 2\n", set_of("", "font_size", "12", "14")) is .Some(.Broken(_))
+    assert refused("effects = 3\n", set_of("effects", "clear", "\"ash\"", "\"drip\"")) == .Some(.Inline)
+    assert refused("[[effects]]\nclear = \"ash\"\n", set_of("effects", "clear", "\"tv\"", "\"drip\"")) is .Some(_)
+    assert refused("[border]\nx = 1\n", set_of("", "border", "false", "true")) is .Some(_)
+    assert refused("a = 1\n", Change { table: "effects.commands", key: "x", op: .Remove }) == .Some(.Gone)
+}
+
+test "a rule is removed with its line, and what was said after it stays" {
+    let text = "[effects.commands]\n\"git push\" = \"launch\" # yay\n\"ls\" = \"tv\"\nmake = \"ash\"\n"
+    assert done(text, Change { table: "effects.commands", key: "ls", op: .Remove }) == "[effects.commands]\n\"git push\" = \"launch\" # yay\nmake = \"ash\"\n"
+    assert done(text, Change { table: "effects.commands", key: "git push", op: .Remove }) == "[effects.commands]\n# yay\n\"ls\" = \"tv\"\nmake = \"ash\"\n"
+}
+
+test "a rule is renamed where it stands" {
+    let text = "[effects.commands]\n'git push' = \"launch\" # yay\nls = \"tv\"\n"
+    assert done(text, Change { table: "effects.commands", key: "git push", op: .Rename { to: "git pull" } }) == "[effects.commands]\n\"git pull\" = \"launch\" # yay\nls = \"tv\"\n"
+    assert refused(text, Change { table: "effects.commands", key: "git push", op: .Rename { to: "ls" } }) == .Some(.Taken)
+}
+
+test "text with quotes and backslashes survives being written" {
+    let name = "say \"hi\" \\ *"
+    let out = done("[effects.commands]\n", put_of("effects.commands", name, quote("ash")))
+    assert pairs(out, "effects.commands") is .Some(all) && all.len() == 1 && all[0].0 == name && all[0].1 == "ash"
+    assert done(out, Change { table: "effects.commands", key: name.clone(), op: .Remove }) == "[effects.commands]\n"
+}
+
+test "unknown keys and odd values are left as they are" {
+    let text = "x = [1,\n  2, # two\n]\ny = 1979-05-27 07:32:00\nz = '''\nq\n'''\nborder = false\n"
+    assert done(text, set_of("", "border", "true", "true")) == "x = [1,\n  2, # two\n]\ny = 1979-05-27 07:32:00\nz = '''\nq\n'''\n#border = true\n"
+}

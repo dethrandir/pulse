@@ -1,0 +1,224 @@
+/// How the settings panel looks: black with thin lines, and red only where something is chosen.
+namespace pulse.panel
+
+const INK: u32 = 0xCFCFCF
+const DIM: u32 = 0x8A8A8A
+const LINE_GREY: u32 = 0x4A4A4A
+const SHEET: u32 = 0x0A0A0A
+/// The red of a message, light enough to read on black.
+const ALERT: u32 = 0xFF5A68
+
+priv fn solid(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
+
+priv fn red(alpha: f32) -> ui.Color { ui.Color.from_rgb(pulse.theme.BLOOD, alpha) }
+
+priv fn pt(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x, y) }
+
+/// The rectangle that two of them share.
+priv fn shared(a: ui.Rect, b: ui.Rect) -> ui.Rect {
+    let (x, y) = (std.num.max(a.x, b.x), std.num.max(a.y, b.y))
+    ui.Rect.new(x, y, std.num.max(std.num.min(a.x + a.w, b.x + b.w) - x, 0.0), std.num.max(std.num.min(a.y + a.h, b.y + b.h) - y, 0.0))
+}
+
+priv fn font(size: f32, face: u8) -> ui.Font { ui.Font.sized(size, face) }
+
+/// Words in a box of their own, cut at its edges.
+priv fn words<Msg>(mut v: ui.View<Msg>, text: str, size: f32, face: u8, ink: u32, w: f32, h: f32, inset: f32, middle: bool, bar: bool) {
+    let clip = v.style(ui.Style { clip_children: true })
+    let style = v.style(ui.Style { font: font(size, face), color: .Some(solid(ink)), text_trim: .Cap })
+    v.row("words", ui.Box { style: clip, w: .Fixed { pt: w }, h: .Fixed { pt: h }, align: .Center, pad: ui.Insets { left: inset, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        if middle { v.space() }
+        if bar { v.rect("bar", ui.Box { style: v.style(ui.Style { bg: .Some(red(1.0)) }), w: .Fixed { pt: 2.0 }, h: .Fixed { pt: 1.0 } }) }
+        v.text("text", text, style)
+        if middle { v.space() }
+    }
+}
+
+/// A boxed control. The focus outlines it in full red.
+priv fn frame<Msg>(mut v: ui.View<Msg>, w: f32, h: f32, edge: ui.Color, fill: u32, focused: bool) {
+    let style = v.style(ui.Style { bg: .Some(solid(fill)), radius: 6.0, border_w: if focused { 2.0 } else { 1.0 }, border: .Some(if focused { red(1.0) } else { edge }) })
+    v.rect("frame", ui.Box { style, w: .Fixed { pt: w }, h: .Fixed { pt: h } })
+}
+
+@derive(Copy)
+struct Lit { hot: bool, focused: bool }
+
+priv fn lit(p: Panel, c: Piece) -> Lit {
+    Lit { hot: c.target != .None && p.hot == c.target, focused: p.ring && c.stop && p.focus == c.target }
+}
+
+/// One piece, drawn into a box of exactly its size.
+priv fn draw_piece<Msg>(p: Panel, c: Piece, face: u8, cell_w: f32, mut v: ui.View<Msg>) {
+    let Lit { hot, focused } = lit(p, c)
+    let (w, h) = (c.at.w, c.at.h)
+    let white: u32 = 0xFFFFFF
+    let fill: u32 = if hot { 0x2A0509 } else { SHEET }
+    match c.look {
+        .Title => words(mut v, c.text, 14.0, ui.FACE_MEDIUM, white, w, h, 0.0, false, false)
+        .Head => words(mut v, c.text, 13.0, ui.FACE_MEDIUM, white, w, h, 0.0, false, false)
+        .Text => {
+            let on = c.target != .None && (p.hot == c.target || p.focus == c.target && p.ring)
+            words(mut v, c.text, 13.0, ui.FACE_MEDIUM, if on { white } else { INK }, w, h, 0.0, false, false)
+        }
+        .Dim => words(mut v, c.text, 11.5, ui.FACE_MEDIUM, DIM, w, h, 0.0, false, false)
+        .Warn => {
+            // A message of the file may be long, so it wraps.
+            let style = v.style(ui.Style { font: font(11.5, ui.FACE_MEDIUM), color: .Some(solid(ALERT)) })
+            let clip = v.style(ui.Style { clip_children: true })
+            v.col("warn", ui.Box { style: clip, w: .Fixed { pt: w }, h: .Fixed { pt: h }, justify: .Center }) { mut v => v.text_box("text", c.text, .Fixed { pt: w }, .Hug, style) }
+        }
+        .Code => words(mut v, c.text, 12.0, face, INK, w, h, 0.0, false, false)
+        .Button | .Main => {
+            let edge = if c.look == .Main { red(if hot { 1.0 } else { 0.75 }) } else { ui.Color.from_rgb(0x5A5A5A, if hot { 1.0 } else { 0.75 }) }
+            v.stack("button", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h } }) { mut v =>
+                frame(mut v, w, h, edge, fill, focused)
+                words(mut v, c.text, 12.0, ui.FACE_MEDIUM, white, w, h, 0.0, true, false)
+            }
+        }
+        .Step => {
+            let shown = c.stop
+            v.stack("step", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h } }) { mut v =>
+                if shown {
+                    if focused { frame(mut v, w, h, red(1.0), SHEET, true) }
+                } else { frame(mut v, w, h, ui.Color.from_rgb(LINE_GREY, 1.0), fill, false) }
+                words(mut v, c.text, if shown { 12.5 } else { 15.0 }, ui.FACE_MEDIUM, if hot && !shown { white } else { INK }, w, h, 0.0, true, false)
+            }
+        }
+        .Value => {
+            let edge = if c.on { red(1.0) } else { ui.Color.from_rgb(LINE_GREY, 1.0) }
+            // A binding shows no arrow: it is pressed, not unrolled.
+            let listed = !(c.target is .Value(id) && id is .Key(i) && !bare(i))
+            v.stack("value", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h } }) { mut v =>
+                frame(mut v, w, h, edge, fill, focused)
+                words(mut v, c.text, 12.0, ui.FACE_MEDIUM, if c.on || hot { white } else { INK }, if listed { std.num.max(w - 20.0, 0.0) } else { w }, h, 9.0, false, false)
+                if listed {
+                    let ink = ui.canvas.StrokeStyle { width: 1.2, ink: solid(if hot { white } else { DIM }) }
+                    let up = c.on
+                    v.canvas("chevron", ui.Size { w, h }, |mut k, _| {
+                        let (x, y): (f32, f32) = (w - 13.0, h / 2.0)
+                        let d: f32 = if up { -2.0 } else { 2.0 }
+                        k.line(pt(x - 3.5, y - d), pt(x, y + d), ink)
+                        k.line(pt(x, y + d), pt(x + 3.5, y - d), ink)
+                    })
+                }
+            }
+        }
+        .Switch => {
+            let on = c.on
+            v.stack("switch", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h } }) { mut v =>
+                if focused { frame(mut v, w, h, red(1.0), SHEET, true) }
+                let track = v.style(ui.Style {
+                    radius: 8.0, border_w: 1.0, bg: .Some(if on { red(if hot { 1.0 } else { 0.85 }) } else { solid(fill) })
+                    border: .Some(if on { red(1.0) } else { solid(if hot { DIM } else { 0x5A5A5A }) })
+                })
+                let knob = v.style(ui.Style { radius: 5.0, bg: .Some(solid(if on { white } else { DIM })) })
+                v.col("track_at", ui.Box { h: .Fill, pad: ui.Insets { left: 3.0, top: 2.0, right: 0.0, bottom: 0.0 } }) { mut v => v.rect("track", ui.Box { style: track, w: .Fixed { pt: 30.0 }, h: .Fixed { pt: 16.0 } }) }
+                v.col("knob_at", ui.Box { h: .Fill, pad: ui.Insets { left: if on { 20.0 } else { 6.0 }, top: 5.0, right: 0.0, bottom: 0.0 } }) { mut v => v.rect("knob", ui.Box { style: knob, w: .Fixed { pt: 10.0 }, h: .Fixed { pt: 10.0 } }) }
+            }
+        }
+        .Option => {
+            let back = v.style(ui.Style { bg: .Some(red(if hot || focused { 0.22 } else { 0.0 })) })
+            let mark = v.style(ui.Style { bg: .Some(red(if c.on { 1.0 } else { 0.0 })) })
+            v.stack("option", ui.Box { style: back, w: .Fixed { pt: w }, h: .Fixed { pt: h } }) { mut v =>
+                v.rect("mark", ui.Box { style: mark, w: .Fixed { pt: 3.0 }, h: .Fixed { pt: h } })
+                words(mut v, c.text, 12.5, ui.FACE_MEDIUM, if c.on || hot || focused { white } else { INK }, w, h, 12.0, false, false)
+            }
+        }
+        .Tab => {
+            let under = v.style(ui.Style { bg: .Some(red(if c.on { 1.0 } else { 0.0 })) })
+            v.stack("tab", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h } }) { mut v =>
+                if focused { frame(mut v, w, h, red(1.0), SHEET, true) }
+                words(mut v, c.text, 12.5, ui.FACE_MEDIUM, if c.on || hot { white } else { DIM }, w, h, 0.0, true, false)
+                v.col("under_at", ui.Box { h: .Fill, pad: ui.Insets { left: 6.0, top: h - 2.0, right: 0.0, bottom: 0.0 } }) { mut v => v.rect("under", ui.Box { style: under, w: .Fixed { pt: std.num.max(w - 12.0, 0.0) }, h: .Fixed { pt: 2.0 } }) }
+            }
+        }
+        .Field => {
+            let on = p.focus == c.target
+            let (at, text): (u64, str) = match p.draft { .Some(d) => (d.at, d.text.clone()), .None => (0, "") }
+            // The text moves left when the caret would leave the box.
+            let room = std.num.max(w - 18.0, 0.0)
+            let before = letters(text[0..at].clone())
+            let fits = std.num.max((room / std.num.max(cell_w, 1.0)).to_u64(), 1)
+            let skip = if before > fits { before - fits } else { 0 }
+            let shown = ""
+            let n = 0u64
+            for ch: u32 in text.chars() {
+                if n >= skip && n < skip + fits + 1 { std.text.push_scalar(mut shown, ch) }
+                n += 1
+            }
+            v.stack("field", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h } }) { mut v =>
+                frame(mut v, w, h, ui.Color.from_rgb(LINE_GREY, 1.0), 0x000000, on)
+                words(mut v, shown, 12.0, face, white, std.num.max(w - 8.0, 0.0), h, 8.0, false, false)
+                if on {
+                    let caret = v.style(ui.Style { bg: .Some(red(1.0)) })
+                    v.col("caret_at", ui.Box { h: .Fill, pad: ui.Insets { left: 8.0 + (before - skip).to_f32() * cell_w, top: 5.0, right: 0.0, bottom: 0.0 } }) { mut v => v.rect("caret", ui.Box { style: caret, w: .Fixed { pt: 2.0 }, h: .Fixed { pt: std.num.max(h - 10.0, 0.0) } }) }
+                }
+            }
+        }
+        .Cross => {
+            let ink = ui.canvas.StrokeStyle { width: 1.3, ink: solid(if hot || focused { pulse.theme.BLOOD } else { DIM }) }
+            v.stack("cross", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h } }) { mut v =>
+                if focused { frame(mut v, w, h, red(1.0), SHEET, true) }
+                v.canvas("lines", ui.Size { w, h }, |mut k, _| {
+                    let (x, y): (f32, f32) = (w / 2.0, h / 2.0)
+                    k.line(pt(x - 4.5, y - 4.5), pt(x + 4.5, y + 4.5), ink)
+                    k.line(pt(x - 4.5, y + 4.5), pt(x + 4.5, y - 4.5), ink)
+                })
+            }
+        }
+    }
+}
+
+/// A box that fills the window and puts what it holds at a place in it.
+priv fn from(x: f32, y: f32) -> ui.Box { ui.Box { h: .Fill, w: .Fill, pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } } }
+
+/// `face` is the terminal's font, for commands, and `cell_w` the width of its letters at 12 points.
+pub fn draw<Msg>(p: Panel, set: pulse.settings.Settings, w: f32, h: f32, top: f32, face: u8, cell_w: f32, mut v: ui.View<Msg>) {
+    let s = p.sheet(set, w, h, top)
+    let whole = s.card.w >= w && s.card.h >= h - top
+    let shade = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 0.6)), overlay: true })
+    let sheet = v.style(ui.Style {
+        bg: .Some(solid(SHEET)), radius: if whole { 0.0 } else { 8.0 }, border_w: 1.0
+        border: .Some(red(0.55)), overlay: true
+    })
+    let rule = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x242424, 1.0)) })
+    let front = v.style(ui.Style { overlay: true, clip_children: true })
+    v.stack("panel", ui.Box.fill().with_style(front)) { mut v =>
+        v.rect("shade", ui.Box.fill().with_style(shade))
+        v.col_ix(0, from(s.card.x, s.card.y)) { mut v => v.rect("card", ui.Box { style: sheet, w: .Fixed { pt: s.card.w }, h: .Fixed { pt: s.card.h } }) }
+        let n = 1u64
+        // A hairline under the section names.
+        v.col_ix(n, from(s.body.x, s.body.y - 3.0)) { mut v => v.rect("rule", ui.Box { style: rule, w: .Fixed { pt: s.body.w }, h: .Fixed { pt: 1.0 } }) }
+        n += 1
+        for c in s.fixed {
+            v.col_ix(n, from(c.at.x, c.at.y)) { mut v => draw_piece(p, c, face, cell_w, mut v) }
+            n += 1
+        }
+        let scroll = std.num.min(p.scroll, s.most())
+        for l in s.lines {
+            let line = ui.Rect.new(s.body.x, s.body.y + l.y - scroll, s.body.w, l.h)
+            let seen = shared(line, s.body)
+            if seen.h <= 0.5 { continue }
+            // A line cut at the top keeps its lower part.
+            let cut = line.y < s.body.y
+            let clip = v.style(ui.Style { clip_children: true })
+            v.col_ix(n, from(seen.x, seen.y)) { mut v =>
+                v.col("clip", ui.Box { style: clip, w: .Fixed { pt: seen.w }, h: .Fixed { pt: seen.h }, justify: if cut { .End } else { .Start } }) { mut v =>
+                    v.stack("line", ui.Box { w: .Fixed { pt: seen.w }, h: .Fixed { pt: l.h } }) { mut v =>
+                        for i in 0..l.pieces.len() {
+                            let c = l.pieces[i]
+                            v.col_ix(i, from(c.at.x, c.at.y)) { mut v => draw_piece(p, c, face, cell_w, mut v) }
+                        }
+                    }
+                }
+            }
+            n += 1
+        }
+        if s.most() > 0.0 && s.body.h > 12.0 {
+            let long = std.num.max(s.body.h * s.body.h / s.tall, 12.0)
+            let y = s.body.y + (s.body.h - long) * scroll / s.most()
+            let thumb = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x5A5A5A, 1.0)), radius: 1.0 })
+            v.col_ix(n, from(s.body.x + s.body.w + 3.0, y)) { mut v => v.rect("thumb", ui.Box { style: thumb, w: .Fixed { pt: 2.0 }, h: .Fixed { pt: long } }) }
+        }
+    }
+}
