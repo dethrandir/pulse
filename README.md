@@ -72,7 +72,7 @@ On Linux and on a Mac:
 curl -fsSL https://raw.githubusercontent.com/dethrandir/pulse/main/install.sh | sh
 ```
 
-Run it again to upgrade. Until the first release is published, it says that there is no package yet.
+Run it again to upgrade.
 
 ### Linux
 
