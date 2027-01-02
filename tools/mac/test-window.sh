@@ -66,7 +66,7 @@ for shell in zsh bash; do
     grep -Eq 'interrupted:13[0-9]' "$shell_out/startup"
     grep -Fx pasted "$shell_out/startup"
     grep -Fx 'new_pane = "shift+super+u"' "$work/$shell-home/.config/pulse-terminal/pulse.toml"
-    grep -Eq '^ +40 1b 71' "$shell_out/input-bytes"
+    grep -Eq '^[[:space:]]*40[[:space:]]+1b[[:space:]]+71[[:space:]]*$' "$shell_out/input-bytes"
     for picture in close-question input-settings recorded-key quit-question; do
         test -s "$shell_out/$picture.png"
     done
@@ -85,7 +85,7 @@ printf 'option_as_alt = "left"\n' > "$option_home/.config/pulse-terminal/pulse.t
         PULSE_MAC_SCENARIO="$root/tools/mac/option.scenario" "$work/pulse-scenario" > option.log 2>&1
 )
 cp "$option_home/option-bytes" "$option_out/"
-grep -Eq '^ +40 1b 71' "$option_out/option-bytes"
+grep -Eq '^[[:space:]]*40[[:space:]]+1b[[:space:]]+71[[:space:]]*$' "$option_out/option-bytes"
 test -s "$option_out/option.png"
 
 app="$work/PulseNotification.app"
