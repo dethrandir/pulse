@@ -11,7 +11,7 @@ const FLOOD: u64 = 262144
 
 /// `--shot FILE` renders without a window and exits. `--bar` keeps the header bar in view. `--type TEXT` runs a line in the shell first.
 /// `--drop-down` is the drop-down of the session, and with `--hidden` it starts out of sight.
-struct Options { shot: Option<str> = .None, typed: Option<str> = .None, bar: bool = false, drop: bool = false, hidden: bool = false, dir: Option<str> = .None }
+struct Options { shot: Option<str> = .None, typed: Option<str> = .None, bar: bool = false, drop: bool = false, hidden: bool = false, dir: Option<str> = .None, autostart: Option<str> = .None }
 
 const SHOT_NS: u64 = 3000000000
 /// A shot is taken earlier when an effect is running, so the effect is in it.
@@ -28,6 +28,7 @@ priv fn options(args: [str]) -> Options {
         if pulse.host.native_frame() && args[i] == "--directory" && args[i + 1].starts_with("/") { o.dir = .Some(args[i + 1].clone()) }
         if args[i] == "--shot" { o.shot = .Some(args[i + 1].clone()) }
         if args[i] == "--type" { o.typed = .Some(args[i + 1].clone()) }
+        if args[i] == "--autostart" { o.autostart = .Some(args[i + 1].clone()) }
     }
     o
 }
@@ -73,7 +74,7 @@ priv fn face_for(name: str, slot: u8, mut sh: ui.Window) -> Option<u8> needs { u
 }
 
 /// Puts changed settings to work in every pane.
-priv fn apply(text: str, mut app: App, mut sh: ui.Window, now: u64, mut asked: Vec<Asked>) needs { ui.WindowHost, std.sys.Fs } {
+priv fn apply(text: str, mut app: App, mut sh: ui.Window, now: u64, mut asked: Vec<Asked>) needs { ui.WindowHost, std.sys.Fs, pulse.host.RuntimeSys } {
     let turkish = app.menu.turkish
     app.source = text.clone()
     let pulse.settings.Reading { set, faults } = pulse.settings.read(text, app.set, turkish)
@@ -88,6 +89,14 @@ priv fn apply(text: str, mut app: App, mut sh: ui.Window, now: u64, mut asked: V
     }
     let dress = face != app.kit.face || set.size != app.set.size
     let before = std.mem.replace(mut app.set, move set)
+    if pulse.host.native_frame() {
+        if app.drop is .Some(_) {
+            sync_drop_hotkey(mut app, mut sh)
+        } else if app.set.drop_hotkey != before.drop_hotkey {
+            app.hotkey_fault = ""
+            app.hotkey_wait_until = now + 3000000000
+        }
+    }
     open_book(before, mut app)
     app.settle_motion()
     if app.frame.pin(app.bar || app.set.top_bar, now) { app.settle(now, mut asked) }
@@ -123,16 +132,83 @@ priv fn open_book(before: pulse.settings.Settings, mut app: App) needs { std.sys
     app.book.want(names.view_of(), turkish)
 }
 
+priv fn hotkey_keycap(hotkey: Option<pulse.keys.Chord>) -> str needs { pulse.host.RuntimeSys } {
+    if !pulse.host.native_frame() { return "" }
+    let .Some(c) = hotkey else { return "" }
+    let .Some(vk) = pulse.hotkey.vk_of_for(c.code, pulse.host.is_iso_keyboard()) else { return "" }
+    pulse.host.key_label(vk)
+}
+
+priv fn read_hotkey_status(app: App) -> (bool, str) needs { std.sys.Fs } {
+    if !pulse.host.native_frame() { return (true, "") }
+    if app.drop is .Some(_) { return (true, app.hotkey_fault.clone()) }
+    if app.hotkey_status_path.len() == 0 { return (false, "") }
+    let bytes = match try std.sys.Fs.read_regular_bounded(app.hotkey_status_path, 4096) {
+        .Ok(b) => b
+        .Err(_) => return (false, "")
+    }
+    let text = std.text.from_utf8_lossy(bytes.view_of())
+    let spec = match app.set.drop_hotkey { .Some(c) => pulse.keys.spelled(c), .None => "" }
+    if !pulse.hotkey.status_matches(text, spec) { return (false, "") }
+    (true, pulse.hotkey.parse_status_error_for(text, spec) ?? "")
+}
+
+priv fn read_hotkey_error(app: App) -> str needs { std.sys.Fs } {
+    let (_, err) = read_hotkey_status(app)
+    err
+}
+
+priv fn sync_drop_hotkey(mut app: App, mut sh: ui.Window) needs { ui.WindowHost, std.sys.Fs, pulse.host.RuntimeSys } {
+    if app.drop is .None || !pulse.host.native_frame() { return }
+    let iso = pulse.host.is_iso_keyboard()
+    let target_vk: Option<u32> = match app.set.drop_hotkey {
+        .Some(c) => pulse.hotkey.vk_of_for(c.code, iso)
+        .None => .None
+    }
+    if target_vk == app.hotkey_bound_vk && app.set.drop_hotkey == app.hotkey_bound_chord && app.hotkey_fault.len() == 0 {
+        return
+    }
+    let _ = sh.unregister_hotkey(pulse.hotkey.HOTKEY_ID)
+    let turkish = app.menu.turkish
+    let status = match app.set.drop_hotkey {
+        .None => {
+            app.hotkey_bound_vk = .None
+            app.hotkey_bound_chord = .None
+            app.hotkey_fault = ""
+            pulse.hotkey.format_status(true, "", "", turkish)
+        }
+        .Some(c) => {
+            let spelled = pulse.keys.spelled(c)
+            let shown = pulse.hotkey.display_label(.Some(c), hotkey_keycap(.Some(c)))
+            let label = if shown.len() > 0 { shown } else { spelled.clone() }
+            let ok = match target_vk {
+                .Some(vk) => sh.register_hotkey(pulse.hotkey.HOTKEY_ID, vk, pulse.hotkey.to_ui_mods(c))
+                .None => false
+            }
+            app.hotkey_bound_vk = if ok { target_vk } else { .None }
+            app.hotkey_bound_chord = if ok { .Some(c) } else { .None }
+            app.hotkey_fault = if ok { "" } else { pulse.hotkey.fault_message(label, turkish) }
+            pulse.hotkey.format_status(ok, spelled, label, turkish)
+        }
+    }
+    if app.hotkey_status_path.len() > 0 {
+        let _ = try { std.sys.Fs.write_atomic(app.hotkey_status_path, std.bytes.of_str(status))?; true } catch { std.sys.IoError { .. } => false }
+    }
+}
+
 /// Says everything that is wrong with the settings and the effect files.
-priv fn complain(mut app: App, sh: ui.Window, now: u64, mut asked: Vec<Asked>) needs { ui.WindowHost } {
+priv fn complain(mut app: App, sh: ui.Window, now: u64, mut asked: Vec<Asked>) needs { ui.WindowHost, std.sys.Fs, pulse.host.RuntimeSys } {
     let all: Vec<str> = []
     for f in app.said { all.push(f.clone()) }
     for f in app.book.faults() { all.push(f.clone()) }
+    if app.hotkey_fault.len() > 0 { all.push(app.hotkey_fault.clone()) }
     if std.mem.replace(mut app.panel, .None) is .Some(was) {
         let p = was
         p.take(app.source)
         p.faults = []
         for f in all { p.faults.push(f.clone()) }
+        p.drop_hotkey_label = hotkey_keycap(app.set.drop_hotkey)
+        p.drop_hotkey_error = read_hotkey_error(app)
         app.panel = .Some(move p)
     }
     warn(all.view_of(), mut app, sh, now, mut asked)
@@ -302,11 +378,20 @@ priv fn own_effects(dir: str) -> Vec<str> needs { std.sys.Fs } {
 }
 
 /// Opens the settings panel on what the file holds now, and asks for the fonts without waiting.
-priv fn open_panel(mut app: App, file: pulse.settings.File, mut hunting: Vec<std.sys.Thread<Vec<str>>>) needs { std.sys.Fs, std.sys.Process, std.sys.Threads, pulse.host.FontSys, ui.desktop.Host } {
+priv fn open_panel(mut app: App, file: pulse.settings.File, mut hunting: Vec<std.sys.Thread<Vec<str>>>) needs { std.sys.Fs, std.sys.Process, std.sys.Threads, pulse.host.FontSys, pulse.host.RuntimeSys, std.sys.Clock, ui.desktop.Host } {
     let p = pulse.panel.new(app.menu.turkish)
     p.take(file.read_now() ?? app.source)
     for f in app.said { p.faults.push(f.clone()) }
     for f in app.book.faults() { p.faults.push(f.clone()) }
+    p.autostart = pulse.host.autostart(0)
+    p.drop_hotkey_label = hotkey_keycap(app.set.drop_hotkey)
+    let (matched, hk_err) = read_hotkey_status(app)
+    if app.drop is .None && pulse.host.native_frame() && !matched {
+        app.hotkey_wait_until = std.sys.Clock.now() + 3000000000
+    }
+    app.hotkey_fault = if app.drop is .Some(_) { app.hotkey_fault.clone() } else { hk_err.clone() }
+    p.drop_hotkey_error = if app.drop is .Some(_) { app.hotkey_fault.clone() } else { hk_err }
+    if p.drop_hotkey_error.len() > 0 { p.faults.push(p.drop_hotkey_error.clone()) }
     p.own = own_effects(app.book.dir)
     for f in app.fonts { p.fonts.push(f.clone()) }
     if p.fonts.len() > 0 { p.fonts_state = .Found }
@@ -323,7 +408,7 @@ priv fn open_panel(mut app: App, file: pulse.settings.File, mut hunting: Vec<std
 
 /// Writes what the panel asked for into the file as it is now, and puts it to work. Every refusal
 /// leaves the file alone and is said in the panel.
-priv fn save(mut app: App, mut file: pulse.settings.File, mut sh: ui.Window, now: u64, mut asked: Vec<Asked>) needs { ui.WindowHost, std.sys.Fs, std.os.Libc } {
+priv fn save(mut app: App, mut file: pulse.settings.File, mut sh: ui.Window, now: u64, mut asked: Vec<Asked>) needs { ui.WindowHost, std.sys.Fs, std.os.Libc, pulse.host.RuntimeSys } {
     let turkish = app.menu.turkish
     let changes = std.mem.replace(mut app.edits, [])
     let refused = ""
@@ -421,14 +506,21 @@ priv fn run(opts: Options, move door: Vec<pulse.drop.Claim>) -> u8
     let api = if opts.shot is .None { pulse.api.open(sh) } else { pulse.api.none() }
     let ctl = pulse.api.none()
     let held: Vec<std.os.Fd> = []
+    let hotkey_status_path = ""
     for c in move door {
         let pulse.drop.Claim { lock, door: listening, paths } = move c
+        hotkey_status_path = paths.status.clone()
         pulse.api.close(std.mem.replace(mut ctl, pulse.api.adopt(sh, move listening, paths.door)))
         held.push(move lock)
     }
+    if hotkey_status_path.len() == 0 && pulse.host.native_frame() {
+        if pulse.host.drop_session() is .Some((dir, display)) {
+            hotkey_status_path = pulse.drop.paths(dir, display).status
+        }
+    }
     let kit = pulse.pane.Kit { cell: metrics(sh, face, set.size), pt: set.size, face, program, home, start, socket: api.path.clone(), media: ui.terminal.KittyTransferLimits.local_with_tmpdir(std.sys.Env.var("TMPDIR")) }
     let menu = pulse.menu.new(turkish)
-    let app = App { tiles: pulse.tiles.new(), desks: no_desks(), digest: pulse.digest.new(), window: api.window, kit, frame: pulse.frame.new(960.0, 600.0), menu, set }
+    let app = App { tiles: pulse.tiles.new(), desks: no_desks(), digest: pulse.digest.new(), window: api.window, kit, frame: pulse.frame.new(960.0, 600.0), menu, set, hotkey_status_path }
     if opts.dir is .Some(dir) { app.cwd = dir.clone() }
     app.book.dir = "${file.path[0..file.path.len() - "/pulse.toml".len()]}/effects"
     open_book(pulse.settings.Settings {}, mut app)
@@ -443,9 +535,19 @@ priv fn run(opts: Options, move door: Vec<pulse.drop.Claim>) -> u8
         if !opts.hidden { d.show(std.sys.Clock.now()) }
         app.drop = .Some(d)
         app.frame.drop = true
+        if pulse.host.native_frame() {
+            app.frame.native = false
+            app.frame.inset = 0.0
+            sync_drop_hotkey(mut app, mut sh)
+        }
         app.awake = false
         app.frame.awake = false
-    } else if opts.shot is .None { let _ = sh.set_visible(true) }
+    } else if opts.shot is .None {
+        let _ = sh.set_visible(true)
+        if pulse.host.native_frame() && app.set.drop_down && pulse.host.should_start_drop_helper() {
+            pulse.drop.ensure_hidden()
+        }
+    }
     app.bar = opts.bar
     let _ = app.frame.pin(app.bar || app.set.top_bar, 0)
     if opts.shot is .Some(_) { app.frame.own = true }
@@ -461,6 +563,10 @@ priv fn run(opts: Options, move door: Vec<pulse.drop.Claim>) -> u8
     alerts.withdraw(.None)
     if alerts.any() { std.sys.Clock.sleep(std.time.millis(LAST_WORD_MS)) }
     for p in mut app.panes { p.state.release_gpu_media(mut sh) }
+    if app.drop is .Some(_) && pulse.host.native_frame() {
+        let _ = sh.unregister_hotkey(pulse.hotkey.HOTKEY_ID)
+        if app.hotkey_status_path.len() > 0 { std.os.unlink_quiet(app.hotkey_status_path) }
+    }
     pulse.api.close(move api)
     pulse.api.close(move ctl)
     for f in move held { std.os.close_quiet(move f) }
@@ -495,7 +601,7 @@ priv fn mac_input(app: App, mut sh: ui.Window) needs { pulse.host.FrameSys, ui.W
 }
 
 priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mut api: pulse.api.Api, mut ctl: pulse.api.Api, mut shells: Shells, mut alerts: pulse.alert.Alerts, mut app: App, mut guard: Vec<std.sys.Thread<bool>>, mut hunting: Vec<std.sys.Thread<Vec<str>>>, mut sh: ui.Window)
-    needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Process, std.sys.Threads, std.sys.Fs, std.sys.Clock, pulse.host.FrameSys, pulse.host.RaiseSys, ui.terminal.KittyTransferSys, pulse.host.NotifySys, pulse.host.GpuSys, pulse.host.FontSys, ui.desktop.Host, pulse.api.SelfSys } fails { std.sys.IoError }
+    needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Process, std.sys.Threads, std.sys.Fs, std.sys.Clock, pulse.host.FrameSys, pulse.host.RaiseSys, ui.terminal.KittyTransferSys, pulse.host.NotifySys, pulse.host.GpuSys, pulse.host.FontSys, ui.desktop.Host, pulse.api.SelfSys, pulse.host.RuntimeSys } fails { std.sys.IoError }
 {
     let scene = ui.Scene.open<u8>(512, 960.0, 600.0)
     scene.prefer(.Instant)
@@ -586,6 +692,21 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
             }
             if app.book.look(now, app.menu.turkish) { complain(mut app, sh, now, mut asked) }
         }
+        if app.drop is .None && pulse.host.native_frame() && app.hotkey_wait_until != 0 {
+            if now >= app.hotkey_wait_until {
+                app.hotkey_wait_until = 0
+            } else {
+                let (matched, hk_err) = read_hotkey_status(app)
+                if matched {
+                    app.hotkey_wait_until = 0
+                    if hk_err != app.hotkey_fault {
+                        app.hotkey_fault = hk_err
+                        complain(mut app, sh, now, mut asked)
+                        app.dirty = true
+                    }
+                }
+            }
+        }
         if app.digest.age(app.awake, now) { app.settle(now, mut asked) }
         if app.events.len() > 0 {
             api.tell(app.events.view_of())
@@ -608,7 +729,7 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
         // Out of sight nothing is drawn, so nothing that only shows has to move.
         let visible = app.drop is .None || mapped
         if visible && app.frame.own && app.frame.step(now) { app.dirty = true }
-        if app.frame.native {
+        if visible && app.frame.native {
             let before = app.frame.inset
             app.frame.sync(sh.host_handle())
             if before != app.frame.inset { app.dirty = true }
@@ -616,9 +737,9 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
         if visible && app.digest.step(app.frame.w, now) { app.dirty = true }
         if visible && app.menu.step(now) { app.dirty = true }
         // While output pours in, reading goes on until the next frame is due.
-        let mhz = pulse.host.refresh(sh.host_handle())
-        pace.follow(mhz, app.set.max_fps)
-        let hold = if opts.shot is .None { pace.hold(std.sys.Clock.now()) } else { Option<u64>.None }
+        let mhz = if visible { pulse.host.refresh(sh.host_handle()) } else { 0 }
+        if visible { pace.follow(mhz, app.set.max_fps) }
+        let hold = if visible && opts.shot is .None { pace.hold(std.sys.Clock.now()) } else { Option<u64>.None }
         // In a flood, a frame the display cannot take yet would only stop the reading. Its turn
         // wakes the window.
         if hold is .None && flooded && pulse.host.pending(sh.host_handle()) { hold = .Some(1) }
@@ -682,24 +803,29 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
         }
         // With nothing that goes by the clock, only news wakes the window.
         let timed = visible && (app.timed() || sh.has_pending_submit())
-        let idle = if restless || opts.typed is .Some(_) || opts.shot is .Some(_) || timed || shells.leaving.len() > 0 || api.waiting() || ctl.waiting() || (pulse.host.native_frame() && alerts.waiting(now)) { FALLBACK_MS } else { REST_MS }
+        let idle = if restless || opts.typed is .Some(_) || opts.shot is .Some(_) || timed || shells.leaving.len() > 0 || api.waiting() || ctl.waiting() || app.hotkey_wait_until != 0 || (pulse.host.native_frame() && alerts.waiting(now)) { FALLBACK_MS } else { REST_MS }
         let step = pace.step_ms()
         let wait = if flooded { 0 } else if !visible { idle } else if moving { step } else { std.num.min(app.digest.due(step) ?? idle, app.frame.due(now, step) ?? idle) }
         if hold is .Some(ms) { if visible { wait = std.num.min(wait, ms) } }
         if !drawable { wait = std.num.min(wait, 2) }
         if hunting.len() > 0 { wait = std.num.min(wait, 20) }
+        let wake_none = false
         for i in 0..app.panes.len() {
-            if shells.lines[i].wake is .None { wait = std.num.min(wait, 4) }
+            if shells.lines[i].wake is .None { wake_none = true; wait = std.num.min(wait, 4) }
             if visible && app.panes[i].shown && app.panes[i].state.next_tick_deadline_ns(now) is .Some(at) {
                 wait = std.num.min(wait, if at <= now { 0 } else { (at - now) / 1000000 + 1 })
             }
         }
         // The surface comes and goes last, so that what it brings is read before the next frame.
+        let drop_due = false
         if app.drop is .Some(was) {
             let d = was
-            if d.due(now) is .Some(ms) { wait = std.num.min(wait, ms) }
+            if d.due(now) is .Some(ms) { drop_due = true; wait = std.num.min(wait, ms) }
             if mapped && !d.seen() {
                 let _ = sh.set_visible(false)
+                if pulse.host.native_frame() {
+                    let _ = pulse.host.frame_op(sh.host_handle(), pulse.host.FRAME_DROP_HIDE, if d.fled() { 0 } else { 1 })
+                }
                 mapped = false
                 st = Hand {}
                 app.put_away(mut sh)
@@ -707,6 +833,7 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
             } else if d.want && (!mapped || d.again) {
                 // On screen but without the keyboard: only a new surface gets it.
                 if mapped { let _ = sh.set_visible(false) }
+                if pulse.host.native_frame() { sync_drop_hotkey(mut app, mut sh) }
                 let _ = pulse.frame.place(sh.host_handle(), app.set.drop_width, app.set.drop_height)
                 let _ = sh.set_visible(true)
                 mapped = true
@@ -718,12 +845,18 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
             app.drop = .Some(d)
         }
         let into = std.buf.slice_mut<ui.engine.HostEvent>(mut evs, 0, EVENTS)
-        if pulse.host.native_frame() { mac_input(app, mut sh) }
+        if pulse.host.native_frame() && visible { mac_input(app, mut sh) }
         let n = sh.poll(wait, mut into)
+        let ev_pane = 0u64
+        let ev_api = 0u64
+        let ev_tick = 0u64
+        let ev_other = 0u64
         let at = std.sys.Clock.now()
         for i in 0..n {
             let ev = evs.get(i)
-            if ev.kind == pulse.pane.event_kind() || ev.kind == pulse.api.event_kind() { continue }
+            if ev.kind == pulse.pane.event_kind() { ev_pane += 1; continue }
+            if ev.kind == pulse.api.event_kind() { ev_api += 1; continue }
+            if ev.kind == ui.engine.EV_TICK { ev_tick += 1 } else { ev_other += 1 }
             if ev.kind != ui.engine.EV_MOVE { pace.touched() }
             // The compositor took the surface away, as when its screen is unplugged.
             if ev.kind == ui.EV_HIDDEN {
@@ -751,6 +884,15 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
                     if !app.set.notifications { alerts.withdraw(.None) }
                     perform(mut asked, mut app, mut shells, sh, at)
                 }
+                .Autostart(want) => {
+                    let next = pulse.host.autostart(if want { 1 } else { 2 })
+                    if std.mem.replace(mut app.panel, .None) is .Some(was) {
+                        let p = was
+                        p.autostart = next
+                        app.panel = .Some(move p)
+                        app.dirty = true
+                    }
+                }
                 // The user goes on in the editor, so the panel has done its part.
                 .File => {
                     app.panel = .None
@@ -768,6 +910,15 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
                     close_pane(mut app, mut shells, mut sh, id, at, mut asked)
                 }
             }
+        }
+        if pulse.host.native_frame() {
+            let causes = (if restless { 1u64 } else { 0 }) | (if timed { 2u64 } else { 0 }) |
+                (if shells.leaving.len() > 0 { 4u64 } else { 0 }) | (if api.waiting() { 8u64 } else { 0 }) |
+                (if ctl.waiting() { 16u64 } else { 0 }) | (if app.hotkey_wait_until != 0 { 32u64 } else { 0 }) |
+                (if alerts.waiting(now) { 64u64 } else { 0 }) | (if moving { 128u64 } else { 0 }) |
+                (if wake_none { 256u64 } else { 0 }) | (if drop_due { 512u64 } else { 0 }) |
+                (if !visible { 1024u64 } else { 0 }) | (if app.dirty { 2048u64 } else { 0 })
+            pulse.host.idle_record(wait, causes, n, ev_pane, ev_api, ev_tick, ev_other)
         }
         // A new pane takes the size the events have just told.
         if mapped && app.panes.len() == 0 && app.drop is .Some(was) && was.want {
@@ -849,6 +1000,45 @@ priv fn linger(mut app: App, mut scene: ui.Scene<u8>, mut guard: Vec<std.sys.Thr
     }
 }
 
+priv fn run_autostart(action: str) -> u8 needs { std.os.Libc, pulse.host.RuntimeSys } {
+    if !pulse.host.native_frame() {
+        std.os.write_stderr(std.bytes.of_str("pulse: --autostart is only supported on macOS\n"))
+        return 1
+    }
+    if action == "status" {
+        let label = match pulse.host.autostart(0) {
+            .On => "on\n"
+            .Off => "off\n"
+            .NeedsApproval => "needs approval in System Settings\n"
+            .Unavailable => "unavailable (not running from Pulse.app)\n"
+            .ManagedInMain => "unavailable (manage from Pulse.app)\n"
+            .Failed => "error\n"
+        }
+        let _ = try { std.os.print(label)?; true } catch { std.os.Errno { .. } => false }
+        return 0
+    }
+    if action != "on" && action != "off" {
+        std.os.write_stderr(std.bytes.of_str("usage: pulse --autostart on|off|status\n"))
+        return 2
+    }
+    match pulse.host.autostart(if action == "on" { 1 } else { 2 }) {
+        .On | .Off => 0
+        .NeedsApproval => {
+            let _ = try { std.os.print("needs approval in System Settings\n")?; true } catch { std.os.Errno { .. } => false }
+            0
+        }
+        .Unavailable => {
+            std.os.write_stderr(std.bytes.of_str("pulse: login start is unavailable outside Pulse.app\n"))
+            1
+        }
+        .ManagedInMain => {
+            std.os.write_stderr(std.bytes.of_str("pulse: run --autostart from Pulse.app, not PulseDrop.app\n"))
+            1
+        }
+        .Failed => 1
+    }
+}
+
 pub fn main() -> u8 {
     provide { pulse.host.FrameSys, pulse.host.RaiseSys, pulse.api.SelfSys, pulse.host.RuntimeSys, ui.terminal.KittyTransferSys, ui.WindowHost, ui.WaylandHost, pulse.host.NotifySys, pulse.host.GpuSys, pulse.host.FontSys, ui.desktop.DesktopSys, ui.desktop.Host.Live, pty.PtySys, std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.FsSys, std.sys.SystemProcess, std.sys.Threads.Live, std.sys.Clock.Live } {
         std.sys.Process.ignore_sigpipe()
@@ -856,6 +1046,11 @@ pub fn main() -> u8 {
         if pulse.api.command(args) is .Some(code) { return code }
         if args.len() > 0 && args[0] == "toggle" { return pulse.drop.toggle() }
         let opts = options(args)
+        if opts.autostart is .Some(action) { return run_autostart(action) }
+        if args.len() == 0 && pulse.host.is_drop_bundle() {
+            opts.drop = true
+            opts.hidden = true
+        }
         if !opts.drop { return run(opts, []) }
         match move pulse.drop.claim(opts.hidden) {
             .Serve(claim) => run(opts, [move claim])

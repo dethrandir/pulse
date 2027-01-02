@@ -76,6 +76,9 @@ pub fn Drop.flee(mut d: Drop, now: u64) -> bool {
     true
 }
 
+/// True when the last hide happened because focus moved elsewhere, so hiding must not reclaim it.
+pub fn Drop.fled(d: Drop) -> bool { d.fled_at != 0 }
+
 /// Milliseconds until `flee` has something to decide.
 pub fn Drop.due(d: Drop, now: u64) -> Option<u64> {
     if !d.leaving() { return .None }
@@ -119,17 +122,34 @@ pub fn reveal(p: f32) -> f32 {
     1.0 - left * left * left
 }
 
+@derive(Copy, Eq, Show)
+pub struct PanelRect { pub x: i64, pub y: i64, pub w: i64, pub h: i64 }
+
+/// Places the drop-down flush with the top of a screen's usable frame (AppKit bottom-left origin),
+/// centered horizontally with width clamped to 30..=100% and height to 20..=100%.
+pub fn place_rect(vx: i64, vy: i64, vw: i64, vh: i64, width_pct: u64, height_pct: u64) -> PanelRect {
+    let wp = std.num.clamp(width_pct, 30u64, 100u64)
+    let hp = std.num.clamp(height_pct, 20u64, 100u64)
+    let safe_w = std.num.max(vw, 0)
+    let safe_h = std.num.max(vh, 0)
+    let w = std.num.min((safe_w * wp.to_i64() + 50) / 100, safe_w)
+    let h = std.num.min((safe_h * hp.to_i64() + 50) / 100, safe_h)
+    let x = vx + (safe_w - w) / 2
+    let y = vy + safe_h - h
+    PanelRect { x, y, w, h }
+}
+
 // --- One to a session ---------------------------------------------------------------------------
 
 /// The files the drop-down of one session meets its callers in.
-pub struct Paths { pub door: str, pub lock: str, pub error: str, pub log: str }
+pub struct Paths { pub door: str, pub lock: str, pub error: str, pub log: str, pub status: str }
 
 /// A nested display gets a drop-down of its own. The socket is not named `.sock`, which `pulse notify` calls.
 pub fn paths(runtime: str, display: str) -> Paths {
     let seat = ""
     for part in display.split("/") { seat = part.clone() }
     let base = "$runtime/drop-down-$seat"
-    Paths { door: "$base.ctl", lock: "$base.lock", error: "$base.error", log: "$base.log" }
+    Paths { door: "$base.ctl", lock: "$base.lock", error: "$base.error", log: "$base.log", status: "$base.hotkey" }
 }
 
 pub fn turkish() -> bool needs { std.sys.Env } {
@@ -177,7 +197,7 @@ priv fn ask(door: str, call: str, patience_ms: u64) -> bool needs { std.os.Libc 
 priv const PATIENCE_MS: u64 = 10000
 
 /// `pulse toggle`: shows or hides the drop-down, starting it first when none runs.
-pub fn toggle() -> u8 needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+pub fn toggle() -> u8 needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, pulse.host.RuntimeSys } {
     let turkish = turkish()
     let .Some((dir, display)) = pulse.host.drop_session() else { say(pulse.host.drop_unsupported(turkish)); return 1 }
     let at = paths(dir, display)
@@ -200,6 +220,21 @@ pub fn toggle() -> u8 needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Proc
     1
 }
 
+/// Starts the drop-down helper hidden if none is running, without showing it or waiting for it.
+pub fn ensure_hidden() needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, pulse.host.RuntimeSys } {
+    let .Some((dir, display)) = pulse.host.drop_session() else { return }
+    let at = paths(dir, display)
+    match move try std.os.unix_connect(at.door) {
+        .Ok(f) => {
+            std.os.close_quiet(move f)
+            return
+        }
+        .Err(_) => {}
+    }
+    let _ = try { std.sys.Fs.make_dir_all(dir)?; true } catch { std.sys.IoError { .. } => false }
+    let _ = pulse.host.detach(at.log)
+}
+
 /// The right to be the session's drop-down: a lock held for as long as the process lives, and the
 /// socket it listens on.
 pub struct Claim {
@@ -211,7 +246,7 @@ pub struct Claim {
 /// What `pulse --drop-down` is to do: be the drop-down, or end with this code.
 pub enum Start { Serve(Claim), Done(u8) }
 
-pub fn claim(hidden: bool) -> Start needs { std.os.Libc, std.sys.Env, std.sys.Fs } {
+pub fn claim(hidden: bool) -> Start needs { std.os.Libc, std.sys.Env, std.sys.Fs, pulse.host.RuntimeSys } {
     let turkish = turkish()
     let .Some((dir, display)) = pulse.host.drop_session() else { say(pulse.host.drop_unsupported(turkish)); return .Done(1) }
     let at = paths(dir, display)
@@ -383,6 +418,30 @@ test "it slides one way only and slows down at the end" {
 test "each display gets its own drop-down, and notify does not call it" {
     let a = paths("/run/user/1/pulse-terminal", "wayland-0")
     assert a.door == "/run/user/1/pulse-terminal/drop-down-wayland-0.ctl"
+    assert a.status == "/run/user/1/pulse-terminal/drop-down-wayland-0.hotkey"
     assert paths("/run/user/1/pulse-terminal", "/tmp/x/wl").lock == "/run/user/1/pulse-terminal/drop-down-wl.lock"
     assert !a.door.ends_with(".sock")
+}
+
+test "panel placement stays inside visibleFrame flush with the top edge" {
+    // 1440x900 screen with 24pt menu bar and 76pt Dock -> visibleFrame (0, 76, 1440, 800)
+    let r = place_rect(0, 76, 1440, 800, 90, 50)
+    assert r == PanelRect { x: 72, y: 476, w: 1296, h: 400 }
+    assert r.y + r.h == 876 && r.y >= 76
+
+    // External display to the right with a notch (top inset 37pt) and odd width
+    let ext = place_rect(1440, 0, 1512, 945, 70, 40)
+    assert ext == PanelRect { x: 1667, y: 567, w: 1058, h: 378 }
+    assert ext.x >= 1440 && ext.x + ext.w <= 1440 + 1512
+    assert ext.y + ext.h == 945 && ext.y >= 0
+
+    // Out-of-range percentages clamp to [30, 100] and [20, 100]
+    let small = place_rect(10, 20, 1000, 500, 5, 1)
+    assert small == PanelRect { x: 360, y: 420, w: 300, h: 100 }
+    let full = place_rect(10, 20, 1000, 500, 150, 200)
+    assert full == PanelRect { x: 10, y: 20, w: 1000, h: 500 }
+
+    // Degenerate zero-sized display never goes negative
+    let empty = place_rect(0, 0, 0, 0, 90, 50)
+    assert empty == PanelRect { x: 0, y: 0, w: 0, h: 0 }
 }

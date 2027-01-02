@@ -12,6 +12,7 @@ pub const FRAME_PLACE: u64 = 7
 pub const FRAME_NATIVE_BAR: u64 = 8
 pub const FRAME_NATIVE_PRESS: u64 = 9
 pub const FRAME_OPTION_AS_ALT: u64 = 10
+pub const FRAME_DROP_HIDE: u64 = 11
 
 pub fn native_frame() -> bool { std.os.target() is .MacOs }
 
@@ -103,7 +104,10 @@ pub fn default_font() -> str { "MesloLGS NF" }
 pub fn fallback_font() -> str { if std.os.target() is .MacOs { "Menlo" } else { "" } }
 
 pub fn open_window(drop: bool, mode: ui.SurfaceMode) -> ui.Window needs { ui.WindowHost, ui.WaylandHost } {
-    if !(std.os.target() is .MacOs) && drop {
+    if std.os.target() is .MacOs && drop {
+        let hidden: ui.SurfaceMode = .FloatingPanel { start_hidden: true }
+        ui.Window.open(960.0, 400.0, "Pulse drop down", ui.tokens.Theme.Dark, hidden)
+    } else if !(std.os.target() is .MacOs) && drop {
         // Along the top edge until the first show says how large and on which screen.
         let hidden: ui.SurfaceMode = .FloatingPanel { start_hidden: true }
         let along = ui.WaylandOptions { layer: .Some(.Top), top: .Some(0), left: .Some(0), right: .Some(0), keyboard: .OnDemand }
@@ -114,14 +118,14 @@ pub fn open_window(drop: bool, mode: ui.SurfaceMode) -> ui.Window needs { ui.Win
 }
 
 pub fn window_supported(sh: ui.Window, drop: bool) -> bool needs { ui.WindowHost, ui.WaylandHost } {
-    if std.os.target() is .MacOs { sh.is_open() && !drop } else { sh.is_open() && (!drop || sh.uses_layer_shell()) }
+    if std.os.target() is .MacOs { sh.is_open() } else { sh.is_open() && (!drop || sh.uses_layer_shell()) }
 }
 
 /// Why there is no drop-down here.
 pub fn drop_unsupported(turkish: bool) -> str {
     if std.os.target() is .MacOs {
-        if turkish { "pulse: açılır uçbirim macOS üzerinde henüz desteklenmiyor\n" }
-        else { "pulse: the drop-down is not supported on macOS yet\n" }
+        if turkish { "pulse: açılır uçbirim macOS üzerinde açılamadı\n" }
+        else { "pulse: cannot open the drop-down on macOS\n" }
     } else {
         if turkish { "pulse: açılır uçbirim, layer-shell destekleyen bir Wayland oturumu ister (X11 ve GNOME desteklemez)\n" }
         else { "pulse: the drop-down needs a Wayland session with layer-shell (X11 and GNOME have none)\n" }
@@ -129,18 +133,48 @@ pub fn drop_unsupported(turkish: bool) -> str {
 }
 
 /// Where this session's drop-down is found, or nothing without a Wayland session.
-pub fn drop_session() -> Option<(str, str)> needs { std.sys.Env } {
-    if std.os.target() is .MacOs { return .None }
+pub fn drop_session() -> Option<(str, str)> needs { std.sys.Env, RuntimeSys } {
+    if std.os.target() is .MacOs {
+        return match runtime_dir() { .Some(dir) => .Some((dir, "mac")), .None => .None }
+    }
     let display = std.sys.Env.var("WAYLAND_DISPLAY") ?? ""
     let runtime = std.sys.Env.var("XDG_RUNTIME_DIR") ?? ""
     if display.len() == 0 || !runtime.starts_with("/") { return .None }
     .Some(("$runtime/pulse-terminal", display))
 }
 
+/// Finds the enclosing PulseDrop.app bundle path when running from either Pulse.app or PulseDrop.app.
+pub fn drop_bundle_path(exe: str) -> Option<str> {
+    let helper_suffix = "/Contents/MacOS/pulse"
+    let nested = "/Pulse.app/Contents/MacOS/pulse"
+    let drop_app = "/PulseDrop.app/Contents/MacOS/pulse"
+    if exe.ends_with(drop_app) {
+        return .Some(exe[0..exe.len() - "/Contents/MacOS/pulse".len()].clone())
+    }
+    if exe.ends_with(nested) {
+        let app = exe[0..exe.len() - helper_suffix.len()].clone()
+        return .Some("$app/Contents/Library/LoginItems/PulseDrop.app")
+    }
+    .None
+}
+
 /// Starts the drop-down hidden, in a session of its own, so it outlives whoever asked for it.
 pub fn detach(log: str) -> bool needs { std.sys.Fs, std.os.Libc, std.sys.Process } {
-    if std.os.target() is .MacOs { return false }
     let .Some(exe) = self_path() else { return false }
+    if std.os.target() is .MacOs {
+        if drop_bundle_path(exe) is .Some(bundle) {
+            if (try std.sys.Fs.exists(bundle)).ok() ?? false {
+                let cmd = std.sys.command("/bin/sh")
+                let script = "unset PULSE_SOCKET PULSE_PANE; /usr/bin/open -g --stderr \"$$2\" \"$$1\" --args --drop-down --hidden </dev/null >>\"$$2\" 2>&1"
+                for a in ["-c", script, "sh", bundle, log.clone()] { std.sys.arg(mut cmd, a) }
+                return try { std.sys.Process.run_status(cmd)?; true } catch { std.sys.IoError { .. } => false }
+            }
+        }
+        let cmd = std.sys.command("/bin/sh")
+        let script = "unset PULSE_SOCKET PULSE_PANE; cd \"$$HOME\" 2>/dev/null; nohup \"$$1\" --drop-down --hidden </dev/null >/dev/null 2>\"$$2\" &"
+        for a in ["-c", script, "sh", exe.clone(), log.clone()] { std.sys.arg(mut cmd, a) }
+        return try { std.sys.Process.run_status(cmd)?; true } catch { std.sys.IoError { .. } => false }
+    }
     let cmd = std.sys.command("/bin/sh")
     // Nothing of the pane or the launcher it was typed in goes along.
     let script = "unset PULSE_SOCKET PULSE_PANE XDG_ACTIVATION_TOKEN DESKTOP_STARTUP_ID; cd \"$$HOME\" 2>/dev/null; setsid \"$$1\" --drop-down --hidden </dev/null >/dev/null 2>\"$$2\" &"
@@ -235,9 +269,61 @@ pub fn keys_for(mac: bool) -> pulse.keys.Keys {
     }
 }
 
+@derive(Copy, Eq, Show)
+pub enum Autostart { Off, On, NeedsApproval, Unavailable, ManagedInMain, Failed }
+
+pub fn autostart_from_code(code: i32) -> Autostart {
+    match code {
+        0 => .Off
+        1 => .On
+        2 => .NeedsApproval
+        3 => .Unavailable
+        4 => .ManagedInMain
+        _ => .Failed
+    }
+}
+
+pub fn autostart(action: i32) -> Autostart needs { RuntimeSys } {
+    if std.os.target() is .MacOs { autostart_from_code(RuntimeSys.mac_autostart(action)) } else { .Unavailable }
+}
+
+pub fn is_iso_keyboard() -> bool needs { RuntimeSys } {
+    if std.os.target() is .MacOs { RuntimeSys.mac_is_iso_keyboard() != 0 } else { false }
+}
+
+pub fn is_drop_bundle() -> bool needs { RuntimeSys } {
+    if std.os.target() is .MacOs { RuntimeSys.mac_is_drop_bundle() != 0 } else { false }
+}
+
+pub fn should_start_drop_helper() -> bool needs { RuntimeSys } {
+    if std.os.target() is .MacOs { RuntimeSys.mac_should_start_drop_helper() != 0 } else { false }
+}
+
+pub fn idle_record(wait_ms: u64, causes: u64, ev_n: u64, ev_pane: u64, ev_api: u64, ev_tick: u64, ev_other: u64) needs { RuntimeSys } {
+    if std.os.target() is .MacOs {
+        RuntimeSys.mac_idle_record(wait_ms, causes, ev_n, ev_pane, ev_api, ev_tick, ev_other)
+    }
+}
+
+pub fn key_label(vk: u32) -> str needs { RuntimeSys } {
+    if !(std.os.target() is .MacOs) { return "" }
+    let size = 32u64
+    let buf = std.buf.filled<u8>(size, 0)
+    let into = std.buf.slice_mut<u8>(mut buf, 0, size)
+    let len = RuntimeSys.mac_key_label(vk, mut into)
+    if len == 0 || len > size { return "" }
+    (try std.text.from_utf8_slice(std.buf.slice<u8>(buf, 0, len))).ok() ?? ""
+}
+
 extern service RuntimeSys {
     @target(os: "macos") fn mac_turkish() -> i32 = "pulse_mac_turkish"
     @target(os: "macos") fn mac_locale(mut into: [u8]) -> u64 = "pulse_mac_locale"
+    @target(os: "macos") fn mac_key_label(vk: u32, mut into: [u8]) -> u64 = "pulse_mac_key_label"
+    @target(os: "macos") fn mac_is_iso_keyboard() -> i32 = "pulse_mac_is_iso_keyboard"
+    @target(os: "macos") fn mac_is_drop_bundle() -> i32 = "pulse_mac_is_drop_bundle"
+    @target(os: "macos") fn mac_should_start_drop_helper() -> i32 = "pulse_mac_should_start_drop_helper"
+    @target(os: "macos") fn mac_autostart(action: i32) -> i32 = "pulse_mac_autostart"
+    @target(os: "macos") fn mac_idle_record(wait_ms: u64, causes: u64, ev_n: u64, ev_pane: u64, ev_api: u64, ev_tick: u64, ev_other: u64) -> () = "pulse_mac_idle_record"
     fn uid() -> u32 = "geteuid"
     @target(os: "macos") fn private_dir(@ptr path: [u8]) -> i32 = "pulse_mac_private_dir"
 }
@@ -247,8 +333,8 @@ priv fn runtime_candidate(root: str, uid: u32) -> Option<str> {
     let end = root.len()
     while end > 0 && root.byte(end - 1) == 47u8 { end -= 1 }
     let dir = "${root[0..end]}/pulse-$uid"
-    // sun_path is 104 bytes including NUL. Reserve "/4294967295.sock" for a window ID.
-    if dir.len() + 16 < 104 { .Some(dir) } else { .None }
+    // sun_path is 104 bytes including NUL. Reserve "/drop-down-mac.ctl" (18 bytes) + NUL.
+    if dir.len() + 19 <= 104 { .Some(dir) } else { .None }
 }
 
 test "runtime directory candidates leave space for a complete Unix socket path" {
@@ -256,7 +342,14 @@ test "runtime directory candidates leave space for a complete Unix socket path" 
     assert runtime_candidate("relative", 501) is .None
     assert runtime_candidate("/", 501) == .Some("/pulse-501")
     assert runtime_candidate("/tmp///", 501) == .Some("/tmp/pulse-501")
-    let root = "/${"a".repeat(76)}"
+    let root = "/${"a".repeat(74)}"
     assert runtime_candidate(root, 501) == .Some("$root/pulse-501")
-    assert runtime_candidate("${root}é", 501) is .None
+    assert runtime_candidate("${root}a", 501) is .None
+}
+
+test "drop bundle resolution handles Pulse.app, PulseDrop.app, and plain binaries" {
+    assert drop_bundle_path("/Applications/Pulse.app/Contents/MacOS/pulse") == .Some("/Applications/Pulse.app/Contents/Library/LoginItems/PulseDrop.app")
+    assert drop_bundle_path("/Applications/Pulse.app/Contents/Library/LoginItems/PulseDrop.app/Contents/MacOS/pulse") == .Some("/Applications/Pulse.app/Contents/Library/LoginItems/PulseDrop.app")
+    assert drop_bundle_path("/usr/local/bin/pulse") is .None
+    assert drop_bundle_path("/tmp/Pulse.app/Contents/MacOS/other") is .None
 }

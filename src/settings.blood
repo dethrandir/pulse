@@ -42,6 +42,8 @@ pub struct Settings {
     pub drop_down: bool = true
     pub drop_width: u64 = 90
     pub drop_height: u64 = 50
+    /// Global shortcut for the drop-down on macOS (physical key). `.None` disables it.
+    pub drop_hotkey: Option<pulse.keys.Chord> = .Some(pulse.hotkey.default_chord())
 }
 
 /// One line of `[effects.commands]`.
@@ -215,6 +217,17 @@ priv fn drop_down(e: toml.Entry, text: str, old: Settings, turkish: bool, mut r:
                 r.faults.push(if turkish { "$at: enabled yalnız true veya false olabilir" } else { "$at: enabled must be true or false" })
             }
         }
+        return
+    }
+    if e.key == "hotkey" {
+        if e.value is .Str { v } {
+            if pulse.hotkey.parse(v) is .Some(parsed) {
+                r.set.drop_hotkey = parsed
+                return
+            }
+        }
+        r.set.drop_hotkey = old.drop_hotkey
+        r.faults.push(if turkish { "$at: hotkey şöyle yazılır: \"ctrl+`\"" } else { "$at: write hotkey like \"ctrl+`\"" })
         return
     }
     if e.key != "width" && e.key != "height" {
@@ -484,6 +497,12 @@ priv fn template(turkish: bool) -> str {
     let text = if turkish { TEMPLATE_TR } else { TEMPLATE }
     if !pulse.host.native_frame() { return text }
     text = text.replace("#font_size = 14", "#font_size = 14\n#option_as_alt = \"off\"")
+    let hk_comment = if turkish {
+        "#enabled = true\n# Genel açılır uçbirim kısayolu. Varsayılan: Esc'in hemen altındaki tuş.\n# Kapatmak için \"\" yaz.\n#hotkey = \"ctrl+`\""
+    } else {
+        "#enabled = true\n# Global drop-down shortcut. Default: the key just below Esc.\n# Write \"\" to turn it off.\n#hotkey = \"ctrl+`\""
+    }
+    text = text.replace("#enabled = true", hk_comment)
     let linux = pulse.host.keys_for(false)
     let mac = pulse.host.keys_for(true)
     for i in 0..KEY_NAMES.len() {
@@ -742,6 +761,17 @@ test "every setting is read" {
     assert !r.set.notifications && r.set.calm && r.set.font == "Hack" && r.set.size == 12.5
     assert r.set.keys.zoom is .None
     assert pulse.keys.label_for(r.set.keys.open, false) == "Ctrl+Shift+T"
+}
+
+test "hotkey setting parses valid chords, empty string, and reports invalid values" {
+    let ok = read("[drop_down]\nhotkey = \"cmd+shift+u\"\n", Settings {}, false)
+    assert ok.faults.len() == 0 && ok.set.drop_hotkey == .Some(pulse.keys.Chord { meta: true, shift: true, code: 117 })
+    let off = read("[drop_down]\nhotkey = \"\"\n", ok.set, false)
+    assert off.faults.len() == 0 && off.set.drop_hotkey is .None
+    let bad = read("[drop_down]\nhotkey = \"q\"\n", ok.set, false)
+    assert bad.faults.len() == 1 && bad.faults[0].contains("hotkey") && bad.set.drop_hotkey == ok.set.drop_hotkey
+    let def = read("", Settings {}, false)
+    assert def.set.drop_hotkey == .Some(pulse.hotkey.default_chord())
 }
 
 test "a wrong value names its line and keeps the old one, the rest counts" {

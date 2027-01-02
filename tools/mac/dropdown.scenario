@@ -1,0 +1,83 @@
+# Exercise the macOS drop-down panel, placement, pinning, focus loss, and hotkey lifecycle.
+wait 500
+drop-key-label 50
+drop-info shown-default
+drop-status initial
+drop-shot drop-default.png
+
+# Verify the shell survives hide and show via the lowest reachable hotkey event path.
+text export PULSE_DROP_ALIVE=kept
+event 7 0 13 0
+wait 300
+hotkey-event 1
+wait 450
+drop-info hidden-after-hotkey
+hotkey-event 1
+wait 550
+drop-info shown-after-hotkey
+text printf "%s\n" "$PULSE_DROP_ALIVE" > "$HOME/drop-survived"
+event 7 0 13 0
+wait 300
+
+# Pin with Cmd+Shift+P, verify focus leaving does NOT hide it.
+event 7 3 112 0
+wait 200
+drop-shot drop-pinned.png
+event 12 0 0 0
+wait 400
+drop-info pinned-after-blur
+event 13 0 0 0
+wait 200
+
+# Unpin with Cmd+Shift+P, verify focus leaving hides it.
+event 7 3 112 0
+wait 200
+drop-shot drop-unpinned.png
+event 12 0 0 0
+wait 800
+drop-info unpinned-after-blur
+
+# Change size live to 60x35 and verify next show places it at the new size inside visibleFrame.
+drop-config 60 35 ctrl+`
+wait 1000
+hotkey-event 1
+wait 550
+drop-info shown-60x35
+drop-shot drop-60x35.png
+
+# Restore 90x50 for a roomy Settings screenshot, then switch to the Drop-down tab (Shift+Tab then Left).
+drop-config 90 50 ctrl+`
+wait 1000
+hotkey-event 1
+wait 550
+hotkey-event 1
+wait 550
+event 7 1 44 0
+wait 400
+event 7 2 9 0
+event 7 0 63234 0
+wait 400
+drop-shot drop-settings.png
+event 7 0 27 0
+wait 200
+
+# Deliberately occupy Cmd+Shift+Y (kVK_ANSI_Y = 16, mods = cmd|shift = 3), then switch hotkey to it live.
+hotkey-conflict-lock 16 3
+drop-config 90 50 cmd+shift+y
+wait 1000
+drop-status conflict
+event 7 1 44 0
+wait 400
+event 7 2 9 0
+event 7 0 63234 0
+wait 400
+drop-shot drop-hotkey-conflict.png
+event 7 0 27 0
+wait 200
+
+# Release conflict lock and switch live to a free key (Cmd+Shift+U).
+hotkey-conflict-unlock
+drop-config 60 35 cmd+shift+u
+wait 1000
+drop-status live-change
+quit

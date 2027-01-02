@@ -45,6 +45,7 @@ priv fn said(move act: Act) -> str {
         .None => "none"
         .Open => "open"
         .Close => "close"
+        .Autostart(on) => "autostart:$on"
         .Write(all) => {
             let out = ""
             for c in all {

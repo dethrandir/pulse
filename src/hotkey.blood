@@ -1,0 +1,212 @@
+/// Global drop-down hotkey parsing, physical macOS virtual key mapping, and display formatting.
+/// Carbon binds physical key codes (kVK_*), not characters. On ISO keyboards macOS swaps
+/// kVK_ANSI_Grave (50) and kVK_ISO_Section (10), so `swap_iso` keeps "`" on the top-left key
+/// below Esc and "§" between Left Shift and Z on both ANSI and ISO keyboards.
+namespace pulse.hotkey
+
+pub const DEFAULT: str = "ctrl+`"
+pub const HOTKEY_ID: u32 = 1u32
+/// kVK_ANSI_Grave: top-left key below Esc on ANSI; key between Left Shift and Z on ISO.
+pub const VK_GRAVE: u32 = 50u32
+/// kVK_ISO_Section: key between Left Shift and Z on ANSI; top-left key below Esc on ISO.
+pub const VK_SECTION: u32 = 10u32
+
+/// macOS swaps virtual key codes 10 and 50 on ISO keyboards (KBGetLayoutType == kKeyboardISO).
+pub fn swap_iso(vk: u32, iso: bool) -> u32 {
+    if !iso { return vk }
+    if vk == VK_GRAVE { VK_SECTION } else if vk == VK_SECTION { VK_GRAVE } else { vk }
+}
+
+const VK_MAP: [(i32, u32); 61] = [
+    (97, 0), (98, 11), (99, 8), (100, 2), (101, 14), (102, 3), (103, 5), (104, 4), (105, 34),
+    (106, 38), (107, 40), (108, 37), (109, 46), (110, 45), (111, 31), (112, 35), (113, 12),
+    (114, 15), (115, 1), (116, 17), (117, 32), (118, 9), (119, 13), (120, 7), (121, 16), (122, 6),
+    (48, 29), (49, 18), (50, 19), (51, 20), (52, 21), (53, 23), (54, 22), (55, 26), (56, 28), (57, 25),
+    (61, 24), (43, 24), (45, 27), (93, 30), (91, 33), (39, 39), (59, 41), (92, 42), (44, 43), (47, 44),
+    (46, 47), (96, 50), (167, 10),
+    (13, 36), (9, 48), (32, 49), (127, 51), (27, 53),
+    (63272, 117), (63273, 115), (63275, 119), (63276, 116), (63277, 121),
+    (63232, 126), (63233, 125),
+]
+
+const VK_ARROWS_AND_F: [(i32, u32); 14] = [
+    (63234, 123), (63235, 124),
+    (63236, 122), (63237, 120), (63238, 99), (63239, 118), (63240, 96), (63241, 97),
+    (63242, 98), (63243, 100), (63244, 101), (63245, 109), (63246, 103), (63247, 111),
+]
+
+pub fn default_chord() -> pulse.keys.Chord { pulse.keys.Chord { ctrl: true, code: 96 } }
+
+/// Parses `[drop_down] hotkey`. Returns `.Some(.None)` for an empty string (disabled),
+/// `.Some(.Some(c))` when valid and mappable to a physical key, or `.None` when invalid.
+pub fn parse(text: str) -> Option<Option<pulse.keys.Chord>> {
+    let trimmed = text.trim()
+    if trimmed.len() == 0 { return .Some(.None) }
+    let norm = trimmed.lower().replace("+grave", "+`").replace("+backtick", "+`").replace("+section", "+§")
+    let .Some(c) = pulse.keys.chord(norm, false) else { return .None }
+    if vk_of(c.code) is .None { return .None }
+    .Some(.Some(c))
+}
+
+/// Maps a canonical `pulse.keys.Chord.code` to a macOS Carbon virtual key code (`kVK_*`).
+pub fn vk_of(code: i32) -> Option<u32> {
+    let c = if code >= 65 && code <= 90 { code + 32 } else { code }
+    for (ch, vk) in VK_MAP { if ch == c { return .Some(vk) } }
+    for (ch, vk) in VK_ARROWS_AND_F { if ch == c { return .Some(vk) } }
+    .None
+}
+
+/// Maps a canonical `pulse.keys.Chord.code` to a macOS Carbon virtual key code (`kVK_*`),
+/// accounting for macOS swapping 10 and 50 on ISO keyboards.
+pub fn vk_of_for(code: i32, iso: bool) -> Option<u32> {
+    match vk_of(code) { .Some(vk) => .Some(swap_iso(vk, iso)), .None => .None }
+}
+
+/// Maps a macOS hardware virtual key code (`kVK_*`) back to the canonical `pulse.keys.Chord.code`.
+pub fn code_of_vk(vk: u32) -> Option<i32> {
+    // Prefer '=' (61) over '+' (43) for kVK_ANSI_Equal (24) so the recorded chord reads back canonically.
+    if vk == 24 { return .Some(61) }
+    for (ch, k) in VK_MAP { if k == vk { return .Some(ch) } }
+    for (ch, k) in VK_ARROWS_AND_F { if k == vk { return .Some(ch) } }
+    .None
+}
+
+/// Maps a macOS hardware virtual key code (`kVK_*`) back to the canonical code, undoing the ISO swap.
+pub fn code_of_vk_for(vk: u32, iso: bool) -> Option<i32> {
+    code_of_vk(swap_iso(vk, iso))
+}
+
+pub fn to_ui_mods(c: pulse.keys.Chord) -> ui.Mods {
+    ui.Mods { cmd: c.meta, shift: c.shift, opt: c.alt, ctrl: c.ctrl }
+}
+
+/// Formats a hotkey chord for display, substituting the active keyboard layout's unshifted keycap
+/// when known so users on non-US layouts (e.g. Turkish-Q/F) see the actual key they press.
+pub fn display_label(c: Option<pulse.keys.Chord>, keycap: str) -> str {
+    let .Some(k) = c else { return "" }
+    let mods = ""
+    for (on, name) in [(k.ctrl, "⌃"), (k.alt, "⌥"), (k.shift, "⇧"), (k.meta, "⌘")] {
+        if on { mods = "$mods$name" }
+    }
+    let clean = keycap.trim()
+    if clean.len() > 0 && k.code > 32 && k.code < 0xF700 {
+        return "$mods${clean.upper()}"
+    }
+    pulse.keys.label_for(c, true)
+}
+
+/// Explains the physical location for keys whose printed character changes across layouts.
+pub fn position_hint(c: Option<pulse.keys.Chord>, keycap: str, turkish: bool) -> str {
+    let .Some(k) = c else { return "" }
+    let vk = vk_of(k.code) ?? 999
+    if vk == VK_GRAVE {
+        let cap = keycap.trim()
+        if cap.len() > 0 && cap != "`" {
+            return if turkish { "Esc'in hemen altındaki tuş ($cap)." } else { "The key just below Esc ($cap)." }
+        }
+        return if turkish { "Esc'in hemen altındaki tuş." } else { "The key just below Esc." }
+    }
+    if vk == VK_SECTION {
+        return if turkish { "Sol Shift ile Z arasındaki tuş." } else { "The key between left Shift and Z." }
+    }
+    ""
+}
+
+pub fn fault_message(spelled: str, turkish: bool) -> str {
+    if turkish { "Açılır uçbirim kısayolu ($spelled) kaydedilemedi: başka bir uygulama kullanıyor veya sistem reddetti." }
+    else { "Could not register the drop-down hotkey ($spelled): another app is using it or macOS refused it." }
+}
+
+pub fn format_status(ok: bool, spec: str, shown: str, turkish: bool) -> str {
+    if spec.len() == 0 { return "off\n" }
+    if ok { "ok $spec\n" } else { "error $spec\t${fault_message(if shown.len() > 0 { shown } else { spec }, turkish)}\n" }
+}
+
+pub fn status_matches(text: str, current_spec: str) -> bool {
+    let line = text.trim()
+    if current_spec.len() == 0 { return line == "off" }
+    line == "ok $current_spec" || line.starts_with("error $current_spec\t")
+}
+
+pub fn parse_status_error_for(text: str, current_spec: str) -> Option<str> {
+    if current_spec.len() == 0 { return .None }
+    let line = text.trim()
+    let prefix = "error $current_spec\t"
+    if line.starts_with(prefix) { .Some(line[prefix.len()..line.len()].clone()) } else { .None }
+}
+
+test "default hotkey parses to physical grave key below Esc" {
+    let c = default_chord()
+    assert parse(DEFAULT) == .Some(.Some(c))
+    assert pulse.keys.spelled(c) == DEFAULT
+    assert vk_of(c.code) == .Some(VK_GRAVE)
+    assert code_of_vk(VK_GRAVE) == .Some(c.code)
+    assert parse("") == .Some(.None)
+    assert parse("ctrl+grave") == .Some(.Some(c))
+    assert parse("ctrl+backtick") == .Some(.Some(c))
+}
+
+test "ANSI and ISO physical keys map cleanly both ways" {
+    assert swap_iso(VK_GRAVE, false) == VK_GRAVE
+    assert swap_iso(VK_SECTION, false) == VK_SECTION
+    assert swap_iso(VK_GRAVE, true) == VK_SECTION
+    assert swap_iso(VK_SECTION, true) == VK_GRAVE
+    assert swap_iso(0, true) == 0
+
+    assert vk_of_for(96, false) == .Some(VK_GRAVE)
+    assert vk_of_for(96, true) == .Some(VK_SECTION)
+    assert vk_of_for(167, false) == .Some(VK_SECTION)
+    assert vk_of_for(167, true) == .Some(VK_GRAVE)
+    assert code_of_vk_for(VK_GRAVE, false) == .Some(96)
+    assert code_of_vk_for(VK_SECTION, true) == .Some(96)
+    assert code_of_vk_for(VK_SECTION, false) == .Some(167)
+    assert code_of_vk_for(VK_GRAVE, true) == .Some(167)
+
+    assert vk_of(167) == .Some(VK_SECTION)
+    assert code_of_vk(VK_SECTION) == .Some(167)
+    assert parse("ctrl+section") == .Some(.Some(pulse.keys.Chord { ctrl: true, code: 167 }))
+    assert vk_of(97) == .Some(0) && code_of_vk(0) == .Some(97)
+    assert vk_of(65) == .Some(0)
+    assert vk_of(49) == .Some(18) && code_of_vk(18) == .Some(49)
+    assert vk_of(61) == .Some(24) && code_of_vk(24) == .Some(61)
+    assert vk_of(43) == .Some(24)
+    assert vk_of(63236) == .Some(122) && code_of_vk(122) == .Some(63236)
+    assert vk_of(63247) == .Some(111) && code_of_vk(111) == .Some(63247)
+    assert parse("cmd+shift+u") == .Some(.Some(pulse.keys.Chord { meta: true, shift: true, code: 117 }))
+    assert parse("f12") == .Some(.Some(pulse.keys.Chord { code: 63247 }))
+    assert parse("a") is .None
+    assert parse("ctrl+ç") is .None
+    assert parse("ctrl+alt") is .None
+}
+
+test "display label and hint follow the active keyboard layout" {
+    let c: Option<pulse.keys.Chord> = .Some(default_chord())
+    assert display_label(c, "`") == "⌃`"
+    assert display_label(c, "<") == "⌃<"
+    assert display_label(.Some(pulse.keys.Chord { ctrl: true, code: 63247 }), "") == "⌃F12"
+    assert display_label(.None, "<") == ""
+    assert position_hint(c, "<", false) == "The key just below Esc (<)."
+    assert position_hint(c, "<", true) == "Esc'in hemen altındaki tuş (<)."
+    assert position_hint(c, "`", false) == "The key just below Esc."
+    assert position_hint(c, "`", true) == "Esc'in hemen altındaki tuş."
+    assert position_hint(.Some(pulse.keys.Chord { ctrl: true, code: 167 }), "\"", false) == "The key between left Shift and Z."
+    assert position_hint(.Some(pulse.keys.Chord { ctrl: true, code: 167 }), "\"", true) == "Sol Shift ile Z arasındaki tuş."
+    assert position_hint(.Some(pulse.keys.Chord { ctrl: true, code: 117 }), "u", false) == ""
+}
+
+test "hotkey status file encodes ok, off, and errors keyed by shortcut" {
+    assert format_status(true, "ctrl+`", "⌃`", false) == "ok ctrl+`\n"
+    assert format_status(true, "", "", false) == "off\n"
+    assert status_matches("ok ctrl+`\n", "ctrl+`")
+    assert !status_matches("ok ctrl+`\n", "shift+super+u")
+    assert status_matches("off\n", "")
+    assert !status_matches("off\n", "ctrl+`")
+    let bad = format_status(false, "shift+super+y", "⇧⌘Y", false)
+    assert bad.starts_with("error shift+super+y\t")
+    assert status_matches(bad, "shift+super+y")
+    assert !status_matches(bad, "ctrl+`")
+    assert parse_status_error_for(bad, "shift+super+y") == .Some(fault_message("⇧⌘Y", false))
+    assert parse_status_error_for(bad, "ctrl+`") is .None
+    assert parse_status_error_for("ok ctrl+`\n", "ctrl+`") is .None
+    assert parse_status_error_for("off\n", "") is .None
+}

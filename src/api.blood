@@ -188,6 +188,7 @@ pulse status STATE [TEXT]  report working, waiting, done, failed or clear
 pulse watch                print events from every window as lines of JSON
 pulse toggle               show or hide the drop-down
 pulse --drop-down          start the drop-down; with --hidden it waits out of sight
+pulse --autostart ACTION   on macOS, manage login start: on, off, or status
 "##
 
 /// Runs a subcommand, or `.None` when the arguments ask for a window.

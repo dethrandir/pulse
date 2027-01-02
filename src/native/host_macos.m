@@ -15,7 +15,9 @@ int32_t pulse_mac_private_dir(const char *path) {
 }
 
 #import <AppKit/AppKit.h>
+#import <Carbon/Carbon.h>
 #import <CoreText/CoreText.h>
+#import <ServiceManagement/ServiceManagement.h>
 #include <fcntl.h>
 #include <math.h>
 #include <locale.h>
@@ -64,6 +66,69 @@ uint64_t pulse_mac_locale(char *out, uint64_t capacity) {
         return length;
     }
 }
+
+#include <sys/resource.h>
+
+#ifdef PULSE_MAC_SCENARIO
+static uint64_t idle_passes = 0;
+static uint64_t idle_causes_or = 0;
+static uint64_t idle_cause_hits[16];
+static uint64_t idle_min_wait = UINT64_MAX;
+static uint64_t idle_max_wait = 0;
+static uint64_t idle_last_wait = 0;
+static uint64_t idle_ev_n = 0;
+static uint64_t idle_ev_pane = 0;
+static uint64_t idle_ev_api = 0;
+static uint64_t idle_ev_tick = 0;
+static uint64_t idle_ev_other = 0;
+static uint64_t idle_cpu_start_us = 0;
+
+static uint64_t process_cpu_us(void) {
+    struct rusage ru;
+    if (getrusage(RUSAGE_SELF, &ru) != 0) return 0;
+    uint64_t user = (uint64_t)ru.ru_utime.tv_sec * 1000000ULL + (uint64_t)ru.ru_utime.tv_usec;
+    uint64_t sys = (uint64_t)ru.ru_stime.tv_sec * 1000000ULL + (uint64_t)ru.ru_stime.tv_usec;
+    return user + sys;
+}
+
+static void idle_reset(void) {
+    idle_passes = 0;
+    idle_causes_or = 0;
+    memset(idle_cause_hits, 0, sizeof(idle_cause_hits));
+    idle_min_wait = UINT64_MAX;
+    idle_max_wait = 0;
+    idle_last_wait = 0;
+    idle_ev_n = 0;
+    idle_ev_pane = 0;
+    idle_ev_api = 0;
+    idle_ev_tick = 0;
+    idle_ev_other = 0;
+    idle_cpu_start_us = process_cpu_us();
+}
+
+void pulse_mac_idle_record(uint64_t wait_ms, uint64_t causes, uint64_t ev_n,
+                           uint64_t ev_pane, uint64_t ev_api, uint64_t ev_tick, uint64_t ev_other) {
+    idle_passes++;
+    idle_causes_or |= causes;
+    for (int i = 0; i < 16; i++) {
+        if ((causes & (1ULL << i)) != 0) idle_cause_hits[i]++;
+    }
+    if (wait_ms < idle_min_wait) idle_min_wait = wait_ms;
+    if (wait_ms > idle_max_wait) idle_max_wait = wait_ms;
+    idle_last_wait = wait_ms;
+    idle_ev_n += ev_n;
+    idle_ev_pane += ev_pane;
+    idle_ev_api += ev_api;
+    idle_ev_tick += ev_tick;
+    idle_ev_other += ev_other;
+}
+#else
+void pulse_mac_idle_record(uint64_t wait_ms, uint64_t causes, uint64_t ev_n,
+                           uint64_t ev_pane, uint64_t ev_api, uint64_t ev_tick, uint64_t ev_other) {
+    (void)wait_ms; (void)causes; (void)ev_n;
+    (void)ev_pane; (void)ev_api; (void)ev_tick; (void)ev_other;
+}
+#endif
 
 static void titlebar_double_click(NSWindow *window, NSString *action) {
     if ([action isEqualToString:@"Minimize"]) {
@@ -136,6 +201,158 @@ uint64_t pulse_mac_fonts(uint8_t *buffer, uint64_t capacity) {
 static NSMutableDictionary<NSString *, PulseVnodeWatch *> *watched_paths;
 static int watch_write_fd = -1;
 static NSEvent *bar_down;
+static __weak NSWindow *drop_panel_window;
+static uint64_t drop_panel_host = 0;
+static uint64_t drop_width_pct = 90;
+static uint64_t drop_height_pct = 50;
+static bool drop_placed = false;
+static NSRunningApplication *drop_prev_app;
+
+static NSScreen *screen_at_pointer(void) {
+    NSPoint mouse = NSEvent.mouseLocation;
+    for (NSScreen *screen in NSScreen.screens) {
+        if (NSPointInRect(mouse, screen.frame)) {
+            return screen;
+        }
+    }
+    return NSScreen.mainScreen ?: NSScreen.screens.firstObject;
+}
+
+static NSRect pulse_mac_panel_rect(NSRect visible, uint64_t width_pct, uint64_t height_pct) {
+    if (width_pct < 30uLL) width_pct = 30uLL;
+    if (width_pct > 100uLL) width_pct = 100uLL;
+    if (height_pct < 20uLL) height_pct = 20uLL;
+    if (height_pct > 100uLL) height_pct = 100uLL;
+    CGFloat safe_w = floor(MAX(visible.size.width, 0.0));
+    CGFloat safe_h = floor(MAX(visible.size.height, 0.0));
+    CGFloat w = MIN(floor((safe_w * (CGFloat)width_pct + 50.0) / 100.0), safe_w);
+    CGFloat h = MIN(floor((safe_h * (CGFloat)height_pct + 50.0) / 100.0), safe_h);
+    CGFloat x = floor(visible.origin.x) + floor((safe_w - w) / 2.0);
+    CGFloat y = floor(visible.origin.y) + safe_h - h;
+    return NSMakeRect(x, y, w, h);
+}
+
+static bool pulse_mac_place_panel_on_screen(NSWindow *window, NSScreen *screen, uint64_t width_pct, uint64_t height_pct) {
+    if (!window || !screen) {
+        return false;
+    }
+    NSRect rect = pulse_mac_panel_rect(screen.visibleFrame, width_pct, height_pct);
+    [window setFrame:rect display:NO];
+    return true;
+}
+
+int32_t pulse_mac_is_iso_keyboard(void) {
+    return KBGetLayoutType(LMGetKbdType()) == kKeyboardISO ? 1 : 0;
+}
+
+static bool pulse_mac_helper_exists(void) {
+    NSBundle *bundle = NSBundle.mainBundle;
+    if (![bundle.bundleURL.pathExtension isEqualToString:@"app"]) {
+        return false;
+    }
+    NSURL *helper = [bundle.bundleURL URLByAppendingPathComponent:@"Contents/Library/LoginItems/PulseDrop.app"];
+    return [NSFileManager.defaultManager fileExistsAtPath:helper.path];
+}
+
+int32_t pulse_mac_is_drop_bundle(void) {
+    @autoreleasepool {
+        return [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"io.github.dethrandir.pulse.drop"];
+    }
+}
+
+int32_t pulse_mac_should_start_drop_helper(void) {
+    @autoreleasepool {
+        if (![NSBundle.mainBundle.bundleIdentifier isEqualToString:@"io.github.dethrandir.pulse"] ||
+            !pulse_mac_helper_exists()) {
+            return 0;
+        }
+#ifdef PULSE_MAC_SCENARIO
+        if (NSProcessInfo.processInfo.environment[@"PULSE_MAC_SCENARIO"]) {
+            return 0;
+        }
+#endif
+        return 1;
+    }
+}
+
+int32_t pulse_mac_autostart(int32_t action) {
+    @autoreleasepool {
+        if ([NSBundle.mainBundle.bundleIdentifier isEqualToString:@"io.github.dethrandir.pulse.drop"]) {
+            return 4;
+        }
+        if (!pulse_mac_helper_exists()) {
+            return 3;
+        }
+        SMAppService *service = [SMAppService loginItemServiceWithIdentifier:@"io.github.dethrandir.pulse.drop"];
+        NSError *error = nil;
+        if (action == 1) {
+            if (![service registerAndReturnError:&error]) {
+                if (error && service.status != SMAppServiceStatusRequiresApproval) {
+                    fprintf(stderr, "pulse: autostart register failed: %s\n", error.localizedDescription.UTF8String);
+                    return -1;
+                }
+            }
+        } else if (action == 2) {
+            SMAppServiceStatus current = service.status;
+            if (current == SMAppServiceStatusNotRegistered || current == SMAppServiceStatusNotFound) {
+                return 0;
+            }
+            if (![service unregisterAndReturnError:&error]) {
+                if (error && service.status != SMAppServiceStatusNotRegistered &&
+                    service.status != SMAppServiceStatusNotFound) {
+                    fprintf(stderr, "pulse: autostart unregister failed: %s\n", error.localizedDescription.UTF8String);
+                    return -1;
+                }
+            }
+        }
+        switch (service.status) {
+        case SMAppServiceStatusNotRegistered:
+        case SMAppServiceStatusNotFound:
+            // An embedded helper that has never been registered reports NotFound before first use.
+            return 0;
+        case SMAppServiceStatusEnabled:
+            return 1;
+        case SMAppServiceStatusRequiresApproval:
+            return 2;
+        default:
+            return 3;
+        }
+    }
+}
+
+uint64_t pulse_mac_key_label(uint32_t vk, uint8_t *out, uint64_t capacity) {
+    @autoreleasepool {
+        TISInputSourceRef source = TISCopyCurrentKeyboardLayoutInputSource();
+        if (!source) {
+            return 0;
+        }
+        CFDataRef layout_data = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData);
+        if (!layout_data) {
+            CFRelease(source);
+            return 0;
+        }
+        const UCKeyboardLayout *layout = (const UCKeyboardLayout *)CFDataGetBytePtr(layout_data);
+        UInt32 dead_keys = 0;
+        UniChar chars[8];
+        UniCharCount length = 0;
+        OSStatus status = UCKeyTranslate(layout, (UInt16)vk, kUCKeyActionDisplay, 0,
+                                         LMGetKbdType(), kUCKeyTranslateNoDeadKeysBit,
+                                         &dead_keys, 8, &length, chars);
+        CFRelease(source);
+        if (status != noErr || length == 0) {
+            return 0;
+        }
+        NSString *text = [NSString stringWithCharacters:chars length:length];
+        NSData *utf8 = [text dataUsingEncoding:NSUTF8StringEncoding];
+        if (!utf8 || utf8.length == 0) {
+            return 0;
+        }
+        if (utf8.length <= capacity) {
+            [utf8 getBytes:out length:utf8.length];
+        }
+        return utf8.length;
+    }
+}
 
 int32_t pulse_mac_watch_start(void) {
     int fds[2];
@@ -209,7 +426,8 @@ uint64_t pulse_mac_frame(uint64_t host, uint64_t op, uint64_t arg) {
         if (!window) {
             return 0;
         }
-        bool fullscreen = (window.styleMask & NSWindowStyleMaskFullScreen) != 0;
+        bool is_panel = [window isKindOfClass:[NSPanel class]];
+        bool fullscreen = !is_panel && (window.styleMask & NSWindowStyleMaskFullScreen) != 0;
         switch (op) {
         case 1: {
             // Pulse handles Command-W on the focused pane. The red button still closes the window.
@@ -218,24 +436,92 @@ uint64_t pulse_mac_frame(uint64_t host, uint64_t op, uint64_t arg) {
                     item.keyEquivalent = @"";
                 }
             }
-            window.titleVisibility = NSWindowTitleHidden;
-            window.titlebarAppearsTransparent = YES;
-            window.movableByWindowBackground = NO;
-            __weak NSWindow *target = window;
-            [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown
-                handler:^NSEvent *(NSEvent *event) {
-                    if (target && event.window == target) {
-                        bar_down = event;
+            if (is_panel) {
+                window.hasShadow = NO;
+                window.animationBehavior = NSWindowAnimationBehaviorNone;
+                // Hide the opaque backing subview created by the host shell so slide animation stays see-through.
+                for (NSView *sub in window.contentView.subviews) {
+                    if ([sub isMemberOfClass:[NSView class]]) {
+                        sub.hidden = YES;
                     }
-                    return event;
-                }];
-            [[NSNotificationCenter defaultCenter] addObserverForName:NSWindowDidChangeScreenNotification
-                object:window queue:nil usingBlock:^(NSNotification *note) {
-                    blood_ui_post_event(host, 1, 0, 0, 0);
-                }];
+                }
+                if (NSApp.activationPolicy == NSApplicationActivationPolicyRegular) {
+                    [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+                }
+                drop_panel_window = window;
+                drop_panel_host = host;
+                [[NSNotificationCenter defaultCenter] addObserverForName:NSApplicationDidChangeScreenParametersNotification
+                    object:NSApp queue:nil usingBlock:^(NSNotification *note) {
+                        NSWindow *panel = drop_panel_window;
+                        if (!panel || !drop_placed || !panel.isVisible) {
+                            return;
+                        }
+                        NSScreen *screen = panel.screen;
+                        if (!screen || ![NSScreen.screens containsObject:screen]) {
+                            screen = screen_at_pointer();
+                        }
+                        if (pulse_mac_place_panel_on_screen(panel, screen, drop_width_pct, drop_height_pct)) {
+                            blood_ui_post_event(drop_panel_host, 1, 0, 0, 0);
+                        }
+                    }];
+                [[NSNotificationCenter defaultCenter] addObserverForName:NSWindowDidChangeScreenNotification
+                    object:window queue:nil usingBlock:^(NSNotification *note) {
+                        NSWindow *panel = drop_panel_window;
+                        if (panel && drop_placed && panel.screen &&
+                            !NSContainsRect(panel.screen.visibleFrame, panel.frame)) {
+                            pulse_mac_place_panel_on_screen(panel, panel.screen, drop_width_pct, drop_height_pct);
+                        }
+                        blood_ui_post_event(host, 1, 0, 0, 0);
+                    }];
+            } else {
+                window.titleVisibility = NSWindowTitleHidden;
+                window.titlebarAppearsTransparent = YES;
+                window.movableByWindowBackground = NO;
+                __weak NSWindow *target = window;
+                [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown
+                    handler:^NSEvent *(NSEvent *event) {
+                        if (target && event.window == target) {
+                            bar_down = event;
+                        }
+                        return event;
+                    }];
+                [[NSNotificationCenter defaultCenter] addObserverForName:NSWindowDidChangeScreenNotification
+                    object:window queue:nil usingBlock:^(NSNotification *note) {
+                        blood_ui_post_event(host, 1, 0, 0, 0);
+                    }];
+            }
 #ifdef PULSE_MAC_SCENARIO
             scenario_start(host, window);
 #endif
+            return 1;
+        }
+        case 7: {
+            if (!is_panel) {
+                return 0;
+            }
+            drop_width_pct = (arg >> 16) & 0xFFFFuLL;
+            drop_height_pct = arg & 0xFFFFuLL;
+            NSRunningApplication *front = NSWorkspace.sharedWorkspace.frontmostApplication;
+            if (front && front.processIdentifier > 0 && front.processIdentifier != getpid() &&
+                ![front.bundleIdentifier isEqualToString:@"com.apple.loginwindow"]) {
+                drop_prev_app = front;
+            }
+            drop_placed = pulse_mac_place_panel_on_screen(window, screen_at_pointer(), drop_width_pct, drop_height_pct);
+            return drop_placed ? 1 : 0;
+        }
+        case 11: {
+            NSRunningApplication *prev = drop_prev_app;
+            drop_prev_app = nil;
+            if (arg == 1 && prev && !prev.terminated && !prev.isActive) {
+                if (NSApp.isActive) {
+                    if (@available(macOS 14.0, *)) {
+                        if ([NSApp respondsToSelector:@selector(yieldActivationToApplication:)]) {
+                            [NSApp yieldActivationToApplication:prev];
+                        }
+                    }
+                }
+                [prev activateWithOptions:0];
+            }
             return 1;
         }
         case 10:
@@ -244,6 +530,9 @@ uint64_t pulse_mac_frame(uint64_t host, uint64_t op, uint64_t arg) {
         case 6:
             return fullscreen ? 1 : 0;
         case 8: {
+            if (is_panel) {
+                return 0;
+            }
             CGFloat right = 0;
             for (NSNumber *kind in @[@(NSWindowCloseButton), @(NSWindowMiniaturizeButton), @(NSWindowZoomButton)]) {
                 NSButton *button = [window standardWindowButton:kind.unsignedIntegerValue];
@@ -253,6 +542,9 @@ uint64_t pulse_mac_frame(uint64_t host, uint64_t op, uint64_t arg) {
             return fullscreen ? 0 : (uint64_t)ceil(right + 8);
         }
         case 9: {
+            if (is_panel) {
+                return 0;
+            }
             NSEvent *event = bar_down;
             bar_down = nil;
             if (fullscreen || !event || event.window != window) {

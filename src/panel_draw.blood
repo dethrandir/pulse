@@ -87,7 +87,7 @@ priv fn draw_piece<Msg>(p: Panel, c: Piece, face: u8, cell_w: f32, mut v: ui.Vie
         .Value => {
             let edge = if c.on { red(1.0) } else { ui.Color.from_rgb(LINE_GREY, 1.0) }
             // A binding shows no arrow: it is pressed, not unrolled.
-            let listed = !(c.target is .Value(id) && id is .Key(i) && !bare(i))
+            let listed = !(c.target is .Value(id) && (id == .DropHotkey || (id is .Key(i) && !bare(i))))
             v.stack("value", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h } }) { mut v =>
                 frame(mut v, w, h, edge, fill, focused)
                 words(mut v, c.text, 12.0, ui.FACE_MEDIUM, if c.on || hot { white } else { INK }, if listed { std.num.max(w - 20.0, 0.0) } else { w }, h, 9.0, false, false)

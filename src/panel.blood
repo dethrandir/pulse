@@ -17,7 +17,7 @@ const PATTERN_MAX: u64 = 200
 @derive(Copy, Eq, Show) pub enum Id {
     Notifications, Calm, TopBar, Heart, Border, Font, Size, Fps, OptionAlt
     Clear, ClosePane, CloseWindow, OpenWindow
-    DropEnabled, Width, Height
+    DropEnabled, Autostart, DropHotkey, Width, Height
     /// A binding, by its place in `KEY_NAMES`.
     Key(u64)
     /// The effect of a command rule, and of the one being written.
@@ -105,7 +105,16 @@ pub struct Panel {
     pub own: Vec<str> = []
     /// The command rules as the file has them.
     pub rules: Vec<pulse.settings.Rule> = []
+    /// Live macOS Login Items status owned by SMAppService.
+    pub autostart: pulse.host.Autostart = .Unavailable
+    /// Active keyboard layout's unshifted keycap for the drop-down hotkey.
+    pub drop_hotkey_label: str = ""
+    /// Last registration failure reported by the drop-down process.
+    pub drop_hotkey_error: str = ""
 }
+
+/// Sentinel recording slot for `[drop_down] hotkey` (macOS only).
+pub const DROP_HOTKEY_SLOT: u64 = 99u64
 
 /// What the window has to do after an event.
 pub enum Act {
@@ -114,6 +123,7 @@ pub enum Act {
     Open
     Close
     Write(Vec<pulse.edit.Change>)
+    Autostart(bool)
 }
 
 /// A panel just opened. The first section is in view.
@@ -170,7 +180,9 @@ priv fn label(p: Panel, id: Id) -> str {
         .ClosePane => p.say("Closing a pane", "Panel kapanırken")
         .CloseWindow => p.say("Closing the window", "Pencere kapanırken")
         .OpenWindow => p.say("Opening the window", "Pencere açılırken")
-        .DropEnabled => p.say("Start at login", "Oturum açınca başlasın")
+        .DropEnabled => if pulse.host.native_frame() { p.say("Enable drop-down", "Açılır uçbirimi etkinleştir") } else { p.say("Start at login", "Oturum açınca başlasın") }
+        .Autostart => p.say("Start at login", "Oturum açınca başlasın")
+        .DropHotkey => p.say("Global shortcut", "Genel kısayol")
         .Width => p.say("Width", "Genişlik")
         .Height => p.say("Height", "Yükseklik")
         .Key(i) => key_label(p, i)
@@ -203,7 +215,18 @@ priv fn help(p: Panel, id: Id) -> str {
         .Border => p.say("Red where you type, grey elsewhere.", "Yazdığın pencerede kırmızı, diğerlerinde gri.")
         .Heart => p.say("The line under the header bar.", "Üst çubuğun altındaki çizgi.")
         .Fps => p.say("Typing and clicks do not wait for it.", "Yazdığın, tıkladığın şey bunu beklemez.")
-        .DropEnabled => p.say("Hidden until \"pulse toggle\" (F12 on KDE).", "Gizli bekler, \"pulse toggle\" ile iner (KDE'de F12).")
+        .DropEnabled => if pulse.host.native_frame() {
+            p.say("Starts hidden with Pulse and answers the global shortcut and \"pulse toggle\".", "Pulse ile gizli başlar; genel kısayola ve \"pulse toggle\" komutuna yanıt verir.")
+        } else {
+            p.say("Hidden until \"pulse toggle\" (F12 on KDE).", "Gizli bekler, \"pulse toggle\" ile iner (KDE'de F12).")
+        }
+        .Autostart => match p.autostart {
+            .NeedsApproval => p.say("Needs approval in System Settings → General → Login Items.", "Sistem Ayarları → Genel → Oturum Açma Öğeleri'nden onay gerekiyor.")
+            .Unavailable => p.say("Unavailable outside Pulse.app.", "Pulse.app dışında kullanılamaz.")
+            .ManagedInMain => p.say("Open Settings in Pulse.app to change this.", "Değiştirmek için Ayarlar'ı Pulse.app'te aç.")
+            .Failed => p.say("Could not update Login Items.", "Oturum Açma Öğeleri güncellenemedi.")
+            _ => p.say("Managed by macOS Login Items. Off until you turn it on.", "macOS Oturum Açma Öğeleri ile yönetilir. Sen açana kadar kapalıdır.")
+        }
         _ => ""
     }
 }
@@ -264,6 +287,7 @@ priv fn default_of(id: Id) -> str {
     match id {
         .Font => ""
         .OptionAlt => "off"
+        .DropHotkey => pulse.hotkey.DEFAULT
         .Key(i) => if pulse.settings.slot(d.keys, i) is .Some(c) { pulse.keys.spelled(c) } else { "" }
         _ => effect_now(d, id)
     }
@@ -445,6 +469,32 @@ priv fn Sheet.bind(mut s: Sheet, p: Panel, keys: pulse.keys.Keys, i: u64) {
     s.note(.Warn, p.clash(keys, i))
 }
 
+priv fn Sheet.drop_hotkey(mut s: Sheet, p: Panel, set: pulse.settings.Settings) {
+    let recording = p.recording == .Some(DROP_HOTKEY_SLOT)
+    let text = if recording {
+        p.say("Press keys, Esc cancels", "Tuşlara bas, Esc vazgeçer")
+    } else if set.drop_hotkey is .None {
+        p.say("off", "kapalı")
+    } else {
+        pulse.hotkey.display_label(set.drop_hotkey, p.drop_hotkey_label)
+    }
+    let (off, back) = (p.say("Turn off", "Kapat"), p.say("Default", "Varsayılan"))
+    let (off_w, back_w) = (wide_for(off), wide_for(back))
+    let w = s.body.w
+    let room = std.num.min(w, 190.0 + off_w + back_w + 2.0 * GAP)
+    let box_w = room - off_w - back_w - 2.0 * GAP
+    let box = Piece { at: ui.Rect.new(0.0, 0.0, box_w, BUTTON), look: .Value, text, target: .Value(.DropHotkey), stop: true, on: recording }
+    let row: Vec<Piece> = [move box]
+    if recording { row[0].at.w = room } else {
+        row.push(button(ui.Rect.new(box_w + GAP, 0.0, off_w, BUTTON), .Button, off, .Off(DROP_HOTKEY_SLOT)))
+        row.push(button(ui.Rect.new(box_w + off_w + 2.0 * GAP, 0.0, back_w, BUTTON), .Button, back, .Reset(DROP_HOTKEY_SLOT)))
+    }
+    s.named(label(p, .DropHotkey), room, move row)
+    if recording { s.note(.Warn, p.hint) }
+    s.note(.Dim, pulse.hotkey.position_hint(set.drop_hotkey, p.drop_hotkey_label, p.turkish))
+    s.note(.Warn, p.drop_hotkey_error)
+}
+
 priv fn Sheet.rule(mut s: Sheet, p: Panel, set: pulse.settings.Settings, i: u64) {
     let r = p.rules[i]
     let (edit, delete) = (p.say("Edit", "Düzenle"), p.say("Delete", "Sil"))
@@ -529,7 +579,23 @@ priv fn Sheet.fill(mut s: Sheet, p: Panel, set: pulse.settings.Settings) {
             s.note(.Warn, p.clash(set.keys, i))
         }
     } else {
-        s.toggle(p, .DropEnabled, set.drop_down)
+        if pulse.host.native_frame() {
+            let w = s.body.w
+            if p.autostart == .Unavailable || p.autostart == .ManagedInMain {
+                s.line(LINE, [piece(ui.Rect.new(0.0, 0.0, w, LINE), .Text, label(p, .Autostart))])
+            } else {
+                let knob_on = p.autostart == .On
+                let knob = Piece { at: ui.Rect.new(w - 38.0, 5.0, 36.0, 20.0), look: .Switch, target: .Value(.Autostart), stop: true, on: knob_on }
+                let name = Piece { at: ui.Rect.new(0.0, 0.0, w - 46.0, LINE), look: .Text, text: label(p, .Autostart), target: .Value(.Autostart) }
+                s.line(LINE, [move name, move knob])
+            }
+            let look = if p.autostart == .NeedsApproval || p.autostart == .Failed { Look.Warn } else { Look.Dim }
+            s.note(look, help(p, .Autostart))
+            s.toggle(p, .DropEnabled, set.drop_down)
+            s.drop_hotkey(p, set)
+        } else {
+            s.toggle(p, .DropEnabled, set.drop_down)
+        }
         s.stepper(p, .Width, percent(p, set.drop_width))
         s.stepper(p, .Height, percent(p, set.drop_height))
         s.note(.Dim, p.say("A new size shows the next time it comes down.", "Yeni boyut bir sonraki inişte görünür."))
@@ -578,7 +644,15 @@ pub fn Panel.sheet(p: Panel, set: pulse.settings.Settings, w: f32, h: f32, top: 
         s.fixed.push(Piece { at: ui.Rect.new(card.x + cw - pad - BUTTON - 4.0, y, BUTTON + 4.0, names), look: .Step, text: "›", target: .Section(after) })
     }
 
-    let said: str = if p.notice.len() > 0 { p.notice.clone() } else if p.faults.len() > 0 { p.faults[0].clone() } else { "" }
+    let footer_fault = ""
+    if p.notice.len() == 0 {
+        for f in p.faults {
+            if p.section == 3 && p.drop_hotkey_error.len() > 0 && f == p.drop_hotkey_error { continue }
+            footer_fault = f.clone()
+            break
+        }
+    }
+    let said: str = if p.notice.len() > 0 { p.notice.clone() } else { footer_fault }
     let foot: f32 = if said.len() == 0 { 0.0 } else if low { 30.0 } else { 44.0 }
     if foot > 0.0 {
         let fix = p.say("Open the text file", "Metin dosyasını aç")
@@ -735,6 +809,9 @@ priv fn step(set: pulse.settings.Settings, id: Id, up: bool) -> Act {
 }
 
 priv fn bind(i: u64, name: str) -> Act {
+    if i == DROP_HOTKEY_SLOT {
+        return write("drop_down", "hotkey", pulse.edit.quote(name), pulse.edit.quote(pulse.hotkey.DEFAULT))
+    }
     write("keys", pulse.settings.KEY_NAMES[i], pulse.edit.quote(name), pulse.edit.quote(default_of(.Key(i))))
 }
 
@@ -828,6 +905,15 @@ priv fn Panel.press_on(mut p: Panel, set: pulse.settings.Settings, t: Target) ->
         .Less(id) => step(set, id, false)
         .More(id) => step(set, id, true)
         .Value(id) => {
+            if id == .Autostart {
+                if p.autostart == .Unavailable || p.autostart == .ManagedInMain { return .None }
+                return .Autostart(p.autostart != .On)
+            }
+            if id == .DropHotkey {
+                p.open = .None
+                p.recording = .Some(DROP_HOTKEY_SLOT)
+                return .None
+            }
             if is_on(set, id) is .Some(on) { return switch(set, id, !on) }
             if id is .Key(i) && !bare(i) {
                 p.open = .None
@@ -847,7 +933,7 @@ priv fn Panel.press_on(mut p: Panel, set: pulse.settings.Settings, t: Target) ->
             p.pick(id, all[n])
         }
         .Off(i) => bind(i, "")
-        .Reset(i) => bind(i, default_of(.Key(i)))
+        .Reset(i) => bind(i, if i == DROP_HOTKEY_SLOT { pulse.hotkey.DEFAULT } else { default_of(.Key(i)) })
         .Add => {
             p.open = .None
             p.draft = .Some(Draft { effect: "launch" })
@@ -890,7 +976,10 @@ pub fn Panel.press(mut p: Panel, s: Sheet, x: f32, y: f32) {
     p.pressed = s.at(p.scroll, x, y)
     p.ring = false
     // A click elsewhere gives up a recording.
-    if p.recording is .Some(i) && p.pressed != .Value(.Key(i)) { p.recording = .None; p.hint = "" }
+    if p.recording is .Some(i) {
+        let want: Target = if i == DROP_HOTKEY_SLOT { .Value(.DropHotkey) } else { .Value(.Key(i)) }
+        if p.pressed != want { p.recording = .None; p.hint = "" }
+    }
 }
 
 /// A button acts on release, and only if the press started on it.
@@ -977,7 +1066,8 @@ priv fn Panel.record(mut p: Panel, i: u64, code: i32, mods: vt.KeyMods) -> Act {
     }
     p.recording = .None
     p.hint = ""
-    if pulse.keys.chord(name, false) == pulse.keys.chord(default_of(.Key(i)), false) { return bind(i, default_of(.Key(i))) }
+    let def = if i == DROP_HOTKEY_SLOT { pulse.hotkey.DEFAULT } else { default_of(.Key(i)) }
+    if pulse.keys.chord(name, false) == pulse.keys.chord(def, false) { return bind(i, def) }
     bind(i, name)
 }
 
@@ -1039,10 +1129,16 @@ pub fn Panel.key(mut p: Panel, set: pulse.settings.Settings, s: Sheet, code: i32
         match p.focus {
             .Section(i) => { p.to_section((i + if right { 1 } else { SECTIONS - 1 }) % SECTIONS); p.focus = .Section(p.section); return .None }
             .Value(id) => {
+                if id == .Autostart {
+                    if p.autostart == .Unavailable || p.autostart == .ManagedInMain { return .None }
+                    let want = right
+                    if (p.autostart == .On) == want { return .None }
+                    return .Autostart(want)
+                }
                 if is_on(set, id) is .Some(on) { return if on == right { .None } else { switch(set, id, right) } }
                 if id == .Size || id == .Fps || id == .Heart || id == .Width || id == .Height { return step(set, id, right) }
                 // A binding has its buttons beside it.
-                if !(id is .Key(i)) || bare(i) {
+                if id != .DropHotkey && (!(id is .Key(i)) || bare(i)) {
                     let choices = p.choices(set, id)
                     let now = current(p, set, id)
                     let at = 0u64
