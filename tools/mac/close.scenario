@@ -1,0 +1,31 @@
+# The keys enter through the Blood window inbox.
+event 7 1 100 0
+wait 350
+event 7 1 119 0
+wait 450
+text printf 'idle pane closed\n' >> close-status
+event 7 0 13 0
+wait 350
+event 7 1 100 0
+wait 450
+text sleep 120
+event 7 0 13 0
+wait 400
+event 7 1 119 0
+wait 350
+shot accept-close.png
+event 7 0 13 0
+wait 450
+text printf 'busy pane closed\n' >> close-status
+event 7 0 13 0
+wait 350
+text sleep 120
+event 7 0 13 0
+wait 400
+event 7 1 113 0
+wait 350
+shot accept-quit.png
+event 7 0 13 0
+wait 500
+# This picture must never be reached.
+shot unexpected.png

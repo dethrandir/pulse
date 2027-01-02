@@ -115,3 +115,18 @@ for mode in bundled unbundled; do
     grep -Fx notified "$notify_home/notification-status"
     test -s "$notify_out/notification.png"
 done
+
+close_home="$work/close-home"
+close_out="$out/close-input"
+mkdir -p "$close_home" "$close_out"
+(
+    cd "$close_out"
+    env -i HOME="$close_home" SHELL=/bin/zsh TMPDIR="$work" \
+        PULSE_MAC_SCENARIO="$root/tools/mac/close.scenario" "$work/pulse-scenario" > close.log 2>&1
+)
+cp "$close_home/close-status" "$close_out/"
+grep -Fx 'idle pane closed' "$close_out/close-status"
+grep -Fx 'busy pane closed' "$close_out/close-status"
+test -s "$close_out/accept-close.png"
+test -s "$close_out/accept-quit.png"
+test ! -e "$close_out/unexpected.png"
