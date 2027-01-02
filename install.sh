@@ -1041,6 +1041,13 @@ Categories=System;TerminalEmulator;
 Keywords=shell;terminal;console;uçbirim;kabuk;
 StartupNotify=true
 StartupWMClass=pulse
+Actions=drop-down;
+
+[Desktop Action drop-down]
+Name=Drop-down terminal
+Name[tr]=Açılır uçbirim
+Exec="$bin_exec" toggle
+Icon=pulse
 E
 
     # Check if another shortcut already claims F12 in KDE.
