@@ -82,10 +82,18 @@ for required in \
     "Pulse.app/Contents/MacOS/pulse" \
     "Pulse.app/Contents/Resources/Pulse.icns" \
     "Pulse.app/Contents/Resources/LICENSE" \
+    "Pulse.app/Contents/Resources/fonts/PulseSymbols-Regular.ttf" \
+    "Pulse.app/Contents/Resources/fonts/THIRD_PARTY_NOTICES.md" \
+    "Pulse.app/Contents/Resources/fonts/licenses/sil-ofl-1.1.txt" \
+    "Pulse.app/Contents/Resources/fonts/licenses/apache-2.0.txt" \
     "Pulse.app/Contents/Library/LoginItems/PulseDrop.app/Contents/Info.plist" \
     "Pulse.app/Contents/Library/LoginItems/PulseDrop.app/Contents/MacOS/pulse" \
     "Pulse.app/Contents/Library/LoginItems/PulseDrop.app/Contents/Resources/Pulse.icns" \
     "Pulse.app/Contents/Library/LoginItems/PulseDrop.app/Contents/Resources/LICENSE" \
+    "Pulse.app/Contents/Library/LoginItems/PulseDrop.app/Contents/Resources/fonts/PulseSymbols-Regular.ttf" \
+    "Pulse.app/Contents/Library/LoginItems/PulseDrop.app/Contents/Resources/fonts/THIRD_PARTY_NOTICES.md" \
+    "Pulse.app/Contents/Library/LoginItems/PulseDrop.app/Contents/Resources/fonts/licenses/sil-ofl-1.1.txt" \
+    "Pulse.app/Contents/Library/LoginItems/PulseDrop.app/Contents/Resources/fonts/licenses/apache-2.0.txt" \
     "LICENSE"; do
     if ! printf '%s\n' "$listing" | grep -qF -- "$required"; then
         echo "package.sh: archive missing $required" >&2

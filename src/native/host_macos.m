@@ -28,7 +28,59 @@ int32_t pulse_mac_private_dir(const char *path) {
 
 extern void blood_mac_terminal_option_policy(uint64_t host, uint64_t sides);
 extern void *blood_mac_nswindow(uint64_t host);
+extern bool blood_mac_set_fallback_font(uint64_t host, const uint8_t *path, uint64_t path_len);
 extern uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b);
+
+static NSString *find_bundled_symbols_path(void) {
+    if (NSProcessInfo.processInfo.environment[@"PULSE_DISABLE_BUNDLED_SYMBOLS"] != nil) {
+        NSString *val = NSProcessInfo.processInfo.environment[@"PULSE_DISABLE_BUNDLED_SYMBOLS"];
+        if ([val isEqualToString:@"1"] || [val.lowercaseString isEqualToString:@"true"]) {
+            return nil;
+        }
+    }
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSURL *res_url = [NSBundle.mainBundle URLForResource:@"PulseSymbols-Regular"
+                                           withExtension:@"ttf"
+                                            subdirectory:@"fonts"];
+    if (res_url && [fm isReadableFileAtPath:res_url.path]) {
+        return res_url.path;
+    }
+    NSString *exe_path = NSBundle.mainBundle.executablePath ?: NSProcessInfo.processInfo.arguments.firstObject;
+    if (!exe_path) return nil;
+    NSString *exe_dir = exe_path.stringByDeletingLastPathComponent;
+    for (NSString *rel in @[@"fonts/PulseSymbols-Regular.ttf",
+                            @"assets/fonts/PulseSymbols-Regular.ttf",
+                            @"../Resources/fonts/PulseSymbols-Regular.ttf"]) {
+        NSString *cand = [exe_dir stringByAppendingPathComponent:rel].stringByStandardizingPath;
+        if ([fm isReadableFileAtPath:cand]) {
+            return cand;
+        }
+    }
+    return nil;
+}
+
+static bool bundled_symbols_registered = false;
+static NSString *bundled_symbols_active_path = nil;
+
+static void register_bundled_symbols(uint64_t host) {
+    NSString *path = find_bundled_symbols_path();
+    if (!path) {
+        bundled_symbols_registered = false;
+        bundled_symbols_active_path = nil;
+        blood_mac_set_fallback_font(host, NULL, 0);
+        return;
+    }
+    const char *fs = path.fileSystemRepresentation;
+    if (!fs || !fs[0]) return;
+    if (blood_mac_set_fallback_font(host, (const uint8_t *)fs, (uint64_t)strlen(fs))) {
+        bundled_symbols_registered = true;
+        bundled_symbols_active_path = path;
+    } else {
+        bundled_symbols_registered = false;
+        bundled_symbols_active_path = nil;
+        blood_mac_set_fallback_font(host, NULL, 0);
+    }
+}
 
 int32_t pulse_mac_turkish(void) {
     @autoreleasepool {
@@ -430,6 +482,7 @@ uint64_t pulse_mac_frame(uint64_t host, uint64_t op, uint64_t arg) {
         bool fullscreen = !is_panel && (window.styleMask & NSWindowStyleMaskFullScreen) != 0;
         switch (op) {
         case 1: {
+            register_bundled_symbols(host);
             // Pulse handles Command-W on the focused pane. The red button still closes the window.
             for (NSMenuItem *item in NSApp.windowsMenu.itemArray) {
                 if (item.action == @selector(performClose:) && [item.keyEquivalent isEqualToString:@"w"]) {
