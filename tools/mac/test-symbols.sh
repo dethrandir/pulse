@@ -137,12 +137,11 @@ echo "Control passed: bundled-disabled run failed symbol resolution as expected.
 # 3. Drop-down helper (PulseDrop.app) loads from its own nested Resources/fonts directory.
 cat > "$work/drop.scenario" <<EOF
 wait 600
-hotkey-event 1
-wait 450
 symbols-check drop
 text printf '\033[38;5;238m\uE0B6\033[48;5;238;97m \uF179 \033[38;5;238;48;5;26m\uE0B0\033[97m \uF07B drop \033[38;5;26;48;5;28m\uE0B0\033[97m \uE0A0 main \033[0;38;5;28m\uE0B8\033[0m \uE000 \uE200 \uE300 \uE5FA \uE700 \uEA60 \uED00 \uEE00 \uF400 \U000F0001\n'
 event 7 0 13 0
 wait 700
+drop-info before-shot
 drop-shot $out/pulsedrop-symbols.png
 quit
 EOF
@@ -152,6 +151,7 @@ PULSE_MAC_SCENARIO="$work/drop.scenario" \
     "$drop_bin" --drop-down > "$out/symbols-drop.log" 2>&1
 
 grep -Eq "^sym-state label=drop registered=1 bundle=io.github.dethrandir.pulse.drop path=.*/PulseDrop\.app/Contents/Resources/fonts/PulseSymbols-Regular\.ttf$" "$out/symbols-drop.log"
+grep -Eq '^drop-info label=before-shot .* visible=1 ' "$out/symbols-drop.log"
 check_included_log "$out/symbols-drop.log" drop
 check_negative_log "$out/symbols-drop.log" drop
 test -s "$out/pulsedrop-symbols.png"
