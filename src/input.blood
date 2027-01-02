@@ -339,7 +339,7 @@ priv fn ask_took(ev: ui.engine.HostEvent, mut app: App, mut sh: ui.Window, mut s
 /// While the panel is open every key and the pointer are its own, so nothing reaches a program.
 /// The header bar and the window's edges still work.
 priv fn panel_took(ev: ui.engine.HostEvent, mut app: App, mut sh: ui.Window, st: Hand, now: u64, mut asked: Vec<Asked>) -> Option<Wish>
-    needs { ui.WindowHost, pulse.host.FrameSys }
+    needs { ui.WindowHost, pulse.host.FrameSys, pulse.host.RuntimeSys }
 {
     let pointer = ev.kind == ui.engine.EV_MOVE || is_down(ev) || is_up(ev)
     let keyed = ev.kind == ui.engine.EV_KEY || ev.kind == ui.engine.EV_TEXT
@@ -383,10 +383,11 @@ priv fn panel_took(ev: ui.engine.HostEvent, mut app: App, mut sh: ui.Window, st:
         } else if ev.kind == ui.engine.EV_KEY || ev.b != 32 {
             let code = if ev.a != 0 { ev.a } else { ev.b }
             let mac = pulse.host.native_frame()
-            // For the global drop-down hotkey on macOS, record the physical key (ev.b = kVK_*).
+            // For the global drop-down hotkey on macOS, record the physical key (ev.b = kVK_*),
+            // undoing macOS's ISO swap of 10 and 50.
             if mac && ev.kind == ui.engine.EV_KEY && p.recording == .Some(pulse.panel.DROP_HOTKEY_SLOT) && ev.a != ui.engine.HOST_KEY_ESCAPE {
                 if ev.b > 0 || ev.a == 97 || ev.a == 65 {
-                    if pulse.hotkey.code_of_vk(ev.b.to_u32()) is .Some(phys) { code = phys }
+                    if pulse.hotkey.code_of_vk_for(ev.b.to_u32(), pulse.host.is_iso_keyboard()) is .Some(phys) { code = phys }
                 }
             }
             let clipboard = if mac { mods.super_key && !mods.ctrl && !mods.alt && !mods.shift } else { mods.ctrl && !mods.alt }
@@ -470,7 +471,7 @@ priv fn command_took(c: pulse.keys.Command, mut app: App, now: u64, mut asked: V
 }
 
 priv fn handle(ev: ui.engine.HostEvent, mut app: App, mut scene: ui.Scene<u8>, mut sh: ui.Window, mut tracker: ui.terminal.InputTracker, mut st: Hand, now: u64, mut asked: Vec<Asked>) -> Wish
-    needs { ui.WindowHost, pulse.host.FrameSys }
+    needs { ui.WindowHost, pulse.host.FrameSys, pulse.host.RuntimeSys }
 {
     if ev.kind == ui.engine.EV_QUIT {
         if pulse.host.native_frame() && ev.mods == ui.QUIT_APP { return confirm_close(mut app, true) }
@@ -493,7 +494,7 @@ priv fn handle(ev: ui.engine.HostEvent, mut app: App, mut scene: ui.Scene<u8>, m
 }
 
 priv fn route(ev: ui.engine.HostEvent, mut app: App, mut scene: ui.Scene<u8>, mut sh: ui.Window, mut tracker: ui.terminal.InputTracker, mut st: Hand, now: u64, mut out: Vec<ui.terminal.PaneAction>, mut asked: Vec<Asked>) -> Wish
-    needs { ui.WindowHost, pulse.host.FrameSys }
+    needs { ui.WindowHost, pulse.host.FrameSys, pulse.host.RuntimeSys }
 {
     if ev.kind == ui.engine.EV_HOTKEY {
         if app.drop is .Some(was) && ev.a.to_u32() == pulse.hotkey.HOTKEY_ID {

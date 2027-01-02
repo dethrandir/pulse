@@ -287,6 +287,10 @@ pub fn autostart(action: i32) -> Autostart needs { RuntimeSys } {
     if std.os.target() is .MacOs { autostart_from_code(RuntimeSys.mac_autostart(action)) } else { .Unavailable }
 }
 
+pub fn is_iso_keyboard() -> bool needs { RuntimeSys } {
+    if std.os.target() is .MacOs { RuntimeSys.mac_is_iso_keyboard() != 0 } else { false }
+}
+
 pub fn is_drop_bundle() -> bool needs { RuntimeSys } {
     if std.os.target() is .MacOs { RuntimeSys.mac_is_drop_bundle() != 0 } else { false }
 }
@@ -305,6 +309,7 @@ extern service RuntimeSys {
     @target(os: "macos") fn mac_turkish() -> i32 = "pulse_mac_turkish"
     @target(os: "macos") fn mac_locale(mut into: [u8]) -> u64 = "pulse_mac_locale"
     @target(os: "macos") fn mac_key_label(vk: u32, mut into: [u8]) -> u64 = "pulse_mac_key_label"
+    @target(os: "macos") fn mac_is_iso_keyboard() -> i32 = "pulse_mac_is_iso_keyboard"
     @target(os: "macos") fn mac_is_drop_bundle() -> i32 = "pulse_mac_is_drop_bundle"
     @target(os: "macos") fn mac_autostart(action: i32) -> i32 = "pulse_mac_autostart"
     fn uid() -> u32 = "geteuid"

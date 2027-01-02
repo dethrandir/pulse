@@ -178,6 +178,10 @@ static bool pulse_mac_place_panel_on_screen(NSWindow *window, NSScreen *screen, 
     return true;
 }
 
+int32_t pulse_mac_is_iso_keyboard(void) {
+    return KBGetLayoutType(LMGetKbdType()) == kKeyboardISO ? 1 : 0;
+}
+
 int32_t pulse_mac_is_drop_bundle(void) {
     @autoreleasepool {
         return [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"io.github.dethrandir.pulse.drop"];

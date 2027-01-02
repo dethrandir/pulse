@@ -53,6 +53,9 @@ struct App {
     said: Vec<str> = []
     /// Registration failure for `[drop_down] hotkey` on macOS.
     hotkey_fault: str = ""
+    /// Currently registered physical key code and chord on macOS.
+    hotkey_bound_vk: Option<u32> = .None
+    hotkey_bound_chord: Option<pulse.keys.Chord> = .None
     /// Path to the session drop-down's hotkey status file.
     hotkey_status_path: str = ""
     /// The settings panel, while it is open.

@@ -89,7 +89,7 @@ priv fn apply(text: str, mut app: App, mut sh: ui.Window, now: u64, mut asked: V
     }
     let dress = face != app.kit.face || set.size != app.set.size
     let before = std.mem.replace(mut app.set, move set)
-    if app.drop is .Some(_) && pulse.host.native_frame() && app.set.drop_hotkey != before.drop_hotkey {
+    if app.drop is .Some(_) && pulse.host.native_frame() {
         sync_drop_hotkey(mut app, mut sh)
     }
     open_book(before, mut app)
@@ -130,7 +130,7 @@ priv fn open_book(before: pulse.settings.Settings, mut app: App) needs { std.sys
 priv fn hotkey_keycap(hotkey: Option<pulse.keys.Chord>) -> str needs { pulse.host.RuntimeSys } {
     if !pulse.host.native_frame() { return "" }
     let .Some(c) = hotkey else { return "" }
-    let .Some(vk) = pulse.hotkey.vk_of(c.code) else { return "" }
+    let .Some(vk) = pulse.hotkey.vk_of_for(c.code, pulse.host.is_iso_keyboard()) else { return "" }
     pulse.host.key_label(vk)
 }
 
@@ -148,10 +148,20 @@ priv fn read_hotkey_error(app: App) -> str needs { std.sys.Fs } {
 
 priv fn sync_drop_hotkey(mut app: App, mut sh: ui.Window) needs { ui.WindowHost, std.sys.Fs, pulse.host.RuntimeSys } {
     if app.drop is .None || !pulse.host.native_frame() { return }
+    let iso = pulse.host.is_iso_keyboard()
+    let target_vk: Option<u32> = match app.set.drop_hotkey {
+        .Some(c) => pulse.hotkey.vk_of_for(c.code, iso)
+        .None => .None
+    }
+    if target_vk == app.hotkey_bound_vk && app.set.drop_hotkey == app.hotkey_bound_chord && app.hotkey_fault.len() == 0 {
+        return
+    }
     let _ = sh.unregister_hotkey(pulse.hotkey.HOTKEY_ID)
     let turkish = app.menu.turkish
     let status = match app.set.drop_hotkey {
         .None => {
+            app.hotkey_bound_vk = .None
+            app.hotkey_bound_chord = .None
             app.hotkey_fault = ""
             pulse.hotkey.format_status(true, "", "", turkish)
         }
@@ -159,10 +169,12 @@ priv fn sync_drop_hotkey(mut app: App, mut sh: ui.Window) needs { ui.WindowHost,
             let spelled = pulse.keys.spelled(c)
             let shown = pulse.hotkey.display_label(.Some(c), hotkey_keycap(.Some(c)))
             let label = if shown.len() > 0 { shown } else { spelled.clone() }
-            let ok = match pulse.hotkey.vk_of(c.code) {
+            let ok = match target_vk {
                 .Some(vk) => sh.register_hotkey(pulse.hotkey.HOTKEY_ID, vk, pulse.hotkey.to_ui_mods(c))
                 .None => false
             }
+            app.hotkey_bound_vk = if ok { target_vk } else { .None }
+            app.hotkey_bound_chord = if ok { .Some(c) } else { .None }
             app.hotkey_fault = if ok { "" } else { pulse.hotkey.fault_message(label, turkish) }
             pulse.hotkey.format_status(ok, spelled, label, turkish)
         }
@@ -783,6 +795,7 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
             } else if d.want && (!mapped || d.again) {
                 // On screen but without the keyboard: only a new surface gets it.
                 if mapped { let _ = sh.set_visible(false) }
+                if pulse.host.native_frame() { sync_drop_hotkey(mut app, mut sh) }
                 let _ = pulse.frame.place(sh.host_handle(), app.set.drop_width, app.set.drop_height)
                 let _ = sh.set_visible(true)
                 mapped = true

@@ -142,7 +142,12 @@ static void scenario_step(uint64_t host, NSWindow *window, NSArray<NSString *> *
     } else if ([command isEqualToString:@"drop-key-label"] && fields.count == 2) {
         uint8_t buf[32] = {0};
         uint64_t n = pulse_mac_key_label((uint32_t)fields[1].intValue, buf, sizeof(buf) - 1);
-        fprintf(stderr, "key-label vk=%d text=%.*s\n", fields[1].intValue, (int)(n <= sizeof(buf) - 1 ? n : 0), (const char *)buf);
+        UInt8 kbd_type = LMGetKbdType();
+        OSType layout_type = KBGetLayoutType(kbd_type);
+        fprintf(stderr, "key-label vk=%d kbdType=%u layoutType=%u iso=%d text=%.*s\n",
+                fields[1].intValue, (unsigned)kbd_type, (unsigned)layout_type,
+                layout_type == kKeyboardISO ? 1 : 0,
+                (int)(n <= sizeof(buf) - 1 ? n : 0), (const char *)buf);
         fflush(stderr);
     } else if ([command isEqualToString:@"autostart-info"]) {
         NSString *bundlePath = NSBundle.mainBundle.bundleURL.path ?: @"(none)";

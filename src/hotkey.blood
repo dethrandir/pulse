@@ -1,14 +1,21 @@
 /// Global drop-down hotkey parsing, physical macOS virtual key mapping, and display formatting.
-/// Carbon binds physical key codes (kVK_*), not characters, so the top-left key below Esc works
-/// identically on ANSI and ISO keyboards regardless of the active layout.
+/// Carbon binds physical key codes (kVK_*), not characters. On ISO keyboards macOS swaps
+/// kVK_ANSI_Grave (50) and kVK_ISO_Section (10), so `swap_iso` keeps "`" on the top-left key
+/// below Esc and "§" between Left Shift and Z on both ANSI and ISO keyboards.
 namespace pulse.hotkey
 
 pub const DEFAULT: str = "ctrl+`"
 pub const HOTKEY_ID: u32 = 1u32
-/// kVK_ANSI_Grave: top-left key below Esc and left of 1 on both ANSI and ISO keyboards.
+/// kVK_ANSI_Grave: top-left key below Esc on ANSI; key between Left Shift and Z on ISO.
 pub const VK_GRAVE: u32 = 50u32
-/// kVK_ISO_Section: extra key between Left Shift and Z on ISO keyboards.
+/// kVK_ISO_Section: key between Left Shift and Z on ANSI; top-left key below Esc on ISO.
 pub const VK_SECTION: u32 = 10u32
+
+/// macOS swaps virtual key codes 10 and 50 on ISO keyboards (KBGetLayoutType == kKeyboardISO).
+pub fn swap_iso(vk: u32, iso: bool) -> u32 {
+    if !iso { return vk }
+    if vk == VK_GRAVE { VK_SECTION } else if vk == VK_SECTION { VK_GRAVE } else { vk }
+}
 
 const VK_MAP: [(i32, u32); 61] = [
     (97, 0), (98, 11), (99, 8), (100, 2), (101, 14), (102, 3), (103, 5), (104, 4), (105, 34),
@@ -49,6 +56,12 @@ pub fn vk_of(code: i32) -> Option<u32> {
     .None
 }
 
+/// Maps a canonical `pulse.keys.Chord.code` to a macOS Carbon virtual key code (`kVK_*`),
+/// accounting for macOS swapping 10 and 50 on ISO keyboards.
+pub fn vk_of_for(code: i32, iso: bool) -> Option<u32> {
+    match vk_of(code) { .Some(vk) => .Some(swap_iso(vk, iso)), .None => .None }
+}
+
 /// Maps a macOS hardware virtual key code (`kVK_*`) back to the canonical `pulse.keys.Chord.code`.
 pub fn code_of_vk(vk: u32) -> Option<i32> {
     // Prefer '=' (61) over '+' (43) for kVK_ANSI_Equal (24) so the recorded chord reads back canonically.
@@ -56,6 +69,11 @@ pub fn code_of_vk(vk: u32) -> Option<i32> {
     for (ch, k) in VK_MAP { if k == vk { return .Some(ch) } }
     for (ch, k) in VK_ARROWS_AND_F { if k == vk { return .Some(ch) } }
     .None
+}
+
+/// Maps a macOS hardware virtual key code (`kVK_*`) back to the canonical code, undoing the ISO swap.
+pub fn code_of_vk_for(vk: u32, iso: bool) -> Option<i32> {
+    code_of_vk(swap_iso(vk, iso))
 }
 
 pub fn to_ui_mods(c: pulse.keys.Chord) -> ui.Mods {
@@ -84,11 +102,11 @@ pub fn position_hint(c: Option<pulse.keys.Chord>, keycap: str, turkish: bool) ->
     if vk == VK_GRAVE {
         let cap = keycap.trim()
         if cap.len() > 0 && cap != "`" {
-            return if turkish { "Esc altındaki sol üst tuş (mevcut dizilimde $cap); ANSI ve ISO'da aynı fiziksel konum." }
-                else { "Top-left key below Esc ($cap on your layout); same physical key on ANSI and ISO." }
+            return if turkish { "Esc altındaki sol üst tuş (mevcut dizilimde $cap); ANSI ve ISO klavyelerde bu konuma eşlenir." }
+                else { "Top-left key below Esc ($cap on your layout); mapped there on both ANSI and ISO." }
         }
-        return if turkish { "Esc altındaki sol üst tuş; ANSI ve ISO'da aynı fiziksel konum." }
-            else { "Top-left key below Esc; same physical key on ANSI and ISO." }
+        return if turkish { "Esc altındaki sol üst tuş; ANSI ve ISO klavyelerde bu konuma eşlenir." }
+            else { "Top-left key below Esc; mapped there on both ANSI and ISO." }
     }
     if vk == VK_SECTION {
         return if turkish { "ISO klavyelerde sol Shift ile Z arasındaki tuş." }
@@ -124,6 +142,21 @@ test "default hotkey parses to physical grave key below Esc" {
 }
 
 test "ANSI and ISO physical keys map cleanly both ways" {
+    assert swap_iso(VK_GRAVE, false) == VK_GRAVE
+    assert swap_iso(VK_SECTION, false) == VK_SECTION
+    assert swap_iso(VK_GRAVE, true) == VK_SECTION
+    assert swap_iso(VK_SECTION, true) == VK_GRAVE
+    assert swap_iso(0, true) == 0
+
+    assert vk_of_for(96, false) == .Some(VK_GRAVE)
+    assert vk_of_for(96, true) == .Some(VK_SECTION)
+    assert vk_of_for(167, false) == .Some(VK_SECTION)
+    assert vk_of_for(167, true) == .Some(VK_GRAVE)
+    assert code_of_vk_for(VK_GRAVE, false) == .Some(96)
+    assert code_of_vk_for(VK_SECTION, true) == .Some(96)
+    assert code_of_vk_for(VK_SECTION, false) == .Some(167)
+    assert code_of_vk_for(VK_GRAVE, true) == .Some(167)
+
     assert vk_of(167) == .Some(VK_SECTION)
     assert code_of_vk(VK_SECTION) == .Some(167)
     assert parse("ctrl+section") == .Some(.Some(pulse.keys.Chord { ctrl: true, code: 167 }))
