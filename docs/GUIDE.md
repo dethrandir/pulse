@@ -120,6 +120,7 @@ The panel has no settings of its own. Each change is written to `~/.config/pulse
 notifications = false        # no desktop notifications
 reduced_motion = true        # still marks instead of sliding, shaking and beating
 always_show_bar = true       # the header bar stays in view
+heart_rate = 10              # beats a minute under it, 50 by default, 0 for a still line
 border = false               # no thin line around the window
 font = "Hack"
 font_size = 12.5
@@ -171,7 +172,7 @@ With `reduced_motion` no effect plays, a failed command gets a red bar beside it
 
 ## Header bar and menu
 
-The header bar is Pulse's own. It stays hidden until the pointer comes near the top edge, then slides over the terminal without moving a row. The line under it is a live heartbeat. With `always_show_bar = true` it stays, and the terminal begins below it. This works on Wayland. On X11 you get the desktop's title bar.
+The header bar is Pulse's own. It stays hidden until the pointer comes near the top edge, then slides over the terminal without moving a row. The line under it is a live heartbeat; `heart_rate` (0 to 120) sets how often it beats. With `always_show_bar = true` it stays, and the terminal begins below it. This works on Wayland. On X11 you get the desktop's title bar.
 
 A thin border surrounds windows and the drop-down: red while the window has the keyboard, grey otherwise. A maximized window has none. `border = false` turns it off.
 

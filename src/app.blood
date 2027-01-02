@@ -146,6 +146,7 @@ fn App.under(app: App, x: f32, y: f32) -> Option<u64> {
 fn App.settle_motion(mut app: App) {
     let calm = app.set.calm
     app.frame.calm = calm
+    app.frame.rate = app.set.heart_rate
     app.menu.calm = calm
     app.digest.calm = calm
     app.digest.wake()

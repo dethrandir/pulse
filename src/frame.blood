@@ -22,8 +22,11 @@ const CROSS_W: f32 = 22.0
 pub const FLASH_NS: u64 = 900000000
 /// How long it shows after news from another tab.
 pub const NEWS_NS: u64 = 1800000000
-/// 50 beats a minute: a heart at rest.
+/// The length a beat is drawn for, with its rest: 50 a minute. A faster heart runs through it quicker,
+/// a slower one only rests longer.
 const BEAT_EVERY_MS: u64 = 1200
+/// From here on a beat is a flat line.
+const SPENT_MS: u64 = 1000
 /// Between two beats the line lies flat. A still bar keeps that shape.
 const FLAT_MS: u64 = 1100
 /// A still bar is drawn this often, for what changes on its tabs.
@@ -67,6 +70,8 @@ pub struct Tab { pub desk: u64, pub name: str, pub here: bool, pub note: pulse.n
     pub shown: f32 = 0.0
     /// No sliding and no heartbeat.
     pub calm: bool = false
+    /// Beats a minute. 0 keeps the line flat.
+    pub rate: u64 = 50
     /// The frame of the drop-down: it cannot be moved or sized, closing hides it, and it has a pin.
     pub drop: bool = false
     /// The pin is in, so the drop-down stays when the focus leaves.
@@ -192,7 +197,7 @@ pub fn Frame.step(mut f: Frame, now: u64) -> bool {
     f.shown = next
     if next <= 0.0 { f.born = 0; return moved }
     let resting = f.rests()
-    if f.calm || (resting && !f.awake) {
+    if f.calm || (resting && (!f.awake || f.rate == 0)) {
         let flat = f.beat == FLAT_MS
         f.beat = FLAT_MS
         f.born = 0
@@ -202,9 +207,12 @@ pub fn Frame.step(mut f: Frame, now: u64) -> bool {
     }
     // The heart beats only while the bar is in view, so a hidden bar costs nothing.
     if resting && !moved && now - std.num.min(now, f.drawn) < REST_NS { return false }
-    f.drawn = now
     if f.born == 0 { f.born = now }
-    f.beat = (now - std.num.min(now, f.born)) / 1000000
+    let was = f.beat
+    f.beat = phase((now - std.num.min(now, f.born)) / 1000000, f.rate)
+    // Between two beats nothing on the line moves.
+    if resting && !moved && was == FLAT_MS && f.beat == FLAT_MS && now - std.num.min(now, f.drawn) < STILL_NS { return false }
+    f.drawn = now
     true
 }
 
@@ -216,7 +224,12 @@ pub fn Frame.due(f: Frame, now: u64, step_ms: u64) -> Option<u64> {
     if f.moving() { return .Some(std.num.min(4, step_ms)) }
     if f.calm { return if f.hide_at > now { .Some((f.hide_at - now) / 1000000 + 1) } else { .None } }
     if f.rests() {
-        if !f.awake { return .None }
+        if !f.awake || f.rate == 0 { return .None }
+        if f.born != 0 && f.beat == FLAT_MS {
+            let every = 60000 / f.rate
+            let t = (now - std.num.min(now, f.born)) / 1000000 % every
+            if phase(t, f.rate) == FLAT_MS { return .Some(every - t) }
+        }
         return .Some(std.num.max((REST_NS - std.num.min(REST_NS, now - std.num.min(now, f.drawn))) / 1000000, 1))
     }
     if f.shown > 0.0 { return .Some(step_ms) }
@@ -403,6 +416,15 @@ priv fn part(ms: u64, from: u64, to: u64) -> f32 {
     if ms <= from { 0.0 } else if ms >= to { 1.0 } else { (ms - from).to_f32() / (to - from).to_f32() }
 }
 
+/// Where in its beat the heart is after `ms`, for `pulse_at`.
+priv fn phase(ms: u64, rate: u64) -> u64 {
+    if rate == 0 { return FLAT_MS }
+    let every = 60000 / rate
+    let t = ms % every
+    let at = if every < BEAT_EVERY_MS { t * BEAT_EVERY_MS / every } else { t }
+    if at >= SPENT_MS { FLAT_MS } else { at }
+}
+
 /// The heartbeat at one moment. It rests as a flat line before the next beat.
 priv fn pulse_at(ms: u64) -> Trace {
     let t = ms % BEAT_EVERY_MS
@@ -543,6 +565,24 @@ test "the heart draws a beat, then rests flat before the next" {
     let rest = pulse_at(1100)
     assert rest.height == 0.0 && rest.glow == 0.0
     assert pulse_at(BEAT_EVERY_MS + 150).drawn == pulse_at(150).drawn
+}
+
+test "the heart beats as often as it is told, and sleeps in between" {
+    // A slow heart draws the same beat and rests longer, a fast one fits it in.
+    assert phase(300, 10) == 300 && phase(1000, 10) == FLAT_MS && phase(5999, 10) == FLAT_MS && phase(6300, 10) == 300
+    assert phase(250, 120) == 600 && phase(499, 120) == FLAT_MS && phase(500, 120) == 0
+    assert phase(300, 50) == 300 && phase(12345, 0) == FLAT_MS
+    let f = Frame { own: true, w: 900.0, h: 600.0, pinned: true, shown: 1.0, rate: 10 }
+    let ms: u64 = 1000000
+    let start = ms * 1000
+    assert f.step(start) && f.step(start + 60 * ms)
+    assert f.due(start + 60 * ms, 5) == .Some(50)
+    // The flat line is drawn once. Then nothing until the next beat.
+    assert f.step(start + 1000 * ms) && !f.step(start + 1060 * ms)
+    assert f.due(start + 1060 * ms, 5) == .Some(4940)
+    assert f.step(start + 6000 * ms) && f.beat == 0
+    f.rate = 0
+    assert f.step(start + 6100 * ms) && !f.step(start + 6200 * ms) && f.due(start + 6200 * ms, 5) is .None
 }
 
 test "tabs share the bar and leave the buttons free" {

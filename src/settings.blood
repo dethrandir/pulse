@@ -8,6 +8,7 @@ const SIZE_MIN: f64 = 6.0
 const SIZE_MAX: f64 = 72.0
 const FPS_MIN: i64 = 10
 const FPS_MAX: i64 = 1000
+const HEART_MAX: i64 = 120
 /// Percent of the screen. Smaller would leave no room to work in.
 const WIDTH_MIN: i64 = 30
 const HEIGHT_MIN: i64 = 20
@@ -18,6 +19,8 @@ pub struct Settings {
     pub calm: bool = false
     /// The header bar stays in view.
     pub top_bar: bool = false
+    /// Beats a minute of the line under the header bar. 0 keeps it still.
+    pub heart_rate: u64 = 50
     /// A thin line around the window.
     pub border: bool = true
     /// Empty means Pulse's own choice.
@@ -146,6 +149,12 @@ pub fn read(text: str, old: Settings, turkish: bool) -> Reading {
             if n == 0 || (n >= FPS_MIN && n <= FPS_MAX) { r.set.max_fps = n.to_u64() } else {
                 r.set.max_fps = old.max_fps
                 r.faults.push(if turkish { "$at: max_fps 0 ya da 10 ile 1000 arasında bir tam sayı olmalı" } else { "$at: max_fps must be 0 or a whole number from 10 to 1000" })
+            }
+        } else if e.key == "heart_rate" {
+            let n: i64 = match e.value { .Int { v } => v, _ => -1 }
+            if n >= 0 && n <= HEART_MAX { r.set.heart_rate = n.to_u64() } else {
+                r.set.heart_rate = old.heart_rate
+                r.faults.push(if turkish { "$at: heart_rate 0 ile $HEART_MAX arasında bir tam sayı olmalı" } else { "$at: heart_rate must be a whole number from 0 to $HEART_MAX" })
             }
         } else if e.key == "effects" && e.value is .Table { .. } {
             if e.value is .Table { entries: picks } { for c in picks { pick(c, text, old, turkish, mut r) } }
@@ -470,6 +479,9 @@ const TEMPLATE_TR: str = r##"# Pulse ayarları. Kaydedince hemen uygulanır, Pul
 # Üst çubuğu hep açık tutar. Yoksa fare üst kenara yaklaşınca gelir.
 #always_show_bar = false
 
+# Üst çubuğun altındaki çizginin dakikadaki atış sayısı, en çok 120. 0 çizgiyi durgun bırakır.
+#heart_rate = 50
+
 # Pencerenin ince çerçevesi: yazdığın pencerede kırmızı, diğerlerinde gri.
 #border = true
 
@@ -545,6 +557,9 @@ const TEMPLATE: str = r##"# Pulse settings. They apply as soon as you save, no r
 
 # Keeps the header bar in view. Otherwise it comes when the pointer is near the top edge.
 #always_show_bar = false
+
+# Beats a minute of the line under the header bar, at most 120. 0 keeps it still.
+#heart_rate = 50
 
 # The thin border of the window: red where you type, grey elsewhere.
 #border = true
@@ -718,6 +733,15 @@ test "unknown names and shared keys are reported" {
     let r = read("fnot = 1\n[keys]\nzom = \"alt+z\"\nzoom = \"alt+q\"\n", Settings {}, false)
     assert r.faults.len() == 3
     assert r.faults[0].contains("line 1") && r.faults[1].contains("line 3") && r.faults[2].contains("new_pane")
+}
+
+test "heart_rate takes 0 to 120, and keeps the old one otherwise" {
+    assert read("", Settings {}, false).set.heart_rate == 50
+    assert read("heart_rate = 0\n", Settings {}, false).set.heart_rate == 0 && read("heart_rate = 12\n", Settings {}, false).set.heart_rate == 12
+    for bad in ["heart_rate = -1\n", "heart_rate = 121\n", "heart_rate = 7.5\n", "heart_rate = true\n"] {
+        let r = read(bad, Settings { heart_rate: 20 }, true)
+        assert r.set.heart_rate == 20 && r.faults.len() == 1
+    }
 }
 
 test "max_fps takes 0 or a sensible rate, and keeps the old one otherwise" {

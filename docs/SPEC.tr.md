@@ -15,7 +15,7 @@ Hedef ortam: Fedora, KDE, Wayland. [Ö]
 - Programların bastığı renkler değiştirilmez. Efektler çerçevede, imleçte ve geçişlerde olur; tek istisna kısa hata glitch'idir. [Ö]
 - Pulse teması: siyah zemin, kan kırmızısı yalnız vurgularda. [K]
 - Pencere başlığını masaüstü değil Pulse çizer (Wayland'da client-side). Taşıma, kenardan boyutlandırma, küçültme, büyütme ve kapatma da Pulse'ındır. [K]
-- Başlık çubuğu ile üst çubuk aynı şeydir: siyah zemin, altında kan kırmızısı bir kalp atışı çizgisi. Çizgi çubuk inerken soldan sağa çizilir. [Ö] Çubuk açıkken nabız gerçekten atar: dakikada 50 atış, çubuk gizliyken hiçbir şey çizilmez. [K: animasyon; Ö: hız]
+- Başlık çubuğu ile üst çubuk aynı şeydir: siyah zemin, altında kan kırmızısı bir kalp atışı çizgisi. Çizgi çubuk inerken soldan sağa çizilir. [Ö] Çubuk açıkken nabız gerçekten atar: dakikada 50 atış (`heart_rate`, 0-120; 0 durgun çizgi), çubuk gizliyken hiçbir şey çizilmez. [K: animasyon; Ö: hız]
 - `ui` paketi Linux'ta bunu desteklemediği için küçük yamalı bir [fork](https://github.com/dethrandir/blood/tree/pulse/client-side-frame) kullanılır. X11'de masaüstünün başlığı kalır. [D]
 - Çubuk üst kenarın 14 puan yakınında iner. Fare aşağı inince 0,35 saniye, pencereden çıkınca 1,5 saniye bekler. Hızlı bir hareketle üstten taşmak da çubuğu çağırır. [K: kolay olması; Ö: sayılar]
 - Üst çubuk gizlidir, fare üst kenara gidince üstte belirir. Belirirken terminal satırları kaymaz. [K; kaymama Ö]
@@ -164,7 +164,7 @@ Başka sekmeden haber gelince: [Ö]
 - **Panel:** bütün ayarlar dört bölümdedir: Genel, Efektler, Tuşlar, Açılır uçbirim. Fareyle ya da Tab, oklar, Enter ve boşlukla kullanılır; Esc veya Ctrl+, kapatır. Açıkken yazılan hiçbir şey programa gitmez, programlar arkada çalışmayı sürdürür. Odak gidince kapanmaz. Açılır uçbirim gizlenip dönünce panel yerindedir.
 - **Tek kaynak dosyadır:** paneldeki her değişiklik `pulse.toml`'da yalnız o satırı değiştirir ve hemen uygulanır; yorumlar, sıra, boşluklar ve tanınmayan anahtarlar aynen kalır. Yazmadan hemen önce dosya yeniden okunur. Varsayılana dönen ayarın satırı yoruma çevrilir (`#border = true`). Güvenle değiştirilemiyorsa (ör. TOML bozuksa) hiçbir şey yazılmaz, panel nedenini söyler.
 - **Metin dosyası:** paneldeki "Metin dosyasını aç" düğmesi eskisi gibidir: dosya yoksa açıklamalı bir örnek yazılır ve varsayılan düzenleyicide açılır.
-- **Ayarlar:** `notifications`, `reduced_motion`, `font`, `font_size` (6-72), `max_fps` (0 ya da 10-1000). [K: bildirim, hareket, boyut, tuşlar; Ö: font]
+- **Ayarlar:** `notifications`, `reduced_motion`, `font`, `font_size` (6-72), `max_fps` (0 ya da 10-1000), `heart_rate` (0-120). [K: bildirim, hareket, boyut, tuşlar; Ö: font]
 - **`[keys]`:** `new_pane`, `close_pane`, `zoom`, `latest_news`, `bring_back`, `pin`, `settings`; oklarla `focus` ve `move`; 1-9 ile `workspace` ve `send`. `""` tuşu kapatır. `settings` için Ctrl+, seçildi: klasik uçbirimde kendine ait bir kodu yoktur, kabuklar ona iş vermez. Ctrl, Alt veya Super içermeyen tuş kabul edilmez (F1-F12 hariç), yoksa o harf yazılamaz.
 - **Uygulanması:** Pulse dosyaya yarım saniyede bir bakar ve art arda iki bakışta aynı olan yeni içeriği uygular. Böylece yarım kaydedilmiş dosya okunmaz. Açık paneller kapanmaz.
 - **Hata:** satır numarasıyla bantta yazar, Pulse arkadaysa bildirim de gelir. Yanlış ayar eski değerinde kalır, diğerleri uygulanır. TOML bozuksa hiçbir şey değişmez. Dosya düzelince mesaj kalkar.
