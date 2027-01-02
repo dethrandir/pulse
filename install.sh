@@ -972,7 +972,7 @@ linux_main() {
     pkg_arch=
     if [ "$install_kind" = package ]; then
         pkg_arch=$(linux_detect_arch)
-        linux_check_glibc "${PULSE_MIN_GLIBC:-2.35}"
+        linux_check_glibc "${PULSE_MIN_GLIBC:-2.34}"
     fi
 
     if [ "$install_kind" = build ] || [ "$install_kind" = binary ]; then

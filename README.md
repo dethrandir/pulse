@@ -136,7 +136,7 @@ curl -fsSL https://raw.githubusercontent.com/dethrandir/pulse/main/install.sh | 
 
 Uninstall removes what the script installed and keeps your settings in `~/.config/pulse-terminal`.
 
-You need a 64-bit Linux desktop (`x86_64` or `aarch64`), glibc 2.35 or newer, a Vulkan loader and GPU driver, and the usual desktop libraries (`wayland-client`, `xkbcommon`, `cairo`, `xcb`, `xcb-randr`, `harfbuzz`, `fontconfig`, `freetype`). If a library is missing, the installer stops before installing and names the package for your distro. Colour emoji also need cairo 1.18 and a colour emoji font. The shell features need zsh or bash. On X11 you get the desktop's title bar instead of the header bar.
+You need a 64-bit Linux desktop (`x86_64` or `aarch64`), glibc 2.34 or newer, a Vulkan loader and GPU driver, and the usual desktop libraries (`wayland-client`, `xkbcommon`, `cairo`, `xcb`, `xcb-randr`, `harfbuzz`, `fontconfig`, `freetype`). If a library is missing, the installer stops before installing and names the package for your distro. Colour emoji also need cairo 1.18 and a colour emoji font. The shell features need zsh or bash. On X11 you get the desktop's title bar instead of the header bar.
 
 The Linux package is tested in CI containers on Ubuntu 22.04, Ubuntu 24.04 (`x86_64` and `aarch64`), Debian 12, Debian 13, Fedora 43, and Arch Linux.
 

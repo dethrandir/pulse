@@ -391,13 +391,15 @@ if command -v weston >/dev/null 2>&1; then
     rt="$work/xdg-rt"
     mkdir -m 700 "$rt"
     wl_sock="wl-pulse-test"
-    # Support both weston <= 10 (headless-backend.so) and weston >= 11 (headless).
+    # Support both weston <= 10 (headless-backend.so / --use-pixman) and weston >= 11 (headless / --renderer=pixman).
     weston_backend="headless"
-    if ! weston --help 2>&1 | grep -q 'headless'; then
+    weston_renderer="--renderer=pixman"
+    if weston --help 2>&1 | grep -q 'headless-backend\.so'; then
         weston_backend="headless-backend.so"
+        weston_renderer="--use-pixman"
     fi
     env -i XDG_RUNTIME_DIR="$rt" HOME="$sh_home" WLR_RENDERER=pixman \
-        weston --backend="$weston_backend" --renderer=pixman --width=1024 --height=640 \
+        weston --backend="$weston_backend" "$weston_renderer" --width=1024 --height=640 \
         --socket="$wl_sock" --no-config --debug > "$work/weston.log" 2>&1 &
     weston_pid=$!
     for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
