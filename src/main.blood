@@ -89,8 +89,13 @@ priv fn apply(text: str, mut app: App, mut sh: ui.Window, now: u64, mut asked: V
     }
     let dress = face != app.kit.face || set.size != app.set.size
     let before = std.mem.replace(mut app.set, move set)
-    if app.drop is .Some(_) && pulse.host.native_frame() {
-        sync_drop_hotkey(mut app, mut sh)
+    if pulse.host.native_frame() {
+        if app.drop is .Some(_) {
+            sync_drop_hotkey(mut app, mut sh)
+        } else if app.set.drop_hotkey != before.drop_hotkey {
+            app.hotkey_fault = ""
+            app.hotkey_wait_until = now + 3000000000
+        }
     }
     open_book(before, mut app)
     app.settle_motion()
@@ -134,16 +139,23 @@ priv fn hotkey_keycap(hotkey: Option<pulse.keys.Chord>) -> str needs { pulse.hos
     pulse.host.key_label(vk)
 }
 
-priv fn read_hotkey_error(app: App) -> str needs { std.sys.Fs } {
-    if !pulse.host.native_frame() { return "" }
-    if app.drop is .Some(_) { return app.hotkey_fault.clone() }
-    if app.hotkey_status_path.len() == 0 { return "" }
+priv fn read_hotkey_status(app: App) -> (bool, str) needs { std.sys.Fs } {
+    if !pulse.host.native_frame() { return (true, "") }
+    if app.drop is .Some(_) { return (true, app.hotkey_fault.clone()) }
+    if app.hotkey_status_path.len() == 0 { return (false, "") }
     let bytes = match try std.sys.Fs.read_regular_bounded(app.hotkey_status_path, 4096) {
         .Ok(b) => b
-        .Err(_) => return ""
+        .Err(_) => return (false, "")
     }
     let text = std.text.from_utf8_lossy(bytes.view_of())
-    pulse.hotkey.parse_status_error(text) ?? ""
+    let spec = match app.set.drop_hotkey { .Some(c) => pulse.keys.spelled(c), .None => "" }
+    if !pulse.hotkey.status_matches(text, spec) { return (false, "") }
+    (true, pulse.hotkey.parse_status_error_for(text, spec) ?? "")
+}
+
+priv fn read_hotkey_error(app: App) -> str needs { std.sys.Fs } {
+    let (_, err) = read_hotkey_status(app)
+    err
 }
 
 priv fn sync_drop_hotkey(mut app: App, mut sh: ui.Window) needs { ui.WindowHost, std.sys.Fs, pulse.host.RuntimeSys } {
@@ -366,16 +378,20 @@ priv fn own_effects(dir: str) -> Vec<str> needs { std.sys.Fs } {
 }
 
 /// Opens the settings panel on what the file holds now, and asks for the fonts without waiting.
-priv fn open_panel(mut app: App, file: pulse.settings.File, mut hunting: Vec<std.sys.Thread<Vec<str>>>) needs { std.sys.Fs, std.sys.Process, std.sys.Threads, pulse.host.FontSys, pulse.host.RuntimeSys, ui.desktop.Host } {
+priv fn open_panel(mut app: App, file: pulse.settings.File, mut hunting: Vec<std.sys.Thread<Vec<str>>>) needs { std.sys.Fs, std.sys.Process, std.sys.Threads, pulse.host.FontSys, pulse.host.RuntimeSys, std.sys.Clock, ui.desktop.Host } {
     let p = pulse.panel.new(app.menu.turkish)
     p.take(file.read_now() ?? app.source)
     for f in app.said { p.faults.push(f.clone()) }
     for f in app.book.faults() { p.faults.push(f.clone()) }
-    if app.hotkey_fault.len() > 0 { p.faults.push(app.hotkey_fault.clone()) }
     p.autostart = pulse.host.autostart(0)
     p.drop_hotkey_label = hotkey_keycap(app.set.drop_hotkey)
-    p.drop_hotkey_error = read_hotkey_error(app)
-    if p.drop_hotkey_error.len() > 0 && app.drop is .None { p.faults.push(p.drop_hotkey_error.clone()) }
+    let (matched, hk_err) = read_hotkey_status(app)
+    if app.drop is .None && pulse.host.native_frame() && !matched {
+        app.hotkey_wait_until = std.sys.Clock.now() + 3000000000
+    }
+    app.hotkey_fault = if app.drop is .Some(_) { app.hotkey_fault.clone() } else { hk_err.clone() }
+    p.drop_hotkey_error = if app.drop is .Some(_) { app.hotkey_fault.clone() } else { hk_err }
+    if p.drop_hotkey_error.len() > 0 { p.faults.push(p.drop_hotkey_error.clone()) }
     p.own = own_effects(app.book.dir)
     for f in app.fonts { p.fonts.push(f.clone()) }
     if p.fonts.len() > 0 { p.fonts_state = .Found }
@@ -676,6 +692,21 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
             }
             if app.book.look(now, app.menu.turkish) { complain(mut app, sh, now, mut asked) }
         }
+        if app.drop is .None && pulse.host.native_frame() && app.hotkey_wait_until != 0 {
+            if now >= app.hotkey_wait_until {
+                app.hotkey_wait_until = 0
+            } else {
+                let (matched, hk_err) = read_hotkey_status(app)
+                if matched {
+                    app.hotkey_wait_until = 0
+                    if hk_err != app.hotkey_fault {
+                        app.hotkey_fault = hk_err
+                        complain(mut app, sh, now, mut asked)
+                        app.dirty = true
+                    }
+                }
+            }
+        }
         if app.digest.age(app.awake, now) { app.settle(now, mut asked) }
         if app.events.len() > 0 {
             api.tell(app.events.view_of())
@@ -772,7 +803,7 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
         }
         // With nothing that goes by the clock, only news wakes the window.
         let timed = visible && (app.timed() || sh.has_pending_submit())
-        let idle = if restless || opts.typed is .Some(_) || opts.shot is .Some(_) || timed || shells.leaving.len() > 0 || api.waiting() || ctl.waiting() || (pulse.host.native_frame() && alerts.waiting(now)) { FALLBACK_MS } else { REST_MS }
+        let idle = if restless || opts.typed is .Some(_) || opts.shot is .Some(_) || timed || shells.leaving.len() > 0 || api.waiting() || ctl.waiting() || app.hotkey_wait_until != 0 || (pulse.host.native_frame() && alerts.waiting(now)) { FALLBACK_MS } else { REST_MS }
         let step = pace.step_ms()
         let wait = if flooded { 0 } else if !visible { idle } else if moving { step } else { std.num.min(app.digest.due(step) ?? idle, app.frame.due(now, step) ?? idle) }
         if hold is .Some(ms) { if visible { wait = std.num.min(wait, ms) } }

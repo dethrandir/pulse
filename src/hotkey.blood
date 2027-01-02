@@ -122,12 +122,20 @@ pub fn fault_message(spelled: str, turkish: bool) -> str {
 
 pub fn format_status(ok: bool, spec: str, shown: str, turkish: bool) -> str {
     if spec.len() == 0 { return "off\n" }
-    if ok { "ok $spec\n" } else { "error ${fault_message(if shown.len() > 0 { shown } else { spec }, turkish)}\n" }
+    if ok { "ok $spec\n" } else { "error $spec\t${fault_message(if shown.len() > 0 { shown } else { spec }, turkish)}\n" }
 }
 
-pub fn parse_status_error(text: str) -> Option<str> {
+pub fn status_matches(text: str, current_spec: str) -> bool {
     let line = text.trim()
-    if line.starts_with("error ") { .Some(line[6..line.len()].clone()) } else { .None }
+    if current_spec.len() == 0 { return line == "off" }
+    line == "ok $current_spec" || line.starts_with("error $current_spec\t")
+}
+
+pub fn parse_status_error_for(text: str, current_spec: str) -> Option<str> {
+    if current_spec.len() == 0 { return .None }
+    let line = text.trim()
+    let prefix = "error $current_spec\t"
+    if line.starts_with(prefix) { .Some(line[prefix.len()..line.len()].clone()) } else { .None }
 }
 
 test "default hotkey parses to physical grave key below Esc" {
@@ -187,12 +195,19 @@ test "display label and hint follow the active keyboard layout" {
     assert position_hint(.Some(pulse.keys.Chord { ctrl: true, code: 117 }), "u", false) == ""
 }
 
-test "hotkey status file encodes ok, off, and errors" {
+test "hotkey status file encodes ok, off, and errors keyed by shortcut" {
     assert format_status(true, "ctrl+`", "⌃`", false) == "ok ctrl+`\n"
     assert format_status(true, "", "", false) == "off\n"
+    assert status_matches("ok ctrl+`\n", "ctrl+`")
+    assert !status_matches("ok ctrl+`\n", "shift+super+u")
+    assert status_matches("off\n", "")
+    assert !status_matches("off\n", "ctrl+`")
     let bad = format_status(false, "shift+super+y", "⇧⌘Y", false)
-    assert bad.starts_with("error ")
-    assert parse_status_error(bad) == .Some(fault_message("⇧⌘Y", false))
-    assert parse_status_error("ok ctrl+`\n") is .None
-    assert parse_status_error("off\n") is .None
+    assert bad.starts_with("error shift+super+y\t")
+    assert status_matches(bad, "shift+super+y")
+    assert !status_matches(bad, "ctrl+`")
+    assert parse_status_error_for(bad, "shift+super+y") == .Some(fault_message("⇧⌘Y", false))
+    assert parse_status_error_for(bad, "ctrl+`") is .None
+    assert parse_status_error_for("ok ctrl+`\n", "ctrl+`") is .None
+    assert parse_status_error_for("off\n", "") is .None
 }

@@ -58,6 +58,8 @@ struct App {
     hotkey_bound_chord: Option<pulse.keys.Chord> = .None
     /// Path to the session drop-down's hotkey status file.
     hotkey_status_path: str = ""
+    /// Deadline until which a normal macOS window polls the helper's hotkey status file.
+    hotkey_wait_until: u64 = 0
     /// The settings panel, while it is open.
     panel: Option<pulse.panel.Panel> = .None
     /// What the panel wants written.

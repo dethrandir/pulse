@@ -80,7 +80,7 @@ grep -Eq '^drop-info label=unpinned-after-blur .* visible=0 ' "$out/dropdown.log
 grep -Eq '^drop-info label=shown-60x35 .* visible=1 .* topGap=0\.0 ' "$out/dropdown.log"
 grep -Eq '^hotkey-status label=initial ok ctrl\+`$' "$out/dropdown.log"
 grep -Eq '^conflict-lock vk=16 mods=3 status=0$' "$out/dropdown.log"
-grep -Eq '^hotkey-status label=conflict error ' "$out/dropdown.log"
+grep -Eq '^hotkey-status label=conflict error shift\+super\+y	' "$out/dropdown.log"
 grep -Eq '^hotkey-status label=live-change ok shift\+super\+u$' "$out/dropdown.log"
 for picture in drop-default drop-pinned drop-unpinned drop-60x35 drop-settings drop-hotkey-conflict; do
     test -s "$out/$picture.png"
