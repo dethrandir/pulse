@@ -436,6 +436,11 @@ pub fn File.ready(f: File, turkish: bool) -> bool needs { std.sys.Fs } {
         let target = std.sys.Fs.resolve(f.path)?
         if std.sys.Fs.exists(target)? { return true }
         if target == f.path { return f.create(turkish) }
+        if pulse.host.native_frame() {
+            let end = target.len()
+            while end > 0 && target.byte(end - 1) != 47u8 { end -= 1 }
+            if end > 1 { std.sys.Fs.make_dir_all(target[0..end - 1])? }
+        }
         std.sys.Fs.write_atomic(target, std.bytes.of_str(template(turkish)))?
         true
     } catch { std.sys.IoError { .. } => false }
