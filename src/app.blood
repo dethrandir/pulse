@@ -398,7 +398,7 @@ priv fn draw(app: App, mut v: ui.View<u8>) {
             }
         }
         v.col("line", ui.Box.fill().with_style(top)) { mut v =>
-            v.canvas("beat", ui.Size { w, h }, |mut c, _| pulse.drop.paint(d, w, h, mut c))
+            v.canvas("line", ui.Size { w, h }, |mut c, _| pulse.drop.paint(d, w, h, mut c))
         }
     }
 }

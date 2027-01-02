@@ -1,6 +1,5 @@
 /// The drop-down: a Pulse of its own that hangs from the top of the screen and comes and goes with
-/// `pulse toggle`. There is one to a session. A heartbeat runs along the top edge and pulls the
-/// terminal down; on the way out the terminal is drawn back into the line, which goes flat.
+/// `pulse toggle`. There is one to a session. It slides down from the edge and back behind it.
 ///
 /// Its state and its shapes are pure arithmetic. The process that shows it, and the callers that
 /// reach it over its socket, are below them.
@@ -8,8 +7,6 @@ namespace pulse.drop
 
 const IN_MS: f32 = 260.0
 const OUT_MS: f32 = 180.0
-/// The beat rises and dies down within this when the drop-down changes its mind.
-const SWELL_MS: f32 = 90.0
 /// A longer pause between two frames is a stall, and must not swallow the animation.
 const STEP_NS: u64 = 50000000
 /// Focus lost this soon after showing is weighed only once this time is over.
@@ -17,9 +14,7 @@ const SHY_NS: u64 = 200000000
 /// A shortcut may take the focus away before its toggle arrives. A toggle this soon after the
 /// drop-down left by itself was meant to hide it.
 const ECHO_NS: u64 = 250000000
-/// How high the beat stands, and how far below the top edge the line starts.
-const REACH: f32 = 22.0
-/// The strip below the panes that the resting line takes.
+/// The strip below the panes that the line along the bottom takes.
 pub const FOOT: f32 = 2.0
 
 @derive(Copy)
@@ -28,8 +23,6 @@ pub struct Drop {
     pub want: bool = false
     /// How far in it is, from 0 (gone) to 1. Both directions pass the same picture.
     pub p: f32 = 0.0
-    /// The height of the beat, which dies while leaving.
-    pub swell: f32 = 0.0
     /// It stays when the focus goes elsewhere.
     pub pinned: bool = false
     pub focused: bool = false
@@ -53,10 +46,7 @@ pub fn Drop.show(mut d: Drop, now: u64) {
     d.fled_at = 0
     d.had = d.focused
     d.again = !d.focused
-    if d.p <= 0.0 {
-        d.swell = 1.0
-        d.at = 0
-    }
+    if d.p <= 0.0 { d.at = 0 }
 }
 
 pub fn Drop.hide(mut d: Drop) {
@@ -111,12 +101,10 @@ pub fn Drop.step(mut d: Drop, now: u64, calm: bool) -> bool {
     let before = d.p
     if calm {
         d.p = goal
-        d.swell = 0.0
     } else {
         let slow = std.num.max(d.slow, 1.0)
         let by = gone.to_f32() / 1000000.0 / slow
         d.p = toward(d.p, goal, by / (if d.want { IN_MS } else { OUT_MS }))
-        d.swell = toward(d.swell, goal, by / SWELL_MS)
     }
     // At rest the next change starts a clock of its own.
     if d.p == goal { d.at = 0 }
@@ -127,67 +115,18 @@ priv fn toward(from: f32, to: f32, by: f32) -> f32 {
     if from < to { std.num.min(from + by, to) } else { std.num.max(from - by, to) }
 }
 
-/// How much of the height is down, from 0 to 1. The beat crosses first, then pulls, and the
-/// terminal settles with a second, smaller beat.
+/// How much of the height is down, from 0 to 1: quick at the edge of the screen, gentle at the end.
 pub fn reveal(p: f32) -> f32 {
-    let u = pulse.motion.through(p, 0.2, 1.0)
-    if u <= 0.0 { return 0.0 }
-    if u >= 1.0 { return 1.0 }
-    if u < 0.72 {
-        let left = 1.0 - u / 0.72
-        return 1.0 - left * left * left
-    }
-    1.0 - 0.035 * std.f32.sin((u - 0.72) / 0.28 * 3.14159265)
+    let left = 1.0 - pulse.motion.unit(p)
+    1.0 - left * left * left
 }
 
-/// Where the line is in a surface `h` high: just below the top edge at first, and along the bottom
-/// once everything is down.
-pub fn line_at(p: f32, h: f32) -> f32 {
-    let k = reveal(p)
-    std.num.max(h - 1.0, 0.0) * k + REACH * (1.0 - k)
-}
-
-/// How far across the line has been drawn.
-pub fn head(p: f32) -> f32 { pulse.motion.unit(p / 0.34) }
-
-/// The height of the beat at one moment: full while it crosses, flat as the terminal comes down,
-/// and once more, faintly, as it settles.
-pub fn beat(p: f32, swell: f32) -> f32 {
-    let first = 1.0 - pulse.motion.through(p, 0.3, 0.72)
-    let second = 0.4 * std.f32.sin(pulse.motion.through(p, 0.78, 1.0) * 3.14159265)
-    swell * std.num.max(first, if p < 1.0 { second } else { 0.0 })
-}
-
-priv fn ink(color: u32, alpha: f32) -> ui.Color { ui.Color.from_rgb(color, alpha) }
-
-/// The line and its beat, in a surface `w` by `h`. At rest it is a hairline along the bottom.
+/// The line along the bottom edge, in a surface `w` by `h`. It moves with the terminal.
 pub fn paint(d: Drop, w: f32, h: f32, mut c: ui.canvas.Ctx) {
     if d.p <= 0.0 { return }
-    let y = line_at(d.p, h)
-    let amp = beat(d.p, d.swell) * REACH
-    let front = head(d.p) * w
-    let alpha = pulse.motion.unit(d.p / 0.07)
-    // The glow goes as the line comes to rest.
-    let glow = 1.0 - pulse.motion.through(d.p, 0.85, 1.0)
-    let xs: [f32; 10] = [0.0, 0.36, 0.40, 0.44, 0.47, 0.51, 0.56, 0.59, 0.65, 1.0]
-    let ys: [f32; 10] = [0.0, 0.0, -0.18, 0.0, 0.25, -1.0, 0.55, 0.0, 0.0, 0.0]
-    let tip = y
-    for (width, part) in [(9.0f32, 0.16 * glow), (4.0, 0.4 * glow), (1.6, 1.0)] {
-        if part <= 0.0 { continue }
-        let st = ui.canvas.StrokeStyle { width, ink: ink(pulse.theme.BLOOD, part * alpha) }
-        for i in 0..9u64 {
-            let (ax, bx) = (xs[i] * w, xs[i + 1] * w)
-            if ax >= front { break }
-            let t = pulse.motion.unit((front - ax) / std.num.max(bx - ax, 1.0))
-            let (ay, by) = (y + ys[i] * amp, y + ys[i + 1] * amp)
-            tip = ay + (by - ay) * t
-            c.line(ui.canvas.Pt.new(ax, ay), ui.canvas.Pt.new(ax + (bx - ax) * t, tip), st)
-        }
-    }
-    if front < w {
-        let dot = ui.canvas.StrokeStyle { width: 5.0, ink: ink(0xFFD0D4, alpha) }
-        c.line(ui.canvas.Pt.new(std.num.max(front - 1.0, 0.0), tip), ui.canvas.Pt.new(front + 1.0, tip), dot)
-    }
+    let y = h * reveal(d.p) - 1.0
+    let st = ui.canvas.StrokeStyle { width: 1.6, ink: ui.Color.from_rgb(pulse.theme.BLOOD, 1.0) }
+    c.line(ui.canvas.Pt.new(0.0, y), ui.canvas.Pt.new(w, y), st)
 }
 
 // --- One to a session ---------------------------------------------------------------------------
@@ -403,7 +342,7 @@ test "the animation waits for its first frame and a stall does not swallow it" {
 test "reduced motion has no way in or out" {
     let d = Drop {}
     d.show(T)
-    assert d.step(T, true) && d.p == 1.0 && !d.moving() && d.swell == 0.0
+    assert d.step(T, true) && d.p == 1.0 && !d.moving()
     d.hide()
     assert d.step(T + MS, true) && d.p == 0.0 && !d.seen()
 }
@@ -469,22 +408,10 @@ test "reversed while it still has the keyboard, it keeps its surface" {
     assert d.want && !d.again
 }
 
-test "the line crosses first, then pulls everything down and settles" {
-    assert reveal(0.0) == 0.0 && reveal(0.2) == 0.0 && reveal(1.0) == 1.0
-    assert line_at(0.0, 400.0) == REACH && line_at(1.0, 400.0) == 399.0
-    assert head(0.17) > 0.49 && head(0.34) == 1.0
-    let last = 0.0f32
-    for i in 0..101u64 {
-        let k = reveal(i.to_f32() / 100.0)
-        assert k >= 0.0 && k <= 1.0 && k > last - 0.02
-        last = k
-    }
-    assert reveal(0.93) < 0.98
-}
-
-test "the beat stands while it crosses and is flat at rest and on the way out" {
-    assert beat(0.1, 1.0) == 1.0 && beat(0.76, 1.0) == 0.0 && beat(1.0, 1.0) == 0.0
-    assert beat(0.9, 1.0) > 0.3 && beat(0.1, 0.0) == 0.0
+test "it slides one way only and slows down at the end" {
+    assert reveal(0.0) == 0.0 && reveal(1.0) == 1.0
+    for i in 0..100u64 { assert reveal((i + 1).to_f32() / 100.0) > reveal(i.to_f32() / 100.0) }
+    assert reveal(0.1) > 0.25 && 1.0 - reveal(0.9) < 0.01
 }
 
 test "each display gets its own drop-down, and notify does not call it" {

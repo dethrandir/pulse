@@ -195,7 +195,7 @@ The header bar stays hidden until the pointer comes near the top edge, as in a w
 ```toml
 [drop_down]
 enabled = true     # false: no start at login, and `pulse toggle` only says that it is off
-width = 100        # percent of the screen, 30 to 100
+width = 90         # percent of the screen, 30 to 100
 height = 50        # percent of the screen, 20 to 100
 
 [keys]

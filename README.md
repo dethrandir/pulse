@@ -35,9 +35,9 @@ Nothing here delays a key or moves your real text, and an idle window draws noth
 
 ## Drop-down terminal
 
-![A heartbeat crosses the top edge and pulls the terminal down](docs/images/drop-down.png)
+![The drop-down over another window](docs/images/drop-down.png)
 
-Press `F12` and a terminal comes down from the top of the screen you are on, like Yakuake or a game console: a heartbeat beats across the edge and pulls it down. Press it again and it goes back into the line. Its programs keep running while it is away. It leaves when you click elsewhere, unless you pin it. This needs a compositor with layer-shell, such as KDE Plasma, and the key is set up for KDE; elsewhere, bind `pulse toggle` to a key yourself. [More in the guide](docs/GUIDE.md#drop-down-terminal).
+Press `F12` and a terminal comes down from the top of the screen you are on, like Yakuake or a game console. Press it again and it slides back. Its programs keep running while it is away. It leaves when you click elsewhere, unless you pin it. This needs a compositor with layer-shell, such as KDE Plasma, and the key is set up for KDE; elsewhere, bind `pulse toggle` to a key yourself. [More in the guide](docs/GUIDE.md#drop-down-terminal).
 
 ## Keys to start with
 
