@@ -644,7 +644,15 @@ pub fn Panel.sheet(p: Panel, set: pulse.settings.Settings, w: f32, h: f32, top: 
         s.fixed.push(Piece { at: ui.Rect.new(card.x + cw - pad - BUTTON - 4.0, y, BUTTON + 4.0, names), look: .Step, text: "›", target: .Section(after) })
     }
 
-    let said: str = if p.notice.len() > 0 { p.notice.clone() } else if p.faults.len() > 0 { p.faults[0].clone() } else { "" }
+    let footer_fault = ""
+    if p.notice.len() == 0 {
+        for f in p.faults {
+            if p.section == 3 && p.drop_hotkey_error.len() > 0 && f == p.drop_hotkey_error { continue }
+            footer_fault = f.clone()
+            break
+        }
+    }
+    let said: str = if p.notice.len() > 0 { p.notice.clone() } else { footer_fault }
     let foot: f32 = if said.len() == 0 { 0.0 } else if low { 30.0 } else { 44.0 }
     if foot > 0.0 {
         let fix = p.say("Open the text file", "Metin dosyasını aç")
