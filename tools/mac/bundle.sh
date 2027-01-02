@@ -42,6 +42,13 @@ cp "$root/Pulse.icns" "$drop/Contents/Resources/Pulse.icns"
 cp "$repo/LICENSE" "$app/Contents/Resources/LICENSE"
 cp "$repo/LICENSE" "$drop/Contents/Resources/LICENSE"
 
+mkdir -p "$app/Contents/Resources/fonts/licenses" "$drop/Contents/Resources/fonts/licenses"
+for target in "$app/Contents/Resources/fonts" "$drop/Contents/Resources/fonts"; do
+    cp "$repo/assets/fonts/PulseSymbols-Regular.ttf" "$target/PulseSymbols-Regular.ttf"
+    cp "$repo/assets/fonts/THIRD_PARTY_NOTICES.md" "$target/THIRD_PARTY_NOTICES.md"
+    cp "$repo/assets/fonts/licenses/"* "$target/licenses/"
+done
+
 cp "$root/Info.plist" "$app/Contents/Info.plist"
 cp "$root/PulseDrop-Info.plist" "$drop/Contents/Info.plist"
 
