@@ -77,6 +77,20 @@ static void scenario_start(uint64_t host, NSWindow *window) {
     if (!path) {
         return;
     }
+    NSString *preferred = @"tr_TR.UTF-8";
+    NSString *first = select_utf8_locale(preferred, ^BOOL(NSString *name) { return YES; });
+    NSString *fallback = select_utf8_locale(preferred, ^BOOL(NSString *name) {
+        return [name isEqualToString:@"en_US.UTF-8"];
+    });
+    NSString *generic = select_utf8_locale(preferred, ^BOOL(NSString *name) {
+        return [name isEqualToString:@"UTF-8"];
+    });
+    NSString *none = select_utf8_locale(preferred, ^BOOL(NSString *name) { return NO; });
+    if (![first isEqualToString:preferred] || ![fallback isEqualToString:@"en_US.UTF-8"] ||
+        ![generic isEqualToString:@"UTF-8"] || none) {
+        fprintf(stderr, "UTF-8 locale selection failed\n");
+        exit(EXIT_FAILURE);
+    }
     NSString *source = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:NULL];
     if (!source) {
         fprintf(stderr, "Cannot read native window scenario\n");

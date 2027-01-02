@@ -36,23 +36,32 @@ int32_t pulse_mac_turkish(void) {
     }
 }
 
+static NSString *select_utf8_locale(NSString *candidate, BOOL (^available)(NSString *)) {
+    for (NSString *name in @[candidate, @"en_US.UTF-8", @"UTF-8"]) {
+        if (available(name)) return name;
+    }
+    return nil;
+}
+
 uint64_t pulse_mac_locale(char *out, uint64_t capacity) {
     @autoreleasepool {
         NSLocale *current = NSLocale.currentLocale;
         NSString *preferred = NSLocale.preferredLanguages.firstObject;
         NSLocale *language = preferred ? [[NSLocale alloc] initWithLocaleIdentifier:preferred] : current;
         NSString *candidate = [NSString stringWithFormat:@"%@_%@.UTF-8", language.languageCode, current.countryCode];
-        for (NSString *name in @[candidate, @"en_US.UTF-8", @"UTF-8"]) {
+        NSString *selected = select_utf8_locale(candidate, ^BOOL(NSString *name) {
             const char *bytes = name.UTF8String;
-            if (!bytes || strlen(bytes) > capacity) continue;
-            locale_t locale = newlocale(LC_CTYPE_MASK, bytes, NULL);
-            if (!locale) continue;
+            if (!bytes || strlen(bytes) > capacity) return NO;
+            locale_t locale = newlocale(LC_ALL_MASK, bytes, NULL);
+            if (!locale) return NO;
             freelocale(locale);
-            size_t length = strlen(bytes);
-            memcpy(out, bytes, length);
-            return length;
-        }
-        return capacity + 1;
+            return YES;
+        });
+        if (!selected) return capacity + 1;
+        const char *bytes = selected.UTF8String;
+        size_t length = strlen(bytes);
+        memcpy(out, bytes, length);
+        return length;
     }
 }
 
