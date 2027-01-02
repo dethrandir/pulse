@@ -50,7 +50,17 @@ for pinned in false true; do
 done
 
 for shell in zsh bash; do
-    mkdir -p "$work/$shell-home"
+    shell_home="$work/$shell-home"
+    mkdir -p "$shell_home"
+    if [ "$shell" = zsh ]; then
+        for startup in zshenv zprofile zshrc zlogin; do
+            printf '[ -z "${__BLOOD_TERM_INTEGRATION:-}" ] && printf "%%s\\n" %s >> "$HOME/profile-order"\n' \
+                "$startup" > "$shell_home/.$startup"
+        done
+    else
+        printf '[ -z "${__BLOOD_TERM_INTEGRATION:-}" ] && printf "bash_profile\\n" >> "$HOME/profile-order"\n' \
+            > "$shell_home/.bash_profile"
+    fi
     shell_out="$out/$shell-input"
     mkdir -p "$shell_out"
     (
@@ -59,7 +69,12 @@ for shell in zsh bash; do
         env -i HOME="$work/$shell-home" SHELL="/bin/$shell" TMPDIR="$work" \
             PULSE_MAC_SCENARIO="$root/tools/mac/input.scenario" "$work/pulse-scenario" > input.log 2>&1
     )
-    cp "$work/$shell-home/startup" "$work/$shell-home/input-bytes" "$shell_out/"
+    cp "$shell_home/startup" "$shell_home/input-bytes" "$shell_home/profile-order" "$shell_out/"
+    if [ "$shell" = zsh ]; then
+        printf '%s\n' zshenv zprofile zshrc zlogin | diff - "$shell_out/profile-order"
+    else
+        grep -Fx bash_profile "$shell_out/profile-order"
+    fi
     grep -Eq '^[[:alnum:]_.-]*UTF-8$' "$shell_out/startup"
     grep -Fx "$(realpath "$work/$shell-home")" "$shell_out/startup"
     grep -Eq '(^|:)/usr/bin:/bin(:|$)' "$shell_out/startup"
