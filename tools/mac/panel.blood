@@ -1,0 +1,50 @@
+namespace pulse.mac_probe
+
+extern service Probe {
+    fn identity() -> u64 = "pulse_mac_probe_identity"
+    fn inspect(host: u64) -> u64 = "pulse_mac_probe_inspect"
+}
+
+@derive(Copy, Eq, Show)
+enum Msg { Unused }
+
+priv fn draw(panel: bool, mut view: ui.View<Msg>) {
+    view.col("root", ui.Box { style: view.style(ui.Style { pad: ui.Insets.all(24.0) }) }) { v =>
+        v.text("title", if panel { "Floating panel" } else { "Standard window" }, ui.StyleId.none())
+    }
+}
+
+priv fn run(args: [str]) -> u8 needs { ui.WindowHost, Probe, std.sys.Stdio } {
+    let _ = Probe.identity()
+    let panel = args[0] == "panel"
+    let mode: ui.SurfaceMode = if panel { .FloatingPanel {} } else { .Standard {} }
+    let window = ui.Window.open(400.0, 180.0, "Pulse macOS probe", ui.tokens.Theme.Dark, mode)
+    if !window.is_open() { return 2 }
+    let scene = ui.Scene.open<Msg>(32, 400.0, 180.0)
+    let kind = scene.step_host_with(panel, mut window, draw)
+    let _ = window.present(mut scene, kind, false)
+    let ev = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
+    let first = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0, 32)
+    let _ = window.poll(100, mut first)
+    let _ = Probe.inspect(window.host_handle())
+    let keys = 0u64
+    for _ in 0..20 {
+        let into = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0, 32)
+        let count = window.poll(100, mut into)
+        for i in 0..count {
+            if ev.get(i).kind == ui.engine.EV_KEY { keys += 1 }
+        }
+    }
+    std.sys.Stdio.eprintln("key events: $keys")
+    let saved = window.screenshot(args[1])
+    window.close()
+    if saved { 0 } else { 3 }
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, Probe, std.sys.SystemStdio, std.sys.SystemEnv } {
+        let args = std.os.args()
+        if args.len() < 2 { return 1 }
+        run(args.view_of())
+    }
+}
