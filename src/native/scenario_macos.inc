@@ -1,9 +1,15 @@
 // Compiled only by the native window scenario build.
 extern uint64_t blood_ui_screenshot(uint64_t host, const uint8_t *path, uint64_t path_len);
 
+static EventHotKeyRef scenario_conflict_hk = NULL;
+
 static void scenario_step(uint64_t host, NSWindow *window, NSArray<NSString *> *lines, NSUInteger index) {
     if (index == lines.count) {
-        [window performClose:nil];
+        if ([window isKindOfClass:[NSPanel class]]) {
+            blood_ui_post_event(host, 10, 0, 0, 0);
+        } else {
+            [window performClose:nil];
+        }
         return;
     }
     NSString *line = lines[index];
@@ -63,6 +69,100 @@ static void scenario_step(uint64_t host, NSWindow *window, NSArray<NSString *> *
             fprintf(stderr, "Scenario settings write failed\n");
             exit(EXIT_FAILURE);
         }
+    } else if ([command isEqualToString:@"drop-config"] && fields.count >= 3) {
+        NSString *path = [NSProcessInfo processInfo].environment[@"PULSE_SCENARIO_CONFIG"];
+        NSString *hotkey = fields.count >= 4 ? fields[3] : @"ctrl+`";
+        if ([hotkey isEqualToString:@"EMPTY"]) hotkey = @"";
+        NSString *toml = [NSString stringWithFormat:
+            @"always_show_bar = true\nborder = true\n[drop_down]\nenabled = true\nwidth = %@\nheight = %@\nhotkey = \"%@\"\n",
+            fields[1], fields[2], hotkey];
+        if (!path || ![toml writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:NULL]) {
+            fprintf(stderr, "Scenario drop settings write failed\n");
+            exit(EXIT_FAILURE);
+        }
+    } else if ([command isEqualToString:@"drop-info"] && fields.count == 2) {
+        NSRect f = window.frame;
+        NSScreen *scr = window.screen ?: NSScreen.mainScreen;
+        NSRect vf = scr ? scr.visibleFrame : NSZeroRect;
+        NSRunningApplication *front = NSWorkspace.sharedWorkspace.frontmostApplication;
+        bool bg_hidden = YES;
+        for (NSView *sub in window.contentView.subviews) {
+            if ([sub isMemberOfClass:[NSView class]]) bg_hidden = sub.isHidden;
+        }
+        fprintf(stderr,
+                "drop-info label=%s bundle=%s policy=%ld visible=%d key=%d shadow=%d bg_hidden=%d "
+                "frame=%.0f,%.0f,%.0f,%.0f visibleFrame=%.0f,%.0f,%.0f,%.0f topGap=%.1f "
+                "frontPid=%d frontBundle=%s\n",
+                fields[1].UTF8String,
+                NSBundle.mainBundle.bundleIdentifier.UTF8String ?: "(none)",
+                (long)NSApp.activationPolicy,
+                window.isVisible,
+                window.isKeyWindow,
+                window.hasShadow,
+                bg_hidden,
+                f.origin.x, f.origin.y, f.size.width, f.size.height,
+                vf.origin.x, vf.origin.y, vf.size.width, vf.size.height,
+                scr ? NSMaxY(vf) - NSMaxY(f) : -999.0,
+                front ? (int)front.processIdentifier : 0,
+                front.bundleIdentifier.UTF8String ?: "(none)");
+        fflush(stderr);
+    } else if ([command isEqualToString:@"hotkey-conflict-lock"] && fields.count == 3) {
+        if (scenario_conflict_hk) {
+            UnregisterEventHotKey(scenario_conflict_hk);
+            scenario_conflict_hk = NULL;
+        }
+        UInt32 vk = (UInt32)fields[1].intValue;
+        uint32_t mods = (uint32_t)fields[2].intValue;
+        UInt32 carbon = 0;
+        if (mods & 1u) carbon |= cmdKey;
+        if (mods & 2u) carbon |= shiftKey;
+        if (mods & 4u) carbon |= optionKey;
+        if (mods & 8u) carbon |= controlKey;
+        EventHotKeyID hk = { .signature = 0x54737443u, .id = 999u };
+        OSStatus st = RegisterEventHotKey(vk, carbon, hk, GetApplicationEventTarget(), 0, &scenario_conflict_hk);
+        fprintf(stderr, "conflict-lock vk=%u mods=%u status=%d\n", (unsigned)vk, (unsigned)mods, (int)st);
+        fflush(stderr);
+    } else if ([command isEqualToString:@"hotkey-conflict-unlock"]) {
+        if (scenario_conflict_hk) {
+            UnregisterEventHotKey(scenario_conflict_hk);
+            scenario_conflict_hk = NULL;
+        }
+        fprintf(stderr, "conflict-unlock\n");
+        fflush(stderr);
+    } else if ([command isEqualToString:@"hotkey-event"] && fields.count == 2) {
+        blood_ui_post_event(host, 11, 0, fields[1].integerValue, 0);
+    } else if ([command isEqualToString:@"drop-status"] && fields.count == 2) {
+        NSString *path = [NSProcessInfo processInfo].environment[@"PULSE_SCENARIO_STATUS"];
+        NSString *text = path ? [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:NULL] : nil;
+        NSString *clean = text ? [text stringByTrimmingCharactersInSet:NSCharacterSet.newlineCharacterSet] : @"(missing)";
+        fprintf(stderr, "hotkey-status label=%s %s\n", fields[1].UTF8String, clean.UTF8String);
+        fflush(stderr);
+    } else if ([command isEqualToString:@"drop-key-label"] && fields.count == 2) {
+        uint8_t buf[32] = {0};
+        uint64_t n = pulse_mac_key_label((uint32_t)fields[1].intValue, buf, sizeof(buf) - 1);
+        fprintf(stderr, "key-label vk=%d text=%.*s\n", fields[1].intValue, (int)(n <= sizeof(buf) - 1 ? n : 0), (const char *)buf);
+        fflush(stderr);
+    } else if ([command isEqualToString:@"drop-shot"] && fields.count == 2) {
+        const char *path = fields[1].fileSystemRepresentation;
+        if (!blood_ui_screenshot(host, (const uint8_t *)path, strlen(path))) {
+            fprintf(stderr, "Scenario screenshot failed: %s\n", path);
+            exit(EXIT_FAILURE);
+        }
+        NSRect f = window.frame;
+        NSScreen *scr = window.screen ?: NSScreen.mainScreen;
+        NSRect vf = scr ? scr.visibleFrame : NSZeroRect;
+        fprintf(stderr, "drop-shot %s frame=%.0f,%.0f,%.0f,%.0f visibleFrame=%.0f,%.0f,%.0f,%.0f topGap=%.1f\n",
+                path, f.origin.x, f.origin.y, f.size.width, f.size.height,
+                vf.origin.x, vf.origin.y, vf.size.width, vf.size.height,
+                scr ? NSMaxY(vf) - NSMaxY(f) : -999.0);
+        fflush(stderr);
+    } else if ([command isEqualToString:@"quit"]) {
+        if (scenario_conflict_hk) {
+            UnregisterEventHotKey(scenario_conflict_hk);
+            scenario_conflict_hk = NULL;
+        }
+        blood_ui_post_event(host, 10, 0, 0, 0);
+        return;
     } else if (command.length && ![command hasPrefix:@"#"]) {
         fprintf(stderr, "Unknown scenario step: %s\n", line.UTF8String);
         exit(EXIT_FAILURE);
