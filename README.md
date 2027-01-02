@@ -74,7 +74,7 @@ You need Apple Silicon (`arm64`) and macOS 15 or later; there is no Intel build.
 curl -fsSL https://raw.githubusercontent.com/dethrandir/pulse/main/install.sh | bash
 ```
 
-This downloads the newest release package (prereleases included), checks its SHA-256, installs `Pulse.app` into `/Applications` (or `~/Applications` if `/Applications` is not writable without `sudo`), and links `~/.local/bin/pulse` to it. It never uses `sudo`. If `~/.local/bin` is not in your `PATH`, it prints the line to add without editing your shell files.
+This downloads the newest release package (prereleases included), checks its SHA-256, installs `Pulse.app` into `/Applications` (or `~/Applications` if `/Applications` is not writable without `sudo`), and adds a `~/.local/bin/pulse` launcher for it. It never uses `sudo`. If `~/.local/bin` is not in your `PATH`, it prints the line to add without editing your shell files.
 
 To install a package file you already have:
 

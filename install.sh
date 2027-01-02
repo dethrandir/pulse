@@ -57,12 +57,30 @@ mac_pick_apps_dir() {
 
 mac_is_pulse_link() {
     local link=$1 target
-    [ -L "$link" ] || return 1
-    target=$(readlink "$link" 2>/dev/null || true)
-    case $target in
-        */Pulse.app/Contents/MacOS/pulse) return 0 ;;
-        *) return 1 ;;
-    esac
+    if [ -L "$link" ]; then
+        target=$(readlink "$link" 2>/dev/null || true)
+        case $target in
+            */Pulse.app/Contents/MacOS/pulse) return 0 ;;
+            *) return 1 ;;
+        esac
+    fi
+    [ -f "$link" ] && grep -qxF '# pulse-macos-launcher' "$link"
+}
+
+mac_write_launcher() {
+    local bin=$1 exe=$2 dir tmp escaped
+    dir=${bin%/*}
+    tmp="$dir/.pulse.new.$$"
+    escaped=$(printf '%s' "$exe" | sed "s/'/'\\\\''/g")
+    rm -f -- "$tmp"
+    # Use exec wrapper instead of a symlink so macOS resolves NSBundle.mainBundle to Pulse.app.
+    cat >"$tmp" <<E
+#!/bin/sh
+# pulse-macos-launcher
+exec '$escaped' "\$@"
+E
+    chmod 755 "$tmp"
+    mv -f -- "$tmp" "$bin"
 }
 
 mac_stop_helper() {
@@ -338,10 +356,7 @@ EOF
     rm -rf -- "$mac_stage"
     mac_stage=
 
-    local tmp_link="$bin_dir/.pulse.new.$$"
-    rm -f -- "$tmp_link"
-    ln -s -- "$dest/Contents/MacOS/pulse" "$tmp_link"
-    mv -f -- "$tmp_link" "$bin"
+    mac_write_launcher "$bin" "$dest/Contents/MacOS/pulse"
 
     # End any running drop-down helper so the next toggle uses the new version.
     # Open normal Pulse windows keep running untouched.

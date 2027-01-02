@@ -284,7 +284,8 @@ env HOME="$ro_home" PATH="/usr/bin:/bin" PULSE_APPS_DIR="$ro_apps" \
 chmod 755 "$ro_apps"
 cat "$work/ro.out" >> "$log"
 test -d "$ro_home/Applications/Pulse.app"
-test -L "$ro_home/.local/bin/pulse"
+test -x "$ro_home/.local/bin/pulse"
+grep -F "$ro_home/Applications/Pulse.app/Contents/MacOS/pulse" "$ro_home/.local/bin/pulse" >/dev/null
 grep -F 'export PATH="$HOME/.local/bin:$PATH"' "$work/ro.out" >/dev/null
 env HOME="$ro_home" PULSE_APPS_DIR="$ro_apps" /bin/bash "$root/install.sh" --uninstall >> "$log"
 test ! -e "$ro_home/Applications/Pulse.app"
@@ -314,8 +315,8 @@ mkdir -p "$arch_apps" "$arch_home"
 env HOME="$arch_home" PULSE_APPS_DIR="$arch_apps" \
     /bin/bash "$root/install.sh" --archive "$archive" >> "$log"
 test -d "$arch_apps/Pulse.app"
-test -L "$arch_home/.local/bin/pulse"
-test "$(readlink "$arch_home/.local/bin/pulse")" = "$arch_apps/Pulse.app/Contents/MacOS/pulse"
+test -x "$arch_home/.local/bin/pulse"
+grep -F "$arch_apps/Pulse.app/Contents/MacOS/pulse" "$arch_home/.local/bin/pulse" >/dev/null
 
 note "Piped install into /Applications and clean HOME via local HTTP server"
 clean_home="$work/clean-home"
@@ -328,7 +329,8 @@ curl -fsSL "http://127.0.0.1:$port/install.sh" | env HOME="$clean_home" PATH="/u
     /bin/bash > "$work/pipe.out" 2> "$work/pipe.err"
 cat "$work/pipe.out" | tee -a "$log"
 test -d /Applications/Pulse.app
-test "$(readlink "$clean_home/.local/bin/pulse")" = "/Applications/Pulse.app/Contents/MacOS/pulse"
+test -x "$clean_home/.local/bin/pulse"
+grep -F "/Applications/Pulse.app/Contents/MacOS/pulse" "$clean_home/.local/bin/pulse" >/dev/null
 grep -F 'export PATH="$HOME/.local/bin:$PATH"' "$work/pipe.out" >/dev/null
 xattr -lr /Applications/Pulse.app >> "$log" 2>&1 || true
 codesign --verify --deep --strict /Applications/Pulse.app 2>&1 | tee -a "$log"
