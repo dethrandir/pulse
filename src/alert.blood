@@ -9,7 +9,7 @@ pub struct Wish { pub pane: u64, pub title: str, pub body: str, pub stays: bool 
 
 pub struct Alert { pub line: pulse.pane.Line, said: str = "", gone: bool = false }
 
-pub struct Alerts { up: Vec<Alert> = [], mac: Vec<(u64, str)> = [], serial: u64 = 0 }
+pub struct Alerts { up: Vec<Alert> = [], mac: Vec<(u64, str)> = [], serial: u64 = 0, listen_until: u64 = 0 }
 
 pub struct Click { pub pane: u64, pub token: str }
 
@@ -68,15 +68,41 @@ pub fn Alerts.withdraw(mut a: Alerts, pane: Option<u64>) needs { pty.PtySys, std
 
 pub fn Alerts.any(a: Alerts) -> bool { a.up.len() > 0 || a.mac.len() > 0 }
 
+pub fn Alerts.focused(mut a: Alerts, now: u64) needs { pty.PtySys, std.os.Libc, ui.desktop.Host } {
+    // The activation event can arrive before Notification Center delivers its response.
+    if a.mac.len() > 0 { a.listen_until = now + 1000000000 }
+    a.withdraw(.None)
+}
+
+pub fn Alerts.waiting(a: Alerts, now: u64) -> bool {
+    a.mac.len() > 0 || now < a.listen_until
+}
+
+priv fn clicked_pane(id: str, pid: u64) -> Option<u64> {
+    let pieces = id.split("-")
+    if pieces.len() != 3 || pieces[0] != "$pid" { return .None }
+    let .Some(serial) = (try std.num.parse_u64(pieces[2])).ok() else { return .None }
+    if serial == 0 { return .None }
+    (try std.num.parse_u64(pieces[1])).ok()
+}
+
+test "Mac notification identifiers select a pane only in their own process" {
+    assert clicked_pane("42-7-1", 42) == .Some(7)
+    assert clicked_pane("42-0-2", 42) == .Some(0)
+    for id in ["41-7-1", "42-7", "42-7-x", "42-7-0", "42-x-1", "42-7-1-2"] {
+        assert clicked_pane(id, 42) is .None
+    }
+}
+
 /// Notices clicks, and lets go of notifications that are over.
 pub fn Alerts.hear(mut a: Alerts, mut rx: std.bytes.Bytes, mut leaving: Vec<std.sys.Thread<bool>>) -> Vec<Click>
-    needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Threads, ui.desktop.Host }
+    needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Threads, ui.desktop.Host, pulse.api.SelfSys }
 {
     let clicks: Vec<Click> = []
     if pulse.host.native_frame() {
         while (try ui.desktop.poll_notification_click()).ok() is .Some(.Some(id)) {
-            for (pane, token) in a.mac {
-                if token == id { clicks.push(Click { pane, token: "" }); break }
+            if clicked_pane(id, pulse.api.SelfSys.getpid().to_u64()) is .Some(pane) {
+                clicks.push(Click { pane, token: "" })
             }
         }
         return clicks

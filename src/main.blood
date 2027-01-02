@@ -593,7 +593,7 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
         }
         perform(mut asked, mut app, mut shells, sh, now)
         // The band and the tabs tell the rest once someone is here.
-        if !pulse.host.native_frame() && app.awake { alerts.withdraw(.None); app.wishes.clear() }
+        if app.awake { alerts.focused(now); app.wishes.clear() }
         for id in std.mem.replace(mut app.settled, []) { alerts.withdraw(.Some(id)) }
         for w in std.mem.replace(mut app.wishes, []) { alerts.raise(w, sh, app.menu.turkish) }
         for c in alerts.hear(mut rx, mut shells.leaving) {
@@ -601,7 +601,6 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
             if app.drop is .Some(was) { let d = was; d.show(now); app.drop = .Some(d) }
             if app.index(c.pane) is .Some(_) { visit(c.pane, mut app, now, mut asked) }
         }
-        if pulse.host.native_frame() && app.awake { app.wishes.clear() }
         pulse.pane.sweep(mut shells.leaving)
         for id in app.leftovers() { close_pane(mut app, mut shells, mut sh, id, now, mut asked) }
         name_window(mut app, sh)
@@ -683,7 +682,7 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
         }
         // With nothing that goes by the clock, only news wakes the window.
         let timed = visible && (app.timed() || sh.has_pending_submit())
-        let idle = if restless || opts.typed is .Some(_) || opts.shot is .Some(_) || timed || shells.leaving.len() > 0 || api.waiting() || ctl.waiting() || (pulse.host.native_frame() && alerts.any()) { FALLBACK_MS } else { REST_MS }
+        let idle = if restless || opts.typed is .Some(_) || opts.shot is .Some(_) || timed || shells.leaving.len() > 0 || api.waiting() || ctl.waiting() || (pulse.host.native_frame() && alerts.waiting(now)) { FALLBACK_MS } else { REST_MS }
         let step = pace.step_ms()
         let wait = if flooded { 0 } else if !visible { idle } else if moving { step } else { std.num.min(app.digest.due(step) ?? idle, app.frame.due(now, step) ?? idle) }
         if hold is .Some(ms) { if visible { wait = std.num.min(wait, ms) } }
