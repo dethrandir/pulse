@@ -124,6 +124,21 @@ Başka sekmeden haber gelince: [Ö]
 
 Çakışmalar: Alt+B, Alt+F, Alt+C ve Alt+Enter kabuk, fzf ve TUI'lerde kullanıldığı için alınmaz. Alt+oklar ve Alt+rakam da bazı programlarda kullanılır; denenip kesinleşecek. [D]
 
+### Açılır uçbirim (drop-down)
+Çalışıyor (2027-01-02). Yakuake ve Quake konsolu gibi ekranın üstünden inen uçbirim.
+
+- Ayrı bir süreç ve pencere; normal Pulse pencereleri değişmez. Oturum başına bir tanedir, aynı anda gelen `toggle` çağrıları da ikincisini açmaz. [K]
+- `pulse toggle` gösterir ya da gizler, çalışmıyorsa başlatıp gösterir. `pulse --drop-down --hidden` gizli başlatır (oturum açılışı). [K; adlar Ö]
+- Etkin ekranın üstünde, varsayılan olarak tam genişlik ve yarım yükseklikte açılır. Her gösterimde o ekranın boyutu alınır, uçbirimler yeniden boyutlanır. [K]
+- Gösterilince klavye ona geçer; gizlenince önceki uygulamaya döner. Animasyon yazmayı bekletmez. [K]
+- Odak başka pencereye geçince gizlenir; başlık çubuğundaki iğne ya da Ctrl+Shift+P ile sabitlenirse kalır. Varsayılan sabit değildir, süreç yaşadıkça hatırlanır. [K]
+- Gizliyken çalışma alanları, paneller ve programlar yaşar, çıktı okunur, hiçbir şey çizilmez. [K]
+- Animasyon: kalp atışı çizgisi üst kenardan geçer ve uçbirimi aşağı çeker; kapanırken uçbirim çizgiye geri döner, çizgi düzleşip kaybolur. Açılış 260 ms, kapanış 180 ms. Yarıda gelen `toggle` yumuşakça geri döndürür. `reduced_motion` açıkken animasyon yoktur. [K: Pulse'a özgü; biçim ve süreler Ö]
+- Boyutlandırma kenarı, taşıma, büyütme ve küçültme yoktur. Çarpı çıkmaz, gizler. Son panel kapanınca gizlenir, sonraki gösterimde yeni kabuk başlar; süreç kalır. [K]
+- `[drop_down]`: `enabled` (varsayılan açık), `width` (30-100), `height` (20-100), yüzde olarak. `enabled = false` ise oturum açılışında başlamaz, `pulse toggle` kapalı olduğunu söyler. Çalışan süreç oturum kapanana dek yanıt verir. [K: ayarla açılıp kapanır; sınırlar Ö]
+- Wayland ve layer-shell gerekir; yoksa (X11, GNOME) ileti yazıp hata koduyla çıkar, pencere açmaz. [K]
+- `install.sh`, KDE'de F12'yi isteyen gizli bir masaüstü girdisi ve gizli başlatan bir XDG autostart girdisi kurar (`--no-autostart` bunu atlar). F12 başka bir uygulamadaysa alınmaz, nasıl değiştirileceği yazılır. [K]
+
 ## 6. Bildirim API'si
 Çalışıyor (2026-12-31).
 
@@ -196,6 +211,7 @@ Başka sekmeden haber gelince: [Ö]
 - `./install.sh` derler ve yalnız geçerli kullanıcıya kurar; root istemez. `./install.sh --uninstall` kaldırır, ayarlar kalır.
 - Program `~/.local/bin/pulse` olur. Menü girdisi ve simge `$XDG_DATA_HOME` (yoksa `~/.local/share`) altına gider.
 - Pencerenin uygulama kimliği `pulse`'tır; KDE pencereyi bu girdiyle eşler.
+- Açılır uçbirim için ayrıca `pulse-toggle.desktop` (F12) ve `$XDG_CONFIG_HOME/autostart/pulse-drop-down.desktop` kurulur.
 - Yeni dosya yanına yazılıp adı değiştirilir; açık Pulse bozulmaz.
 - Betiğin kurmadığı bir `pulse` dosyasının üstüne yazılmaz.
 

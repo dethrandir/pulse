@@ -4,12 +4,12 @@ Package {
     src: "src"
     entry: "pulse.main"
     deps: [
-        Dep { name: "ui", source: .Git { url: "https://github.com/dethrandir/blood.git", rev: "72ca706bd7fd789a7c5182337a5a4b97a8e0a773", path: "pkg/ui" }, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
-        Dep { name: "ui.terminal", source: .Git { url: "https://github.com/dethrandir/blood.git", rev: "72ca706bd7fd789a7c5182337a5a4b97a8e0a773", path: "pkg/ui/terminal" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true },
-        Dep { name: "pty", source: .Git { url: "https://github.com/dethrandir/blood.git", rev: "72ca706bd7fd789a7c5182337a5a4b97a8e0a773", path: "pkg/pty" }, allow_ffi: true },
-        Dep { name: "vt", source: .Git { url: "https://github.com/dethrandir/blood.git", rev: "72ca706bd7fd789a7c5182337a5a4b97a8e0a773", path: "pkg/vt" } },
-        Dep { name: "ui.tokens", source: .Git { url: "https://github.com/dethrandir/blood.git", rev: "72ca706bd7fd789a7c5182337a5a4b97a8e0a773", path: "pkg/ui/tokens" } },
-        Dep { name: "toml", source: .Git { url: "https://github.com/dethrandir/blood.git", rev: "72ca706bd7fd789a7c5182337a5a4b97a8e0a773", path: "pkg/toml" } },
+        Dep { name: "ui", source: .Git { url: "https://github.com/dethrandir/blood.git", rev: "45fe62d8ad1b3eebea73192994f30475e77cfe7a", path: "pkg/ui" }, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
+        Dep { name: "ui.terminal", source: .Git { url: "https://github.com/dethrandir/blood.git", rev: "45fe62d8ad1b3eebea73192994f30475e77cfe7a", path: "pkg/ui/terminal" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true },
+        Dep { name: "pty", source: .Git { url: "https://github.com/dethrandir/blood.git", rev: "45fe62d8ad1b3eebea73192994f30475e77cfe7a", path: "pkg/pty" }, allow_ffi: true },
+        Dep { name: "vt", source: .Git { url: "https://github.com/dethrandir/blood.git", rev: "45fe62d8ad1b3eebea73192994f30475e77cfe7a", path: "pkg/vt" } },
+        Dep { name: "ui.tokens", source: .Git { url: "https://github.com/dethrandir/blood.git", rev: "45fe62d8ad1b3eebea73192994f30475e77cfe7a", path: "pkg/ui/tokens" } },
+        Dep { name: "toml", source: .Git { url: "https://github.com/dethrandir/blood.git", rev: "45fe62d8ad1b3eebea73192994f30475e77cfe7a", path: "pkg/toml" } },
     ]
     ffi: Ffi { symbols: ["blood_linux_frame", "blood_linux_gpu", "blood_linux_refresh", "blood_linux_pending", "blood_linux_activate", "getpid", "inotify_init1", "inotify_add_watch", "read"] }
     grants: [

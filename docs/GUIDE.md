@@ -24,6 +24,8 @@ Everything Pulse does, in detail. The short version is in the [README](../README
 | Open a link | | `Ctrl` and click |
 | Clear the screen | `Ctrl+L` | |
 | Change the settings | | Right-click, Settings |
+| Show or hide the drop-down | `F12`, or `pulse toggle` | |
+| Keep the drop-down open | `Ctrl+Shift+P`, in the drop-down | The pin in its header bar |
 
 `exit` plays the same effects as the keys: a pane folds up, and the last one takes the window with it. When a workspace closes with its only pane, the next one appears behind it.
 
@@ -167,6 +169,44 @@ With `reduced_motion` no effect plays, a failed command gets a red bar beside it
 The header bar is Pulse's own. It stays hidden until the pointer comes near the top edge, then slides over the terminal without moving a row. The line under it is a live heartbeat. With `always_show_bar = true` it stays, and the terminal begins below it. This works on Wayland. On X11 you get the desktop's title bar.
 
 Right-click for copy, paste, find, open link, copy last output, and to open or close a pane. In a program that uses the mouse, hold Shift. The menu follows your system language, English or Turkish.
+
+## Drop-down terminal
+
+A terminal that comes down from the top of the screen and goes away again, in the manner of Yakuake. It is a Pulse of its own: your normal windows do not know about it.
+
+```sh
+pulse toggle                 # show or hide it; starts it if it is not running
+pulse --drop-down            # start it, or show the one that runs
+pulse --drop-down --hidden   # start it without showing it, as the login start does
+```
+
+There is one per session, however often you ask. It appears on the screen you are working on, as wide and as tall as the settings say, and takes the keyboard at once; you can type while it is still on its way down. Hidden, it keeps its workspaces, panes and programs, goes on reading their output and draws nothing.
+
+| What you do | What happens |
+|---|---|
+| `F12` or `pulse toggle` | It shows or hides. Again during the animation turns it round |
+| Click another window | It hides, unless it is pinned |
+| Pin it: the pin in the header bar, or `Ctrl+Shift+P` | It stays until you toggle it. Remembered until the program ends |
+| The cross in the header bar | It hides. Nothing closes |
+| `exit` or `Alt+Shift+Q` in the last pane | It hides; the next time there is a fresh shell |
+
+The header bar stays hidden until the pointer comes near the top edge, as in a window; `always_show_bar` keeps it in view. There is nothing to move, maximize or resize with the mouse, and `F11` does nothing there. Pane and workspace keys work as usual.
+
+```toml
+[drop_down]
+enabled = true     # false: no start at login, and `pulse toggle` only says that it is off
+width = 100        # percent of the screen, 30 to 100
+height = 50        # percent of the screen, 20 to 100
+
+[keys]
+pin = "ctrl+shift+p"
+```
+
+A new size takes effect the next time it shows. Turning it off does not end one that is already running; that one still answers until you log out. The same goes for an upgrade: the running one keeps the old version.
+
+**The key.** `install.sh` asks KDE Plasma for `F12` and starts the drop-down hidden at login (`--no-autostart` leaves that out). If `F12` already belongs to another program, Pulse does not take it: free it in System Settings under Keyboard, Shortcuts and run `install.sh` again, or add the command `~/.local/bin/pulse toggle` there with a key of your choice. On other desktops, bind that command yourself.
+
+It needs Wayland with the layer-shell protocol, which KDE Plasma, Sway and Hyprland have and GNOME does not. Without it Pulse says so and opens nothing.
 
 ## Narrowing a pane
 

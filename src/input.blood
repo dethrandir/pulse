@@ -18,10 +18,20 @@ struct Hand {
 @derive(Copy) struct Hold { node: u64, dx: f32, dy: f32 }
 
 /// What the loop has to do after an event.
-@derive(Copy, Eq) enum Wish { None, Quit, Open, Close, Settings, Shut(u64) }
+@derive(Copy, Eq) enum Wish { None, Quit, Open, Close, Settings, Shut(u64), Hide }
 
 priv fn hold(s: pulse.tiles.Seam, st: Hand) -> Hold {
     Hold { node: s.node, dx: st.x - (s.at.x + s.at.w / 2.0), dy: st.y - (s.at.y + s.at.h / 2.0) }
+}
+
+/// Puts the drop-down's pin in, or takes it out.
+priv fn App.pin_drop(mut app: App) {
+    let .Some(was) = app.drop else { return }
+    let d = was
+    d.pinned = !d.pinned
+    app.drop = .Some(d)
+    app.frame.stays = d.pinned
+    app.dirty = true
 }
 
 /// Carries out a menu item on the focused pane.
@@ -78,7 +88,9 @@ priv fn frame_took(ev: ui.engine.HostEvent, mut app: App, mut sh: ui.Window, st:
     if is_down(ev) && left { act = app.frame.press(st.x, st.y, now) }
     if is_up(ev) && left { act = app.frame.release() }
     pulse.frame.send(sh.host_handle(), act)
-    if act == .Close { return .Some(.Quit) }
+    // The drop-down's cross only puts it away.
+    if act == .Close { return .Some(if app.drop is .Some(_) { .Hide } else { .Quit }) }
+    if act == .Stay { app.pin_drop(); return .Some(.None) }
     if act is .Tab(i) {
         let tabs = app.tabs()
         return .Some(if i < tabs.len() { go(tabs[i].desk, mut app, now, mut asked) } else { .None })
@@ -300,6 +312,8 @@ priv fn command_took(c: pulse.keys.Command, mut app: App, now: u64, mut asked: V
     match c {
         .Open => return .Some(.Open)
         .Close => return .Some(.Close)
+        // In a normal window the key is the program's.
+        .Pin => return if app.drop is .Some(_) { app.pin_drop(); .Some(.None) } else { .None }
         .Back => {
             let .Some(i) = app.here() else { return .None }
             // Without the button the key is the program's.
@@ -370,6 +384,7 @@ priv fn route(ev: ui.engine.HostEvent, mut app: App, mut scene: ui.Scene<u8>, mu
     if ev.kind == ui.engine.EV_FOCUS || ev.kind == ui.engine.EV_BLUR {
         app.awake = ev.kind == ui.engine.EV_FOCUS
         app.frame.awake = app.awake
+        if app.drop is .Some(was) { let d = was; d.focus(app.awake); app.drop = .Some(d) }
         app.settle(now, mut asked)
     }
     let pointer = ev.kind == ui.engine.EV_MOVE || is_down(ev) || is_up(ev)

@@ -33,6 +33,12 @@ Nothing here delays a key or moves your real text, and an idle window draws noth
 
 ![Three panes in one workspace, with a second workspace in the header bar](docs/images/panes.png)
 
+## Drop-down terminal
+
+![A heartbeat crosses the top edge and pulls the terminal down](docs/images/drop-down.png)
+
+Press `F12` and a terminal comes down from the top of the screen you are on, like Yakuake or a game console: a heartbeat beats across the edge and pulls it down. Press it again and it goes back into the line. Its programs keep running while it is away. It leaves when you click elsewhere, unless you pin it. This needs a compositor with layer-shell, such as KDE Plasma, and the key is set up for KDE; elsewhere, bind `pulse toggle` to a key yourself. [More in the guide](docs/GUIDE.md#drop-down-terminal).
+
 ## Keys to start with
 
 | Key | What it does |
@@ -64,10 +70,11 @@ Pulse is young and has no ready-made package yet, so you build it. You need Linu
 ```sh
 git clone https://github.com/dethrandir/pulse && cd pulse
 ./install.sh               # for your user, no root
+./install.sh --no-autostart   # the drop-down starts on the first F12, not at login
 ./install.sh --uninstall   # removes it, keeps your settings
 ```
 
-You get `~/.local/bin/pulse` and an entry in the application menu. Run `./install.sh` again to upgrade; open windows keep the old version until you close them.
+You get `~/.local/bin/pulse`, an entry in the application menu, `F12` for the drop-down in KDE and a hidden start of it at login. If another program, such as Yakuake, already has `F12`, the key stays with it and the script says so. Run `./install.sh` again to upgrade; open windows keep the old version until you close them.
 
 If the build cannot find `wgpu-native`, point `BLOOD_CC` at a script like this:
 

@@ -25,6 +25,8 @@ pub fn smart(code: i32, mods: vt.KeyMods, has_selection: bool, clipboard_has_tex
     Send(u64)
     /// Brings a suspended program back.
     Back
+    /// Keeps the drop-down when the focus leaves it, or lets it go again.
+    Pin
 }
 
 /// A key with the modifiers held for it. Code 0 stands for the modifiers alone.
@@ -43,6 +45,8 @@ pub fn smart(code: i32, mods: vt.KeyMods, has_selection: bool, clipboard_has_tex
     pub send: Option<Chord> = .Some(Chord { alt: true, shift: true })
     /// Ctrl+Z suspends, and with Shift it brings back. Shells cannot tell the two apart anyway.
     pub back: Option<Chord> = .Some(Chord { ctrl: true, shift: true, code: 122 })
+    /// Only the drop-down has it, elsewhere the key is the program's.
+    pub pin: Option<Chord> = .Some(Chord { ctrl: true, shift: true, code: 112 })
 }
 
 const NAMED: [(str, i32); 17] = [
@@ -103,7 +107,7 @@ pub fn command(k: Keys, code: i32, mods: vt.KeyMods, repeat: bool) -> Option<Com
     let only: Option<Chord> = .Some(held)
     let mine: Option<Command> = if pressed == k.open { .Some(.Open) } else if pressed == k.close { .Some(.Close) }
         else if pressed == k.zoom { .Some(.Zoom) } else if pressed == k.jump { .Some(.Jump) }
-        else if pressed == k.back { .Some(.Back) } else { .None }
+        else if pressed == k.back { .Some(.Back) } else if pressed == k.pin { .Some(.Pin) } else { .None }
     // A held key must not open or close one pane after another.
     if mine is .Some(_) { return if repeat { .None } else { mine } }
     let way: Option<pulse.tiles.Way> = if code == ui.engine.HOST_KEY_LEFT { .Some(.Left) } else if code == ui.engine.HOST_KEY_RIGHT { .Some(.Right) }
