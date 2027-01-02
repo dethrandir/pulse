@@ -95,11 +95,12 @@ test "Mac notification identifiers select a pane only in their own process" {
 }
 
 /// Notices clicks, and lets go of notifications that are over.
-pub fn Alerts.hear(mut a: Alerts, mut rx: std.bytes.Bytes, mut leaving: Vec<std.sys.Thread<bool>>) -> Vec<Click>
+pub fn Alerts.hear(mut a: Alerts, now: u64, mut rx: std.bytes.Bytes, mut leaving: Vec<std.sys.Thread<bool>>) -> Vec<Click>
     needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Threads, ui.desktop.Host, pulse.api.SelfSys }
 {
     let clicks: Vec<Click> = []
     if pulse.host.native_frame() {
+        if !a.waiting(now) { return clicks }
         while (try ui.desktop.poll_notification_click()).ok() is .Some(.Some(id)) {
             if clicked_pane(id, pulse.api.SelfSys.getpid().to_u64()) is .Some(pane) {
                 clicks.push(Click { pane, token: "" })

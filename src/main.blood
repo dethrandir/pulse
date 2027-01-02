@@ -596,7 +596,7 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
         if app.awake { alerts.focused(now); app.wishes.clear() }
         for id in std.mem.replace(mut app.settled, []) { alerts.withdraw(.Some(id)) }
         for w in std.mem.replace(mut app.wishes, []) { alerts.raise(w, sh, app.menu.turkish) }
-        for c in alerts.hear(mut rx, mut shells.leaving) {
+        for c in alerts.hear(now, mut rx, mut shells.leaving) {
             pulse.host.raise_window(sh.host_handle(), c.token)
             if app.drop is .Some(was) { let d = was; d.show(now); app.drop = .Some(d) }
             if app.index(c.pane) is .Some(_) { visit(c.pane, mut app, now, mut asked) }
