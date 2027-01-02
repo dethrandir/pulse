@@ -62,7 +62,9 @@ priv fn metrics(sh: ui.Window, face: u8, pt: f32) -> ui.terminal.CellMetrics nee
 priv fn face_for(name: str, slot: u8, mut sh: ui.Window) -> Option<u8> needs { ui.WindowHost } {
     if name.len() == 0 {
         let fallback = pulse.host.default_font()
-        return .Some(if fallback.len() > 0 && sh.font(slot, fallback, 0) { slot } else { ui.FACE_MONO })
+        if sh.font(slot, fallback, 0) { return .Some(slot) }
+        let alternate = pulse.host.fallback_font()
+        return .Some(if alternate.len() > 0 && sh.font(slot, alternate, 0) { slot } else { ui.FACE_MONO })
     }
     if !sh.font(slot, name, 0) { return .None }
     let (wide, thin) = (sh.measure_text("MMMMMMMMMM", 20.0, slot, ""), sh.measure_text("iiiiiiiiii", 20.0, slot, ""))
@@ -299,7 +301,7 @@ priv fn own_effects(dir: str) -> Vec<str> needs { std.sys.Fs } {
 }
 
 /// Opens the settings panel on what the file holds now, and asks for the fonts without waiting.
-priv fn open_panel(mut app: App, file: pulse.settings.File, mut hunting: Vec<std.sys.Thread<Vec<str>>>) needs { std.sys.Fs, std.sys.Process, std.sys.Threads } {
+priv fn open_panel(mut app: App, file: pulse.settings.File, mut hunting: Vec<std.sys.Thread<Vec<str>>>) needs { std.sys.Fs, std.sys.Process, std.sys.Threads, pulse.host.FontSys } {
     let p = pulse.panel.new(app.menu.turkish)
     p.take(file.read_now() ?? app.source)
     for f in app.said { p.faults.push(f.clone()) }
@@ -386,7 +388,7 @@ priv fn open_link(target: ui.terminal.LinkTarget) needs { std.sys.Process } {
 
 /// `door` holds the claim of the drop-down, and nothing for a normal window.
 priv fn run(opts: Options, move door: Vec<pulse.drop.Claim>) -> u8
-    needs { ui.WindowHost, ui.WaylandHost, pty.PtySys, std.os.Libc, std.sys.Process, std.sys.Threads, std.sys.Env, std.sys.Fs, std.sys.Clock, pulse.host.FrameSys, pulse.host.RaiseSys, pulse.api.SelfSys, pulse.host.RuntimeSys, ui.terminal.KittyTransferSys, pulse.host.NotifySys, pulse.host.GpuSys }
+    needs { ui.WindowHost, ui.WaylandHost, pty.PtySys, std.os.Libc, std.sys.Process, std.sys.Threads, std.sys.Env, std.sys.Fs, std.sys.Clock, pulse.host.FrameSys, pulse.host.RaiseSys, pulse.api.SelfSys, pulse.host.RuntimeSys, ui.terminal.KittyTransferSys, pulse.host.NotifySys, pulse.host.GpuSys, pulse.host.FontSys }
 {
     let mode: ui.SurfaceMode = if opts.shot is .Some(_) { .Headless { scale: .Retina2x } } else { .Standard { start_hidden: true, min_w_pt: 240.0, min_h_pt: 140.0 } }
     let unset = pulse.host.shell_env_to_unset()
@@ -471,7 +473,7 @@ priv fn run(opts: Options, move door: Vec<pulse.drop.Claim>) -> u8
 }
 
 priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mut api: pulse.api.Api, mut ctl: pulse.api.Api, mut shells: Shells, mut alerts: pulse.alert.Alerts, mut app: App, mut guard: Vec<std.sys.Thread<bool>>, mut hunting: Vec<std.sys.Thread<Vec<str>>>, mut sh: ui.Window)
-    needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Process, std.sys.Threads, std.sys.Fs, std.sys.Clock, pulse.host.FrameSys, pulse.host.RaiseSys, ui.terminal.KittyTransferSys, pulse.host.NotifySys, pulse.host.GpuSys } fails { std.sys.IoError }
+    needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Process, std.sys.Threads, std.sys.Fs, std.sys.Clock, pulse.host.FrameSys, pulse.host.RaiseSys, ui.terminal.KittyTransferSys, pulse.host.NotifySys, pulse.host.GpuSys, pulse.host.FontSys } fails { std.sys.IoError }
 {
     let scene = ui.Scene.open<u8>(512, 960.0, 600.0)
     scene.prefer(.Instant)
@@ -582,6 +584,11 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
         // Out of sight nothing is drawn, so nothing that only shows has to move.
         let visible = app.drop is .None || mapped
         if visible && app.frame.own && app.frame.step(now) { app.dirty = true }
+        if app.frame.native {
+            let before = app.frame.inset
+            app.frame.sync(sh.host_handle())
+            if before != app.frame.inset { app.dirty = true }
+        }
         if visible && app.digest.step(app.frame.w, now) { app.dirty = true }
         if visible && app.menu.step(now) { app.dirty = true }
         // While output pours in, reading goes on until the next frame is due.
@@ -816,7 +823,7 @@ priv fn linger(mut app: App, mut scene: ui.Scene<u8>, mut guard: Vec<std.sys.Thr
 }
 
 pub fn main() -> u8 {
-    provide { pulse.host.FrameSys, pulse.host.RaiseSys, pulse.api.SelfSys, pulse.host.RuntimeSys, ui.terminal.KittyTransferSys, ui.WindowHost, ui.WaylandHost, pulse.host.NotifySys, pulse.host.GpuSys, pty.PtySys, std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.FsSys, std.sys.SystemProcess, std.sys.Threads.Live, std.sys.Clock.Live } {
+    provide { pulse.host.FrameSys, pulse.host.RaiseSys, pulse.api.SelfSys, pulse.host.RuntimeSys, ui.terminal.KittyTransferSys, ui.WindowHost, ui.WaylandHost, pulse.host.NotifySys, pulse.host.GpuSys, pulse.host.FontSys, pty.PtySys, std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.FsSys, std.sys.SystemProcess, std.sys.Threads.Live, std.sys.Clock.Live } {
         std.sys.Process.ignore_sigpipe()
         let args = std.os.args()
         if pulse.api.command(args) is .Some(code) { return code }

@@ -444,7 +444,7 @@ priv fn content(app: App, mut v: ui.View<u8>) {
     pulse.frame.draw(app.frame, app.tabs(), mut v)
     if app.set.border && app.frame.bordered() {
         // Pictures are drawn on the top layer, and the border lies over them.
-        let line = v.style(ui.Style { border_w: 1.0, border: .Some(rim(app.awake, many)), overlay: true })
+        let line = v.style(ui.Style { border_w: 1.0, radius: if app.frame.native { 10.0 } else { 0.0 }, border: .Some(rim(app.awake, many)), overlay: true })
         v.rect("rim", ui.Box.fill().with_style(line))
     }
     if app.dawn is .Some(d) { pulse.dawn.draw(d, app.frame.w, app.frame.h, mut v) }

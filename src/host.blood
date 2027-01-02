@@ -9,21 +9,34 @@ pub const FRAME_MAXIMIZE: u64 = 5
 pub const FRAME_STATE: u64 = 6
 /// On the drop-down's hidden surface: its share of the screen, which the next show puts it at.
 pub const FRAME_PLACE: u64 = 7
+pub const FRAME_NATIVE_BAR: u64 = 8
+pub const FRAME_NATIVE_PRESS: u64 = 9
+
+pub fn native_frame() -> bool { std.os.target() is .MacOs }
 
 /// Window management from Pulse's fork of `ui`. Every call returns 0 where it is not supported.
 extern service FrameSys {
+    @target(os: "macos") fn mac_frame(host: u64, op: u64, arg: u64) -> u64 = "pulse_mac_frame"
     @target(os: "linux") fn frame(host: u64, op: u64, arg: u64) -> u64 = "blood_linux_frame"
 }
 
 pub fn frame_op(host: u64, op: u64, arg: u64) -> u64 needs { FrameSys } {
-    if std.os.target() is .MacOs { 0 } else { FrameSys.frame(host, op, arg) }
+    if std.os.target() is .MacOs { FrameSys.mac_frame(host, op, arg) } else { FrameSys.frame(host, op, arg) }
 }
 
 /// Another program's permission to bring this window forward. See Pulse's fork of `ui`.
-extern service RaiseSys { @target(os: "linux") fn activate(host: u64, token: [u8]) -> u64 = "blood_linux_activate" }
+extern service RaiseSys {
+    @target(os: "linux") fn activate(host: u64, token: [u8]) -> u64 = "blood_linux_activate"
+    @target(os: "macos") fn mac_activate(host: u64) -> () = "pulse_mac_raise"
+}
+
+shareable extern service FontSys {
+    @target(os: "macos") fn list(mut into: [u8]) -> u64 = "pulse_mac_fonts"
+}
 
 pub fn raise_window(host: u64, token: str) needs { RaiseSys } {
-    if !(std.os.target() is .MacOs) && token.len() > 0 { let _ = RaiseSys.activate(host, std.bytes.of_str(token)) }
+    if std.os.target() is .MacOs { RaiseSys.mac_activate(host) }
+    else if token.len() > 0 { let _ = RaiseSys.activate(host, std.bytes.of_str(token)) }
 }
 
 /// Notification clicks arrive on the line as the action and activation token.
@@ -47,8 +60,19 @@ pub fn notify(pane: u64, title: str, body: str, stays: bool, sh: ui.Window, turk
 
 /// The names of the monospaced fonts of the system, as fontconfig has them. Empty when it cannot
 /// be asked.
-pub fn fonts() -> Vec<str> needs { std.sys.Process } {
-    if std.os.target() is .MacOs { return [] }
+pub fn fonts() -> Vec<str> needs { std.sys.Process, FontSys } {
+    if std.os.target() is .MacOs {
+        let size = 65536u64
+        let buf = std.buf.filled<u8>(size, 0)
+        let into = std.buf.slice_mut<u8>(mut buf, 0, size)
+        let len = FontSys.list(mut into)
+        if len > size { return [] }
+        let .Ok(text) = try std.text.from_utf8_slice(std.buf.slice<u8>(buf, 0, len)) else { return [] }
+        let names: Vec<str> = []
+        for name in text.split("\n") { if name.len() > 0 { names.push(name.clone()) } }
+        names.sort()
+        return names
+    }
     let cmd = std.sys.command("/bin/sh")
     // fontconfig calls a font mono (100) or a character cell (110). Emoji have no Latin letters.
     for a in ["-c", "for s in 100 110; do timeout 5 fc-list \":spacing=$$s:lang=en\" family; done 2>/dev/null; true"] { std.sys.arg(mut cmd, a) }
@@ -73,9 +97,9 @@ pub fn open_address(address: str) needs { std.sys.Process } {
     let _ = try { std.sys.Process.run_status(cmd)?; true } catch { std.sys.IoError { .. } => false }
 }
 
-pub fn default_font() -> str {
-    if std.os.target() is .MacOs { "" } else { "MesloLGS NF" }
-}
+pub fn default_font() -> str { "MesloLGS NF" }
+
+pub fn fallback_font() -> str { if std.os.target() is .MacOs { "Menlo" } else { "" } }
 
 pub fn open_window(drop: bool, mode: ui.SurfaceMode) -> ui.Window needs { ui.WindowHost, ui.WaylandHost } {
     if !(std.os.target() is .MacOs) && drop {
