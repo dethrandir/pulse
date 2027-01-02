@@ -197,7 +197,7 @@ priv fn ask(door: str, call: str, patience_ms: u64) -> bool needs { std.os.Libc 
 priv const PATIENCE_MS: u64 = 10000
 
 /// `pulse toggle`: shows or hides the drop-down, starting it first when none runs.
-pub fn toggle() -> u8 needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+pub fn toggle() -> u8 needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, pulse.host.RuntimeSys } {
     let turkish = turkish()
     let .Some((dir, display)) = pulse.host.drop_session() else { say(pulse.host.drop_unsupported(turkish)); return 1 }
     let at = paths(dir, display)
@@ -231,7 +231,7 @@ pub struct Claim {
 /// What `pulse --drop-down` is to do: be the drop-down, or end with this code.
 pub enum Start { Serve(Claim), Done(u8) }
 
-pub fn claim(hidden: bool) -> Start needs { std.os.Libc, std.sys.Env, std.sys.Fs } {
+pub fn claim(hidden: bool) -> Start needs { std.os.Libc, std.sys.Env, std.sys.Fs, pulse.host.RuntimeSys } {
     let turkish = turkish()
     let .Some((dir, display)) = pulse.host.drop_session() else { say(pulse.host.drop_unsupported(turkish)); return .Done(1) }
     let at = paths(dir, display)
