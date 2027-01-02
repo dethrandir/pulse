@@ -556,10 +556,14 @@ priv fn run(opts: Options, move door: Vec<pulse.drop.Claim>) -> u8
     let shells = Shells {}
     // The shells must be closed even when the session fails, so errors stop here.
     let alerts = pulse.alert.new()
+    let tray = pulse.tray.new(turkish)
+    if opts.drop && !pulse.host.native_frame() { tray.start(app.set.drop_tray, !opts.hidden, mut sh) }
     let guard: Vec<std.sys.Thread<bool>> = []
     // The list of fonts comes from another process, on its own thread.
     let hunting: Vec<std.sys.Thread<Vec<str>>> = []
-    let result = try serve(opts, faults, mut file, mut api, mut ctl, mut shells, mut alerts, mut app, mut guard, mut hunting, mut sh)
+    let result = try serve(opts, faults, mut file, mut api, mut ctl, mut shells, mut alerts, mut tray, mut app, mut guard, mut hunting, mut sh)
+    let quit_shortcut = match result { .Ok(q) => q, .Err(_) => false }
+    pulse.tray.close(move tray, quit_shortcut)
     alerts.withdraw(.None)
     if alerts.any() { std.sys.Clock.sleep(std.time.millis(LAST_WORD_MS)) }
     for p in mut app.panes { p.state.release_gpu_media(mut sh) }
@@ -600,8 +604,8 @@ priv fn mac_input(app: App, mut sh: ui.Window) needs { pulse.host.FrameSys, ui.W
     let _ = sh.set_ime_cursor(cursor)
 }
 
-priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mut api: pulse.api.Api, mut ctl: pulse.api.Api, mut shells: Shells, mut alerts: pulse.alert.Alerts, mut app: App, mut guard: Vec<std.sys.Thread<bool>>, mut hunting: Vec<std.sys.Thread<Vec<str>>>, mut sh: ui.Window)
-    needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Process, std.sys.Threads, std.sys.Fs, std.sys.Clock, pulse.host.FrameSys, pulse.host.RaiseSys, ui.terminal.KittyTransferSys, pulse.host.NotifySys, pulse.host.GpuSys, pulse.host.FontSys, ui.desktop.Host, pulse.api.SelfSys, pulse.host.RuntimeSys } fails { std.sys.IoError }
+priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mut api: pulse.api.Api, mut ctl: pulse.api.Api, mut shells: Shells, mut alerts: pulse.alert.Alerts, mut tray: pulse.tray.Tray, mut app: App, mut guard: Vec<std.sys.Thread<bool>>, mut hunting: Vec<std.sys.Thread<Vec<str>>>, mut sh: ui.Window) -> bool
+    needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Process, std.sys.Threads, std.sys.Fs, std.sys.Clock, pulse.host.FrameSys, pulse.host.RaiseSys, ui.terminal.KittyTransferSys, pulse.host.NotifySys, pulse.host.GpuSys, pulse.host.FontSys, ui.desktop.Host, pulse.api.SelfSys, pulse.host.RuntimeSys } fails { std.sys.IoError }
 {
     let scene = ui.Scene.open<u8>(512, 960.0, 600.0)
     scene.prefer(.Instant)
@@ -673,6 +677,29 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
                 app.drop = .Some(d)
             }
         }
+        if app.drop is .Some(_) {
+            for act in tray.hear() {
+                match act {
+                    .None => {}
+                    .Toggle => if app.drop is .Some(was) { let d = was; d.toggle(now); app.drop = .Some(d) }
+                    .NewWindow => pulse.host.new_window(if app.here() is .Some(i) && app.panes[i].cwd.starts_with("/") { app.panes[i].cwd } else { app.kit.home })
+                    .Settings => {
+                        if app.drop is .Some(was) { let d = was; d.show(now); app.drop = .Some(d) }
+                        if app.panel is .None { open_panel(mut app, file, mut hunting) }
+                    }
+                    .SetPaused(paused) => tray.set_paused(paused)
+                    .Quit => {
+                        if confirm_close(mut app, true) == .Quit {
+                            open = false
+                            break
+                        }
+                        // Show the drop-down so the close warning is visible.
+                        if app.drop is .Some(was) { let d = was; d.show(now); app.drop = .Some(d) }
+                    }
+                }
+            }
+            if !open { break }
+        }
         if hunting.len() > 0 && std.sys.Thread.is_finished(hunting[0]) {
             if move hunting.try_remove(0) is .Some(t) { app.fonts = std.sys.Thread.join(move t) }
             if std.mem.replace(mut app.panel, .None) is .Some(was) {
@@ -689,6 +716,7 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
             if file.changed(now) is .Some(text) {
                 apply(text, mut app, mut sh, now, mut asked)
                 if !app.set.notifications { alerts.withdraw(.None) }
+                if app.drop is .Some(_) { tray.set_enabled(app.set.drop_tray, mut sh) }
             }
             if app.book.look(now, app.menu.turkish) { complain(mut app, sh, now, mut asked) }
         }
@@ -827,6 +855,7 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
                     let _ = pulse.host.frame_op(sh.host_handle(), pulse.host.FRAME_DROP_HIDE, if d.fled() { 0 } else { 1 })
                 }
                 mapped = false
+                tray.set_visible(false)
                 st = Hand {}
                 app.put_away(mut sh)
                 wait = 0
@@ -837,6 +866,7 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
                 let _ = pulse.frame.place(sh.host_handle(), app.set.drop_width, app.set.drop_height)
                 let _ = sh.set_visible(true)
                 mapped = true
+                tray.set_visible(true)
                 d.again = false
                 app.husk = .None
                 app.dirty = true
@@ -856,6 +886,7 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
             let ev = evs.get(i)
             if ev.kind == pulse.pane.event_kind() { ev_pane += 1; continue }
             if ev.kind == pulse.api.event_kind() { ev_api += 1; continue }
+            if ev.kind == pulse.tray.event_kind() { continue }
             if ev.kind == ui.engine.EV_TICK { ev_tick += 1 } else { ev_other += 1 }
             if ev.kind != ui.engine.EV_MOVE { pace.touched() }
             // The compositor took the surface away, as when its screen is unplugged.
@@ -866,6 +897,7 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
                     d.p = 0.0
                     app.drop = .Some(d)
                     mapped = false
+                    tray.set_visible(false)
                     app.put_away(mut sh)
                 }
                 continue
@@ -882,6 +914,7 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
                 .Edit => {
                     save(mut app, mut file, mut sh, at, mut asked)
                     if !app.set.notifications { alerts.withdraw(.None) }
+                    if app.drop is .Some(_) { tray.set_enabled(app.set.drop_tray, mut sh) }
                     perform(mut asked, mut app, mut shells, sh, at)
                 }
                 .Autostart(want) => {
@@ -937,6 +970,7 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
     }
     if opts.shot is .None { linger(mut app, mut scene, mut guard, mut sh, mut evs) }
     scene.close()
+    !open
 }
 
 /// Forgets what only a surface on screen has: where the pointer was, an open menu, pictures in

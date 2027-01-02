@@ -17,7 +17,7 @@ const PATTERN_MAX: u64 = 200
 @derive(Copy, Eq, Show) pub enum Id {
     Notifications, Calm, TopBar, Heart, Border, Font, Size, Fps, OptionAlt
     Clear, ClosePane, CloseWindow, OpenWindow
-    DropEnabled, Autostart, DropHotkey, Width, Height
+    DropEnabled, DropTray, Autostart, DropHotkey, Width, Height
     /// A binding, by its place in `KEY_NAMES`.
     Key(u64)
     /// The effect of a command rule, and of the one being written.
@@ -181,6 +181,7 @@ priv fn label(p: Panel, id: Id) -> str {
         .CloseWindow => p.say("Closing the window", "Pencere kapanırken")
         .OpenWindow => p.say("Opening the window", "Pencere açılırken")
         .DropEnabled => if pulse.host.native_frame() { p.say("Enable drop-down", "Açılır uçbirimi etkinleştir") } else { p.say("Start at login", "Oturum açınca başlasın") }
+        .DropTray => p.say("Tray icon", "Sistem tepsisi simgesi")
         .Autostart => p.say("Start at login", "Oturum açınca başlasın")
         .DropHotkey => p.say("Global shortcut", "Genel kısayol")
         .Width => p.say("Width", "Genişlik")
@@ -220,6 +221,7 @@ priv fn help(p: Panel, id: Id) -> str {
         } else {
             p.say("Hidden until \"pulse toggle\" (F12 on KDE).", "Gizli bekler, \"pulse toggle\" ile iner (KDE'de F12).")
         }
+        .DropTray => p.say("Show/Hide, New window, Pause shortcut, Quit.", "Göster/Gizle, Yeni pencere, Kısayolu duraklat, Çıkış.")
         .Autostart => match p.autostart {
             .NeedsApproval => p.say("Needs approval in System Settings → General → Login Items.", "Sistem Ayarları → Genel → Oturum Açma Öğeleri'nden onay gerekiyor.")
             .Unavailable => p.say("Unavailable outside Pulse.app.", "Pulse.app dışında kullanılamaz.")
@@ -595,6 +597,7 @@ priv fn Sheet.fill(mut s: Sheet, p: Panel, set: pulse.settings.Settings) {
             s.drop_hotkey(p, set)
         } else {
             s.toggle(p, .DropEnabled, set.drop_down)
+            s.toggle(p, .DropTray, set.drop_tray)
         }
         s.stepper(p, .Width, percent(p, set.drop_width))
         s.stepper(p, .Height, percent(p, set.drop_height))
@@ -762,6 +765,7 @@ priv fn switch(set: pulse.settings.Settings, id: Id, on: bool) -> Act {
         .TopBar => write("", "always_show_bar", flag(on), flag(d.top_bar))
         .Border => write("", "border", flag(on), flag(d.border))
         .DropEnabled => write("drop_down", "enabled", flag(on), flag(d.drop_down))
+        .DropTray => write("drop_down", "tray", flag(on), flag(d.drop_tray))
         _ => .None
     }
 }
@@ -773,6 +777,7 @@ priv fn is_on(set: pulse.settings.Settings, id: Id) -> Option<bool> {
         .TopBar => .Some(set.top_bar)
         .Border => .Some(set.border)
         .DropEnabled => .Some(set.drop_down)
+        .DropTray => .Some(set.drop_tray)
         _ => .None
     }
 }

@@ -183,11 +183,15 @@ pub fn detach(log: str) -> bool needs { std.sys.Fs, std.os.Libc, std.sys.Process
 }
 
 pub fn new_window(dir: str) needs { std.sys.Fs, std.os.Libc, std.sys.Process } {
-    if !native_frame() { return }
     let .Some(exe) = self_path() else { return }
     let cmd = std.sys.command("/bin/sh")
-    let script = "unset PULSE_SOCKET PULSE_PANE; \"$$1\" --directory \"$$2\" </dev/null >/dev/null 2>&1 &"
-    for a in ["-c", script, "sh", exe, dir.clone()] { std.sys.arg(mut cmd, a) }
+    if native_frame() {
+        let script = "unset PULSE_SOCKET PULSE_PANE; \"$$1\" --directory \"$$2\" </dev/null >/dev/null 2>&1 &"
+        for a in ["-c", script, "sh", exe, dir.clone()] { std.sys.arg(mut cmd, a) }
+    } else {
+        let script = "unset PULSE_SOCKET PULSE_PANE XDG_ACTIVATION_TOKEN DESKTOP_STARTUP_ID; cd \"$$2\" 2>/dev/null || cd \"$$HOME\" 2>/dev/null; setsid \"$$1\" </dev/null >/dev/null 2>&1 &"
+        for a in ["-c", script, "sh", exe, dir.clone()] { std.sys.arg(mut cmd, a) }
+    }
     let _ = try std.sys.Process.run_status(cmd)
 }
 
