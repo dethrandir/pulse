@@ -80,7 +80,7 @@ pub fn chord(text: str, bare: bool) -> Option<Chord> {
     for part in text.lower().split("+") {
         let name = part.trim()
         if c.code != 0 { return .None }
-        if name == "ctrl" { c.ctrl = true } else if name == "alt" { c.alt = true } else if name == "shift" { c.shift = true } else if name == "super" { c.meta = true }
+        if name == "ctrl" { c.ctrl = true } else if name == "alt" { c.alt = true } else if name == "shift" { c.shift = true } else if (name == "super" || name == "cmd") { c.meta = true }
         else {
             c.code = key_code(name)
             if c.code == 0 { return .None }
@@ -111,12 +111,16 @@ pub fn spelled(c: Chord) -> str {
 }
 
 /// A chord as the menu shows it.
-pub fn label(c: Option<Chord>) -> str {
+pub fn label(c: Option<Chord>) -> str { label_for(c, pulse.host.native_frame()) }
+
+pub fn label_for(c: Option<Chord>, mac: bool) -> str {
     let .Some(k) = c else { return "" }
     let out = ""
-    for (on, name) in [(k.ctrl, "Ctrl+"), (k.alt, "Alt+"), (k.shift, "Shift+"), (k.meta, "Super+")] { if on { out = "$out$name" } }
+    let names = if mac { [(k.ctrl, "⌃"), (k.alt, "⌥"), (k.shift, "⇧"), (k.meta, "⌘")] }
+        else { [(k.ctrl, "Ctrl+"), (k.alt, "Alt+"), (k.shift, "Shift+"), (k.meta, "Super+")] }
+    for (on, name) in names { if on { out = "$out$name" } }
     // Modifiers alone, as for the arrows and digits.
-    if k.code == 0 { return if out.len() == 0 { out } else { out[0..out.len() - 1].clone() } }
+    if k.code == 0 { return if mac || out.len() == 0 { out } else { out[0..out.len() - 1].clone() } }
     for (name, code) in NAMED { if code == k.code { return "$out${name[0..1].upper()}${name[1..name.len()]}" } }
     if k.code >= F1 && k.code < F1 + 12 { return "${out}F${k.code - F1 + 1}" }
     std.text.push_scalar(mut out, if k.code >= 97 && k.code <= 122 { (k.code - 32).to_u32() } else { k.code.to_u32() })
@@ -159,12 +163,12 @@ test "Ctrl+V reaches the program when the clipboard has no text" {
 test "Ctrl+Z is told apart from the key that brings back" {
     assert smart(122, vt.KeyMods { ctrl: true }, false, false) == .Stop
     assert smart(122, vt.KeyMods { ctrl: true, shift: true }, false, false) == .Pass
-    assert command(pulse.host.default_keys(), 90, vt.KeyMods { ctrl: true, shift: true }, false) == .Some(.Back)
-    assert command(pulse.host.default_keys(), 122, vt.KeyMods { ctrl: true }, false) is .None
+    assert command(pulse.host.keys_for(false), 90, vt.KeyMods { ctrl: true, shift: true }, false) == .Some(.Back)
+    assert command(pulse.host.keys_for(false), 122, vt.KeyMods { ctrl: true }, false) is .None
 }
 
 test "Alt keys act on panes, and the shell keeps its own" {
-    let k = pulse.host.default_keys()
+    let k = pulse.host.keys_for(false)
     let alt = vt.KeyMods { alt: true }
     let both = vt.KeyMods { alt: true, shift: true }
     assert command(k, 113, alt, false) == .Some(.Open)
@@ -179,11 +183,11 @@ test "Alt keys act on panes, and the shell keeps its own" {
 
 test "a chord is read as it is written, and shown the same way" {
     assert chord("alt+shift+q", false) == .Some(Chord { alt: true, shift: true, code: 113 })
-    assert label(chord("Ctrl + Shift + T", false)) == "Ctrl+Shift+T"
-    assert label(chord("super+enter", false)) == "Super+Enter"
+    assert label_for(chord("Ctrl + Shift + T", false), false) == "Ctrl+Shift+T"
+    assert label_for(chord("super+enter", false), false) == "Super+Enter"
     assert label(chord("f11", false)) == "F11"
     assert chord("ctrl+alt", true) == .Some(Chord { ctrl: true, alt: true })
-    assert label(chord("ctrl+alt", true)) == "Ctrl+Alt"
+    assert label_for(chord("ctrl+alt", true), false) == "Ctrl+Alt"
 }
 
 test "a chord that would take a key from typing is refused" {
@@ -192,7 +196,7 @@ test "a chord that would take a key from typing is refused" {
 }
 
 test "changed keys work and the old ones go back to the shell" {
-    let k = Keys { open: chord("ctrl+shift+t", false), zoom: .None, go: chord("ctrl", true), ..pulse.host.default_keys() }
+    let k = Keys { open: chord("ctrl+shift+t", false), zoom: .None, go: chord("ctrl", true), ..pulse.host.keys_for(false) }
     assert command(k, 84, vt.KeyMods { ctrl: true, shift: true }, false) == .Some(.Open)
     assert command(k, 113, vt.KeyMods { alt: true }, false) is .None
     assert command(k, 122, vt.KeyMods { alt: true }, false) is .None
@@ -208,6 +212,18 @@ test "a recorded chord is written so that it reads back" {
     // A letter alone, Shift alone and a key without a name cannot be bound.
     assert spelled(Chord { code: 113 }) == "" && spelled(Chord { shift: true }) == ""
     assert spelled(Chord { ctrl: true, code: 63300 }) == ""
-    assert command(pulse.host.default_keys(), 44, vt.KeyMods { ctrl: true }, false) == .Some(.Settings)
-    assert command(pulse.host.default_keys(), 44, vt.KeyMods { ctrl: true }, true) is .None
+    assert command(pulse.host.keys_for(false), 44, vt.KeyMods { ctrl: true }, false) == .Some(.Settings)
+    assert command(pulse.host.keys_for(false), 44, vt.KeyMods { ctrl: true }, true) is .None
+}
+
+test "Mac shortcuts use Command and leave Option alone for typing" {
+    let k = pulse.host.keys_for(true)
+    let cmd = vt.KeyMods { super_key: true }
+    assert chord("cmd+d", false) == chord("super+d", false)
+    assert command(k, 100, cmd, false) == .Some(.Open)
+    assert command(k, 119, cmd, false) == .Some(.Close)
+    assert command(k, 113, vt.KeyMods { alt: true }, false) is .None
+    assert label_for(k.go, true) == "⌘"
+    assert label_for(k.focus, true) == "⌥⌘"
+    assert label_for(k.zoom, true) == "⇧⌘Enter"
 }

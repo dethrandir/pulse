@@ -15,7 +15,7 @@ const PATTERN_MAX: u64 = 200
 
 /// One setting that has a control.
 @derive(Copy, Eq, Show) pub enum Id {
-    Notifications, Calm, TopBar, Heart, Border, Font, Size, Fps
+    Notifications, Calm, TopBar, Heart, Border, Font, Size, Fps, OptionAlt
     Clear, ClosePane, CloseWindow, OpenWindow
     DropEnabled, Width, Height
     /// A binding, by its place in `KEY_NAMES`.
@@ -162,6 +162,7 @@ priv fn label(p: Panel, id: Id) -> str {
         .TopBar => p.say("Always show the header bar", "Üst çubuk hep açık")
         .Border => p.say("Window border", "Pencere çerçevesi")
         .Font => p.say("Font", "Yazı tipi")
+        .OptionAlt => p.say("Option as Alt", "Option tuşu Alt olarak")
         .Size => p.say("Font size", "Yazı boyutu")
         .Heart => p.say("Heartbeats a minute", "Dakikada nabız")
         .Fps => p.say("Most frames a second", "Saniyede en çok kare")
@@ -228,12 +229,14 @@ pub fn Panel.choices(p: Panel, set: pulse.settings.Settings, id: Id) -> Vec<str>
     let out: Vec<str> = []
     let now: str = match id {
         .Font => set.font.clone()
+        .OptionAlt => set.option_as_alt.clone()
         .Rule(i) => if i < p.rules.len() { p.rules[i].effect.clone() } else { "" }
         .Draft => match p.draft { .Some(d) => d.effect.clone(), .None => "" }
         .Key(i) => if pulse.settings.slot(set.keys, i) is .Some(c) { pulse.keys.spelled(c) } else { "" }
         _ => effect_now(set, id)
     }
     match id {
+        .OptionAlt => return ["off", "left", "right", "both"]
         .Font => {
             out.push("")
             for f in p.fonts { out.push(f.clone()) }
@@ -245,6 +248,7 @@ pub fn Panel.choices(p: Panel, set: pulse.settings.Settings, id: Id) -> Vec<str>
         .OpenWindow => { for n in ["none", "heartbeat", "tv"] { out.push(n.clone()) } }
         .Key(_) => {
             for m in MODS { out.push(m.clone()) }
+            if pulse.host.native_frame() { for m in ["alt+super", "ctrl+super"] { out.push(m.clone()) } }
             if now.len() > 0 && !out.contains(now) { out.push(now.clone()) }
             out.push("")
             return out
@@ -259,6 +263,7 @@ priv fn default_of(id: Id) -> str {
     let d = pulse.settings.Settings {}
     match id {
         .Font => ""
+        .OptionAlt => "off"
         .Key(i) => if pulse.settings.slot(d.keys, i) is .Some(c) { pulse.keys.spelled(c) } else { "" }
         _ => effect_now(d, id)
     }
@@ -279,6 +284,7 @@ priv fn option_text(p: Panel, id: Id, name: str) -> str {
 priv fn current(p: Panel, set: pulse.settings.Settings, id: Id) -> str {
     match id {
         .Font => set.font.clone()
+        .OptionAlt => set.option_as_alt.clone()
         .Rule(i) => if i < p.rules.len() { p.rules[i].effect.clone() } else { "" }
         .Draft => match p.draft { .Some(d) => d.effect.clone(), .None => "" }
         .Key(i) => if pulse.settings.slot(set.keys, i) is .Some(c) { pulse.keys.spelled(c) } else { "" }
@@ -490,6 +496,7 @@ priv fn Sheet.fill(mut s: Sheet, p: Panel, set: pulse.settings.Settings) {
         s.stepper(p, .Heart, if set.heart_rate == 0 { p.say("still", "durgun") } else { "${set.heart_rate}" })
         s.toggle(p, .Border, set.border)
         s.choice(p, set, .Font)
+        if pulse.host.native_frame() { s.choice(p, set, .OptionAlt) }
         if p.fonts_state == .Missing { s.note(.Dim, p.say("The font list is not available. Write a name in the text file.", "Yazı tipi listesi alınamadı. Adı metin dosyasına yazabilirsin.")) }
         s.stepper(p, .Size, size_text(set.size))
         s.stepper(p, .Fps, if set.max_fps == 0 { p.say("follow the display", "ekranın hızında") } else { "${set.max_fps}" })
@@ -747,6 +754,7 @@ priv fn Panel.pick(mut p: Panel, id: Id, name: str) -> Act {
             ])
         }
         .Font => write("", "font", pulse.edit.quote(name), pulse.edit.quote(""))
+        .OptionAlt => write("", "option_as_alt", pulse.edit.quote(name), pulse.edit.quote("off"))
         .Clear => write("effects", "clear", pulse.edit.quote(name), pulse.edit.quote(default_of(id)))
         .ClosePane => write("effects", "close_pane", pulse.edit.quote(name), pulse.edit.quote(default_of(id)))
         .CloseWindow => write("effects", "close_window", pulse.edit.quote(name), pulse.edit.quote(default_of(id)))

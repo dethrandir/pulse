@@ -11,6 +11,7 @@ pub const FRAME_STATE: u64 = 6
 pub const FRAME_PLACE: u64 = 7
 pub const FRAME_NATIVE_BAR: u64 = 8
 pub const FRAME_NATIVE_PRESS: u64 = 9
+pub const FRAME_OPTION_AS_ALT: u64 = 10
 
 pub fn native_frame() -> bool { std.os.target() is .MacOs }
 
@@ -147,6 +148,30 @@ pub fn detach(log: str) -> bool needs { std.sys.Fs, std.os.Libc, std.sys.Process
     try { std.sys.Process.run_status(cmd)?; true } catch { std.sys.IoError { .. } => false }
 }
 
+pub fn new_window(dir: str) needs { std.sys.Fs, std.os.Libc, std.sys.Process } {
+    if !native_frame() { return }
+    let .Some(exe) = self_path() else { return }
+    let cmd = std.sys.command("/bin/sh")
+    let script = "unset PULSE_SOCKET PULSE_PANE; \"$$1\" --directory \"$$2\" </dev/null >/dev/null 2>&1 &"
+    for a in ["-c", script, "sh", exe, dir.clone()] { std.sys.arg(mut cmd, a) }
+    let _ = try std.sys.Process.run_status(cmd)
+}
+
+pub fn turkish() -> bool needs { std.sys.Env, RuntimeSys } {
+    if native_frame() { return RuntimeSys.mac_turkish() != 0 }
+    (std.sys.Env.var("LC_ALL") ?? std.sys.Env.var("LANG") ?? "").starts_with("tr")
+}
+
+pub fn shell_locale() -> Option<str> needs { std.sys.Env, RuntimeSys } {
+    if !native_frame() || (std.sys.Env.var("LANG") ?? "").len() != 0 { return .None }
+    let size = 128u64
+    let buf = std.buf.filled<u8>(size, 0)
+    let into = std.buf.slice_mut<u8>(mut buf, 0, size)
+    let len = RuntimeSys.mac_locale(mut into)
+    if len > size { return .None }
+    (try std.text.from_utf8_slice(std.buf.slice<u8>(buf, 0, len))).ok()
+}
+
 pub fn runtime_dir() -> Option<str> needs { std.sys.Env, RuntimeSys } {
     if std.os.target() is .MacOs {
         let uid = RuntimeSys.uid()
@@ -174,8 +199,24 @@ pub fn config_root(home: str) -> str needs { std.sys.Env } {
 
 pub fn cache_root(home: str) -> str needs { std.sys.Env } { std.sys.Env.var("XDG_CACHE_HOME") ?? "$home/.cache" }
 
-/// macOS uses the existing bindings until phase 2.
-pub fn default_keys() -> pulse.keys.Keys {
+pub fn default_keys() -> pulse.keys.Keys { keys_for(native_frame()) }
+
+pub fn keys_for(mac: bool) -> pulse.keys.Keys {
+    if mac {
+        return pulse.keys.Keys {
+            open: pulse.keys.chord("cmd+d", false),
+            close: pulse.keys.chord("cmd+w", false),
+            zoom: pulse.keys.chord("cmd+shift+enter", false),
+            jump: pulse.keys.chord("cmd+j", false),
+            focus: pulse.keys.chord("cmd+alt", true),
+            move_pane: pulse.keys.chord("ctrl+cmd", true),
+            go: pulse.keys.chord("cmd", true),
+            send: pulse.keys.chord("ctrl+cmd", true),
+            back: pulse.keys.chord("ctrl+shift+z", false),
+            pin: pulse.keys.chord("cmd+shift+p", false),
+            settings: pulse.keys.chord("cmd+,", false),
+        }
+    }
     pulse.keys.Keys {
         open: .Some(pulse.keys.Chord { alt: true, code: 113 }),
         close: .Some(pulse.keys.Chord { alt: true, shift: true, code: 113 }),
@@ -192,6 +233,8 @@ pub fn default_keys() -> pulse.keys.Keys {
 }
 
 extern service RuntimeSys {
+    @target(os: "macos") fn mac_turkish() -> i32 = "pulse_mac_turkish"
+    @target(os: "macos") fn mac_locale(mut into: [u8]) -> u64 = "pulse_mac_locale"
     fn uid() -> u32 = "geteuid"
     @target(os: "macos") fn private_dir(@ptr path: [u8]) -> i32 = "pulse_mac_private_dir"
 }

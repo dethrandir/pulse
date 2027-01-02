@@ -19,7 +19,7 @@ struct Hand {
 
 /// What the loop has to do after an event.
 @derive(Copy, Eq) enum Wish {
-    None, Quit, Open, Close, Shut(u64), Hide
+    None, Quit, Open, Close, ClosePane(u64), NewWindow, Shut(u64), Hide
     /// Opens the settings panel.
     Settings
     /// Opens the settings file in the user's editor.
@@ -285,19 +285,35 @@ fn paste(mut app: App, i: u64, text: str, now: u64, mut asked: Vec<Asked>) {
     app.dirty = true
 }
 
-/// The answer to the question.
-priv fn settle_paste(answer: pulse.paste.Button, mut app: App, mut asked: Vec<Asked>) {
-    if answer == .None { return }
-    let .Some(a) = std.mem.replace(mut app.ask, .None) else { return }
+priv fn confirm_close(mut app: App, quit: bool) -> Wish {
+    if app.ask is .Some(a) && a.close is .Some(_) { return .None }
+    let busy = false
+    for p in app.panes {
+        if (quit || p.id == app.tiles.focus) && p.works { busy = true; break }
+    }
+    if !busy { return if quit { .Quit } else { .Close } }
+    app.ask = .Some(pulse.paste.Ask { pane: app.tiles.focus, text: "", lines: 0, preview: [], close: .Some(quit) })
+    app.menu.open = false
     app.dirty = true
-    if answer == .Paste && app.index(a.pane) is .Some(i) { send_paste(mut app, i, a.text, mut asked) }
+    .None
+}
+
+priv fn settle_question(answer: pulse.paste.Button, mut app: App, mut asked: Vec<Asked>) -> Wish {
+    if answer == .None { return .None }
+    let .Some(a) = std.mem.replace(mut app.ask, .None) else { return .None }
+    app.dirty = true
+    if answer == .Paste {
+        if a.close is .Some(quit) { return if quit { .Quit } else { .ClosePane(a.pane) } }
+        if app.index(a.pane) is .Some(i) { send_paste(mut app, i, a.text, mut asked) }
+    }
+    .None
 }
 
 /// While a paste waits, keys and the pointer are its own. The header bar still works.
-priv fn ask_took(ev: ui.engine.HostEvent, mut app: App, mut sh: ui.Window, mut st: Hand, mut asked: Vec<Asked>) -> bool
+priv fn ask_took(ev: ui.engine.HostEvent, mut app: App, mut sh: ui.Window, mut st: Hand, mut asked: Vec<Asked>) -> Option<Wish>
     needs { ui.WindowHost }
 {
-    if ev.kind == ui.engine.EV_SCROLL || ev.kind == ui.engine.EV_PREEDIT || ev.kind == ui.engine.EV_COMMIT || ev.kind == ui.engine.EV_TEXT { return true }
+    if ev.kind == ui.engine.EV_SCROLL || ev.kind == ui.engine.EV_PREEDIT || ev.kind == ui.engine.EV_COMMIT || ev.kind == ui.engine.EV_TEXT { return .Some(.None) }
     let (w, h) = (app.frame.w, app.frame.h)
     let answer = pulse.paste.Button.None
     if ev.kind == ui.engine.EV_KEY {
@@ -314,9 +330,8 @@ priv fn ask_took(ev: ui.engine.HostEvent, mut app: App, mut sh: ui.Window, mut s
         }
         // A button held in a pane since before the question must still be let go there.
         if is_up(ev) { st.pressed = .None }
-    } else { return false }
-    settle_paste(answer, mut app, mut asked)
-    true
+    } else { return .None }
+    .Some(settle_question(answer, mut app, mut asked))
 }
 
 /// While the panel is open every key and the pointer are its own, so nothing reaches a program.
@@ -365,9 +380,13 @@ priv fn panel_took(ev: ui.engine.HostEvent, mut app: App, mut sh: ui.Window, st:
             if ev.b > 32 && p.typed(std.text.from_scalar(ev.b.to_u32())) { app.dirty = true }
         } else if ev.kind == ui.engine.EV_KEY || ev.b != 32 {
             let code = if ev.a != 0 { ev.a } else { ev.b }
-            // A command is often copied from where it was run.
-            if p.recording is .None && p.focus == .Pattern && mods.ctrl && !mods.alt && (code == 118 || code == 86) {
-                if sh.clipboard_read() is .Some(text) { let _ = p.typed(text.trim().clone()) }
+            let mac = pulse.host.native_frame()
+            let clipboard = if mac { mods.super_key && !mods.ctrl && !mods.alt && !mods.shift } else { mods.ctrl && !mods.alt }
+            if p.recording is .None && p.focus == .Pattern && clipboard {
+                if code == 118 || code == 86 {
+                    if sh.clipboard_read() is .Some(text) { let _ = p.typed(text.trim().clone()) }
+                }
+                if mac && (code == 99 || code == 67) && p.draft is .Some(draft) { let _ = sh.clipboard_write(draft.text) }
             }
             act = p.key(app.set, sheet, code, mods, repeat)
             app.dirty = true
@@ -398,7 +417,7 @@ priv fn command_took(c: pulse.keys.Command, mut app: App, now: u64, mut asked: V
     let area = app.area()
     match c {
         .Open => return .Some(.Open)
-        .Close => return .Some(.Close)
+        .Close => return .Some(if pulse.host.native_frame() { confirm_close(mut app, false) } else { .Close })
         // In a normal window the key is the program's.
         .Pin => return if app.drop is .Some(_) { app.pin_drop(); .Some(.None) } else { .None }
         .Settings => return .Some(.Settings)
@@ -441,7 +460,17 @@ priv fn command_took(c: pulse.keys.Command, mut app: App, now: u64, mut asked: V
 priv fn handle(ev: ui.engine.HostEvent, mut app: App, mut scene: ui.Scene<u8>, mut sh: ui.Window, mut tracker: ui.terminal.InputTracker, mut st: Hand, now: u64, mut asked: Vec<Asked>) -> Wish
     needs { ui.WindowHost, pulse.host.FrameSys }
 {
-    if ev.kind == ui.engine.EV_QUIT { return .Quit }
+    if ev.kind == ui.engine.EV_QUIT {
+        if pulse.host.native_frame() && ev.mods == ui.QUIT_APP { return confirm_close(mut app, true) }
+        return .Quit
+    }
+    if pulse.host.native_frame() && ev.kind == ui.engine.EV_KEY {
+        let mods = ui.terminal.mods_from_host(ev.mods)
+        if mods.super_key && !mods.ctrl && !mods.alt && !mods.shift && ev.mods & ui.engine.MOD_REPEAT == 0 {
+            if ev.a == 113 { return confirm_close(mut app, true) }
+            if ev.a == 110 { return .NewWindow }
+        }
+    }
     if is_down(ev) || ev.kind == ui.engine.EV_KEY || ev.kind == ui.engine.EV_TEXT { app.wake() }
     let out: Vec<ui.terminal.PaneAction> = []
     let wish = route(ev, mut app, mut scene, mut sh, mut tracker, mut st, now, mut out, mut asked)
@@ -505,7 +534,7 @@ priv fn route(ev: ui.engine.HostEvent, mut app: App, mut scene: ui.Scene<u8>, mu
     }
     if app.ask is .Some(_) && st.held is .None && st.grip is .None {
         if pointer && frame_took(ev, mut app, mut sh, st, now, mut asked) is .Some(wish) { return wish }
-        if ask_took(ev, mut app, mut sh, mut st, mut asked) { return .None }
+        if ask_took(ev, mut app, mut sh, mut st, mut asked) is .Some(wish) { return wish }
     }
     if app.panel is .Some(_) && st.held is .None && st.grip is .None {
         if panel_took(ev, mut app, mut sh, st, now, mut asked) is .Some(wish) { return wish }
@@ -551,10 +580,23 @@ priv fn to_pane(ev: ui.engine.HostEvent, mut p: pulse.pane.Pane, sh: ui.Window, 
     needs { ui.WindowHost }
 {
     if p.state.has_pending_snapshot() { p.state.flush_snapshot() }
-    if ev.kind == ui.engine.EV_KEY {
+    if ev.kind == ui.engine.EV_KEY || (pulse.host.native_frame() && ev.kind == ui.engine.EV_TEXT) {
         let mods = ui.terminal.mods_from_host(ev.mods)
+        if pulse.host.native_frame() && mods.super_key {
+            if !mods.ctrl && !mods.alt && !mods.shift {
+                if ev.a == 99 || ev.a == 67 {
+                    if p.state.selection is .Some(_) {
+                        p.state.handle_input(.Copy, now, mut out)
+                        p.state.selection = .None
+                        p.state.dirty = true
+                    }
+                } else if ev.a == 118 || ev.a == 86 { out.push(.RequestPaste) }
+            }
+            return
+        }
         let has_text = mods.ctrl && (ev.a == 118 || ev.a == 86) && sh.clipboard_read() is .Some(_)
-        match pulse.keys.smart(ev.a, mods, p.state.selection is .Some(_), has_text) {
+        let smart = if pulse.host.native_frame() { pulse.keys.Smart.Pass } else { pulse.keys.smart(ev.a, mods, p.state.selection is .Some(_), has_text) }
+        match smart {
             .Copy => {
                 p.state.handle_input(.Copy, now, mut out)
                 p.state.selection = .None

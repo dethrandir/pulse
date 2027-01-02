@@ -25,6 +25,7 @@ pub struct Ask {
     pub pressed: Button = .None
     /// Set once it has been drawn. Before that no key can answer it.
     pub seen: bool = false
+    pub close: Option<bool> = .None
 }
 
 /// Line breaks at the end would only run the last line, so without bracketed paste they are dropped.
@@ -98,7 +99,13 @@ pub fn key(a: Ask, code: i32, repeat: bool) -> Button {
     if code == ui.engine.HOST_KEY_ESCAPE { .Cancel } else if code == ui.engine.HOST_KEY_ENTER && a.seen { .Paste } else { .None }
 }
 
-priv fn title(lines: u64, turkish: bool) -> str { if turkish { "$lines satır yapıştırılsın mı?" } else { "Paste $lines lines?" } }
+priv fn title(a: Ask, turkish: bool) -> str {
+    if a.close is .Some(quit) {
+        if turkish { return if quit { "Program çalışıyor. Pulse kapatılsın mı?" } else { "Program çalışıyor. Panel kapatılsın mı?" } }
+        return if quit { "A program is running. Quit Pulse?" } else { "A program is running. Close pane?" }
+    }
+    if turkish { "${a.lines} satır yapıştırılsın mı?" } else { "Paste ${a.lines} lines?" }
+}
 
 priv fn rest(lines: u64, turkish: bool) -> str { if turkish { "… ve $lines satır daha" } else if lines == 1 { "… and 1 more line" } else { "… and $lines more lines" } }
 
@@ -113,7 +120,7 @@ pub fn draw<Msg>(a: Ask, w: f32, h: f32, face: u8, turkish: bool, mut v: ui.View
     let dim = v.style(ui.Style { font: ui.Font.sized(11.5, ui.FACE_MEDIUM), color: .Some(ui.Color.from_rgb(0x8A8A8A, 1.0)) })
     v.col("paste_at", ui.Box { h: .Fill, pad: ui.Insets { left: l.card.x, top: l.card.y, right: 0.0, bottom: 0.0 } }) { mut v =>
         v.col("paste", ui.Box { style: sheet, w: .Fixed { pt: l.card.w }, h: .Fixed { pt: l.card.h }, pad: ui.Insets { left: PAD, top: PAD, right: PAD, bottom: PAD } }) { mut v =>
-            v.row("head", ui.Box { h: .Fixed { pt: HEAD }, align: .Start }) { mut v => v.text("title", title(a.lines, turkish), head) }
+            v.row("head", ui.Box { h: .Fixed { pt: HEAD }, align: .Start }) { mut v => v.text("title", title(a, turkish), head) }
             for i in 0..a.preview.len() {
                 v.row_at("line", i, ui.Box { h: .Fixed { pt: ROW }, align: .Center }) { mut v => v.text("text", a.preview[i].clone(), code) }
             }
@@ -123,7 +130,7 @@ pub fn draw<Msg>(a: Ask, w: f32, h: f32, face: u8, turkish: bool, mut v: ui.View
             v.rect("gap", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: GAP } })
             v.row("buttons", ui.Box { h: .Fixed { pt: HIGH }, gap: GAP }) { mut v =>
                 button(mut v, "cancel", if turkish { "Vazgeç" } else { "Cancel" }, "Esc", a.hot == .Cancel, false, l.cancel.w)
-                button(mut v, "confirm", if turkish { "Yapıştır" } else { "Paste" }, "Enter", a.hot == .Paste, true, l.paste.w)
+                button(mut v, "confirm", if a.close is .Some(_) { if turkish { "Kapat" } else { "Close" } } else if turkish { "Yapıştır" } else { "Paste" }, "Enter", a.hot == .Paste, true, l.paste.w)
             }
         }
     }

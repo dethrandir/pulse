@@ -11,7 +11,7 @@ const FLOOD: u64 = 262144
 
 /// `--shot FILE` renders without a window and exits. `--bar` keeps the header bar in view. `--type TEXT` runs a line in the shell first.
 /// `--drop-down` is the drop-down of the session, and with `--hidden` it starts out of sight.
-struct Options { shot: Option<str> = .None, typed: Option<str> = .None, bar: bool = false, drop: bool = false, hidden: bool = false }
+struct Options { shot: Option<str> = .None, typed: Option<str> = .None, bar: bool = false, drop: bool = false, hidden: bool = false, dir: Option<str> = .None }
 
 const SHOT_NS: u64 = 3000000000
 /// A shot is taken earlier when an effect is running, so the effect is in it.
@@ -25,6 +25,7 @@ priv fn options(args: [str]) -> Options {
         if args[i] == "--drop-down" { o.drop = true }
         if args[i] == "--hidden" { o.hidden = true }
         if i + 1 >= args.len() { break }
+        if pulse.host.native_frame() && args[i] == "--directory" && args[i + 1].starts_with("/") { o.dir = .Some(args[i + 1].clone()) }
         if args[i] == "--shot" { o.shot = .Some(args[i + 1].clone()) }
         if args[i] == "--type" { o.typed = .Some(args[i + 1].clone()) }
     }
@@ -164,7 +165,7 @@ priv fn say(to: u64, text: str, mut app: App, sh: ui.Window, now: u64, mut asked
 
 /// Carries out what the panes asked for. A paste asks for more, so it loops.
 priv fn perform(mut asked: Vec<Asked>, mut app: App, mut shells: Shells, sh: ui.Window, now: u64)
-    needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Process, ui.terminal.KittyTransferSys }
+    needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Process, ui.terminal.KittyTransferSys, ui.desktop.Host }
 {
     while asked.len() > 0 {
         for a in move std.mem.replace(mut asked, Vec.new<Asked>()) {
@@ -301,7 +302,7 @@ priv fn own_effects(dir: str) -> Vec<str> needs { std.sys.Fs } {
 }
 
 /// Opens the settings panel on what the file holds now, and asks for the fonts without waiting.
-priv fn open_panel(mut app: App, file: pulse.settings.File, mut hunting: Vec<std.sys.Thread<Vec<str>>>) needs { std.sys.Fs, std.sys.Process, std.sys.Threads, pulse.host.FontSys } {
+priv fn open_panel(mut app: App, file: pulse.settings.File, mut hunting: Vec<std.sys.Thread<Vec<str>>>) needs { std.sys.Fs, std.sys.Process, std.sys.Threads, pulse.host.FontSys, ui.desktop.Host } {
     let p = pulse.panel.new(app.menu.turkish)
     p.take(file.read_now() ?? app.source)
     for f in app.said { p.faults.push(f.clone()) }
@@ -380,15 +381,17 @@ priv fn name_window(mut app: App, sh: ui.Window) needs { ui.WindowHost } {
 }
 
 /// Hands a link to the desktop. The address is an argument, never part of the command text.
-priv fn open_link(target: ui.terminal.LinkTarget) needs { std.sys.Process } {
+priv fn open_link(target: ui.terminal.LinkTarget) needs { std.sys.Process, ui.desktop.Host } {
     let address = match target { .Url(uri) => uri.clone(), .File { path, .. } => path.clone() }
     if !address.starts_with("/") && !address.starts_with("https://") && !address.starts_with("http://") && !address.starts_with("mailto:") { return }
-    pulse.host.open_address(address)
+    if pulse.host.native_frame() {
+        let _ = if address.starts_with("/") { try ui.desktop.reveal_file(address) } else { try ui.desktop.open_url(address) }
+    } else { pulse.host.open_address(address) }
 }
 
 /// `door` holds the claim of the drop-down, and nothing for a normal window.
 priv fn run(opts: Options, move door: Vec<pulse.drop.Claim>) -> u8
-    needs { ui.WindowHost, ui.WaylandHost, pty.PtySys, std.os.Libc, std.sys.Process, std.sys.Threads, std.sys.Env, std.sys.Fs, std.sys.Clock, pulse.host.FrameSys, pulse.host.RaiseSys, pulse.api.SelfSys, pulse.host.RuntimeSys, ui.terminal.KittyTransferSys, pulse.host.NotifySys, pulse.host.GpuSys, pulse.host.FontSys }
+    needs { ui.WindowHost, ui.WaylandHost, pty.PtySys, std.os.Libc, std.sys.Process, std.sys.Threads, std.sys.Env, std.sys.Fs, std.sys.Clock, pulse.host.FrameSys, pulse.host.RaiseSys, pulse.api.SelfSys, pulse.host.RuntimeSys, ui.terminal.KittyTransferSys, pulse.host.NotifySys, pulse.host.GpuSys, pulse.host.FontSys, ui.desktop.Host }
 {
     let mode: ui.SurfaceMode = if opts.shot is .Some(_) { .Headless { scale: .Retina2x } } else { .Standard { start_hidden: true, min_w_pt: 240.0, min_h_pt: 140.0 } }
     let unset = pulse.host.shell_env_to_unset()
@@ -399,11 +402,11 @@ priv fn run(opts: Options, move door: Vec<pulse.drop.Claim>) -> u8
         sh.close()
         return 1
     }
-    let program = std.sys.Env.var("SHELL") ?? "/bin/sh"
+    let program = std.sys.Env.var("SHELL") ?? (if pulse.host.native_frame() { "/bin/zsh" } else { "/bin/sh" })
     let home = std.sys.Env.var("HOME") ?? "/"
     let start = pulse.shell.launch(program, home)
     start.unset = unset
-    let turkish = (std.sys.Env.var("LC_ALL") ?? std.sys.Env.var("LANG") ?? "").starts_with("tr")
+    let turkish = pulse.host.turkish()
     let file = pulse.settings.file(home)
     let pulse.settings.Reading { set, faults } = pulse.settings.read(file.first(), pulse.settings.Settings {}, turkish)
     let face = match face_for(set.font, ui.FACE_USER, mut sh) {
@@ -425,6 +428,7 @@ priv fn run(opts: Options, move door: Vec<pulse.drop.Claim>) -> u8
     let kit = pulse.pane.Kit { cell: metrics(sh, face, set.size), pt: set.size, face, program, home, start, socket: api.path.clone(), media: ui.terminal.KittyTransferLimits.local_with_tmpdir(std.sys.Env.var("TMPDIR")) }
     let menu = pulse.menu.new(turkish)
     let app = App { tiles: pulse.tiles.new(), desks: no_desks(), digest: pulse.digest.new(), window: api.window, kit, frame: pulse.frame.new(960.0, 600.0), menu, set }
+    if opts.dir is .Some(dir) { app.cwd = dir.clone() }
     app.book.dir = "${file.path[0..file.path.len() - "/pulse.toml".len()]}/effects"
     open_book(pulse.settings.Settings {}, mut app)
     app.source = file.read_now() ?? ""
@@ -472,8 +476,25 @@ priv fn run(opts: Options, move door: Vec<pulse.drop.Claim>) -> u8
     code
 }
 
+priv fn mac_input(app: App, mut sh: ui.Window) needs { pulse.host.FrameSys, ui.WindowHost } {
+    let sides: u64 = match app.set.option_as_alt { "left" => 1, "right" => 2, "both" => 3, _ => 0 }
+    let _ = pulse.host.frame_op(sh.host_handle(), pulse.host.FRAME_OPTION_AS_ALT, sides)
+    let cursor = ui.ImeCursor.inactive()
+    if app.panel is .Some(p) {
+        if p.focus == .Pattern { cursor = ui.ImeCursor.at(ui.Rect.new(app.frame.w / 2.0, app.frame.h / 2.0, 1.0, 16.0), 0u32, 0u32) }
+    } else if app.here() is .Some(i) {
+        let p = app.panes[i]
+        let at = p.state.term.cursor()
+        let m = p.state.metrics
+        let x = p.at.x + m.pad_x + at.col.to_f32() * m.cell_w
+        let y = p.at.y + m.pad_y + at.row.to_f32() * m.cell_h
+        cursor = ui.ImeCursor.at(ui.Rect.new(x, y, m.cell_w, m.cell_h), 0u32, 0u32)
+    }
+    let _ = sh.set_ime_cursor(cursor)
+}
+
 priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mut api: pulse.api.Api, mut ctl: pulse.api.Api, mut shells: Shells, mut alerts: pulse.alert.Alerts, mut app: App, mut guard: Vec<std.sys.Thread<bool>>, mut hunting: Vec<std.sys.Thread<Vec<str>>>, mut sh: ui.Window)
-    needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Process, std.sys.Threads, std.sys.Fs, std.sys.Clock, pulse.host.FrameSys, pulse.host.RaiseSys, ui.terminal.KittyTransferSys, pulse.host.NotifySys, pulse.host.GpuSys, pulse.host.FontSys } fails { std.sys.IoError }
+    needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Process, std.sys.Threads, std.sys.Fs, std.sys.Clock, pulse.host.FrameSys, pulse.host.RaiseSys, ui.terminal.KittyTransferSys, pulse.host.NotifySys, pulse.host.GpuSys, pulse.host.FontSys, ui.desktop.Host } fails { std.sys.IoError }
 {
     let scene = ui.Scene.open<u8>(512, 960.0, 600.0)
     scene.prefer(.Instant)
@@ -571,7 +592,7 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
         }
         perform(mut asked, mut app, mut shells, sh, now)
         // The band and the tabs tell the rest once someone is here.
-        if app.awake { alerts.withdraw(.None); app.wishes.clear() }
+        if !pulse.host.native_frame() && app.awake { alerts.withdraw(.None); app.wishes.clear() }
         for id in std.mem.replace(mut app.settled, []) { alerts.withdraw(.Some(id)) }
         for w in std.mem.replace(mut app.wishes, []) { alerts.raise(w, sh, app.menu.turkish) }
         for c in alerts.hear(mut rx, mut shells.leaving) {
@@ -579,6 +600,7 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
             if app.drop is .Some(was) { let d = was; d.show(now); app.drop = .Some(d) }
             if app.index(c.pane) is .Some(_) { visit(c.pane, mut app, now, mut asked) }
         }
+        if pulse.host.native_frame() && app.awake { alerts.withdraw(.None); app.wishes.clear() }
         pulse.pane.sweep(mut shells.leaving)
         for id in app.leftovers() { close_pane(mut app, mut shells, mut sh, id, now, mut asked) }
         name_window(mut app, sh)
@@ -660,7 +682,7 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
         }
         // With nothing that goes by the clock, only news wakes the window.
         let timed = visible && (app.timed() || sh.has_pending_submit())
-        let idle = if restless || opts.typed is .Some(_) || opts.shot is .Some(_) || timed || shells.leaving.len() > 0 || api.waiting() || ctl.waiting() { FALLBACK_MS } else { REST_MS }
+        let idle = if restless || opts.typed is .Some(_) || opts.shot is .Some(_) || timed || shells.leaving.len() > 0 || api.waiting() || ctl.waiting() || (pulse.host.native_frame() && alerts.any()) { FALLBACK_MS } else { REST_MS }
         let step = pace.step_ms()
         let wait = if flooded { 0 } else if !visible { idle } else if moving { step } else { std.num.min(app.digest.due(step) ?? idle, app.frame.due(now, step) ?? idle) }
         if hold is .Some(ms) { if visible { wait = std.num.min(wait, ms) } }
@@ -696,6 +718,7 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
             app.drop = .Some(d)
         }
         let into = std.buf.slice_mut<ui.engine.HostEvent>(mut evs, 0, EVENTS)
+        if pulse.host.native_frame() { mac_input(app, mut sh) }
         let n = sh.poll(wait, mut into)
         let at = std.sys.Clock.now()
         for i in 0..n {
@@ -738,6 +761,8 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
                     }
                 }
                 .Shut(n) => for id in app.panes_of(n) { close_pane(mut app, mut shells, mut sh, id, at, mut asked) }
+                .NewWindow => pulse.host.new_window(if app.here() is .Some(i) && app.panes[i].cwd.starts_with("/") { app.panes[i].cwd } else { app.kit.home })
+                .ClosePane(id) => close_pane(mut app, mut shells, mut sh, id, at, mut asked)
                 .Close => {
                     let id = app.tiles.focus
                     close_pane(mut app, mut shells, mut sh, id, at, mut asked)
@@ -825,7 +850,7 @@ priv fn linger(mut app: App, mut scene: ui.Scene<u8>, mut guard: Vec<std.sys.Thr
 }
 
 pub fn main() -> u8 {
-    provide { pulse.host.FrameSys, pulse.host.RaiseSys, pulse.api.SelfSys, pulse.host.RuntimeSys, ui.terminal.KittyTransferSys, ui.WindowHost, ui.WaylandHost, pulse.host.NotifySys, pulse.host.GpuSys, pulse.host.FontSys, pty.PtySys, std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.FsSys, std.sys.SystemProcess, std.sys.Threads.Live, std.sys.Clock.Live } {
+    provide { pulse.host.FrameSys, pulse.host.RaiseSys, pulse.api.SelfSys, pulse.host.RuntimeSys, ui.terminal.KittyTransferSys, ui.WindowHost, ui.WaylandHost, pulse.host.NotifySys, pulse.host.GpuSys, pulse.host.FontSys, ui.desktop.DesktopSys, ui.desktop.Host.Live, pty.PtySys, std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.FsSys, std.sys.SystemProcess, std.sys.Threads.Live, std.sys.Clock.Live } {
         std.sys.Process.ignore_sigpipe()
         let args = std.os.args()
         if pulse.api.command(args) is .Some(code) { return code }

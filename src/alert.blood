@@ -9,7 +9,7 @@ pub struct Wish { pub pane: u64, pub title: str, pub body: str, pub stays: bool 
 
 pub struct Alert { pub line: pulse.pane.Line, said: str = "", gone: bool = false }
 
-pub struct Alerts { up: Vec<Alert> = [] }
+pub struct Alerts { up: Vec<Alert> = [], mac: Vec<(u64, str)> = [], serial: u64 = 0 }
 
 pub struct Click { pub pane: u64, pub token: str }
 
@@ -33,8 +33,16 @@ pub fn words(pane: u64, desk: u64, note: pulse.news.Note, command: str, ran_ns: 
 priv fn plain(text: str) -> str { text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") }
 
 /// Shows a notification. A pane has one at a time.
-pub fn Alerts.raise(mut a: Alerts, w: Wish, sh: ui.Window, turkish: bool) needs { ui.WindowHost, pty.PtySys, std.os.Libc } {
+pub fn Alerts.raise(mut a: Alerts, w: Wish, sh: ui.Window, turkish: bool) needs { ui.WindowHost, pty.PtySys, std.os.Libc, ui.desktop.Host } {
     a.withdraw(.Some(w.pane))
+    if pulse.host.native_frame() {
+        a.serial += 1
+        let id = "${sh.host_handle()}-${w.pane}-${a.serial}"
+        let sent = try { ui.desktop.notify(ui.desktop.Notification { title: w.title.clone(), body: w.body.clone(), identifier: .Some(id.clone()) })?; true }
+            catch { _ => false }
+        if sent { a.mac.push((w.pane, id)) }
+        return
+    }
     for line in move pulse.host.notify(w.pane, w.title, plain(w.body), w.stays, sh, turkish) {
         a.up.push(Alert { line })
     }
@@ -42,7 +50,15 @@ pub fn Alerts.raise(mut a: Alerts, w: Wish, sh: ui.Window, turkish: bool) needs 
 }
 
 /// Takes notifications away, all of them or those of one pane.
-pub fn Alerts.withdraw(mut a: Alerts, pane: Option<u64>) needs { pty.PtySys, std.os.Libc } {
+pub fn Alerts.withdraw(mut a: Alerts, pane: Option<u64>) needs { pty.PtySys, std.os.Libc, ui.desktop.Host } {
+    let i = a.mac.len()
+    while i > 0 {
+        i -= 1
+        let (at, id) = a.mac[i]
+        if pane is .Some(p) && p != at { continue }
+        let _ = try ui.desktop.dismiss_notification(id)
+        let _ = a.mac.try_remove(i)
+    }
     for u in mut a.up {
         if u.gone || (pane is .Some(p) && p != u.line.id) { continue }
         u.gone = true
@@ -50,13 +66,21 @@ pub fn Alerts.withdraw(mut a: Alerts, pane: Option<u64>) needs { pty.PtySys, std
     }
 }
 
-pub fn Alerts.any(a: Alerts) -> bool { a.up.len() > 0 }
+pub fn Alerts.any(a: Alerts) -> bool { a.up.len() > 0 || a.mac.len() > 0 }
 
 /// Notices clicks, and lets go of notifications that are over.
 pub fn Alerts.hear(mut a: Alerts, mut rx: std.bytes.Bytes, mut leaving: Vec<std.sys.Thread<bool>>) -> Vec<Click>
-    needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Threads }
+    needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Threads, ui.desktop.Host }
 {
     let clicks: Vec<Click> = []
+    if pulse.host.native_frame() {
+        while (try ui.desktop.poll_notification_click()).ok() is .Some(.Some(id)) {
+            for (pane, token) in a.mac {
+                if token == id { clicks.push(Click { pane, token: "" }); break }
+            }
+        }
+        return clicks
+    }
     let i = 0u64
     while i < a.up.len() {
         while !a.up[i].line.ended {
@@ -89,7 +113,7 @@ priv fn token_of(said: str) -> Option<str> {
 }
 
 pub fn close(move a: Alerts, mut leaving: Vec<std.sys.Thread<bool>>) needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Threads } {
-    let Alerts { up } = move a
+    let Alerts { up, .. } = move a
     for u in move up { let Alert { line, .. } = move u; pulse.pane.leave(move line, mut leaving) }
 }
 
