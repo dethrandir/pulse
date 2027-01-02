@@ -158,6 +158,10 @@ env HOME="$idle_home" TMPDIR="$work" SHELL=/bin/zsh \
 
 # 2c) Strict check: bundled Pulse.app auto-starts hidden PulseDrop.app using the runner's real HOME/TMPDIR.
 # No PULSE_MAC_SCENARIO is set so this matches real use (and prevents PulseDrop from inheriting a quit scenario).
+if [ "${GITHUB_ACTIONS:-}" != true ]; then
+    echo "this step replaces the user's Pulse settings and ends running copies, so it only runs on a CI machine" >&2
+    exit 1
+fi
 real_uid=$(id -u)
 real_tmp="${TMPDIR:-/tmp}"
 real_tmp="${real_tmp%/}"
