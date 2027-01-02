@@ -2,6 +2,11 @@
 
 die() { echo "run.sh: $*"; exit 1; }
 
+# Allow a scenario to place desktop files before KWin/kglobalacceld starts (pre_setup).
+source "$PT_SCENARIO"
+declare -F main >/dev/null || die "the scenario must define main()"
+declare -F pre_setup >/dev/null && pre_setup
+
 kwin_wayland --virtual --no-lockscreen --socket wl --width "$PT_WIDTH" --height "$PT_HEIGHT" \
     --output-count "$PT_OUTPUTS" \
     >"$PT_OUT/kwin.log" 2>&1 &
@@ -82,9 +87,6 @@ start_pulse() {
 }
 
 # A scenario that defines setup() gets it run before Pulse starts (config files, shell rc).
-# The file is sourced once; its remaining commands go in main().
-source "$PT_SCENARIO"
-declare -F main >/dev/null || die "the scenario must define main()"
 declare -F setup >/dev/null && setup
 start_pulse
 move $((WW / 2)) $((WH / 2))

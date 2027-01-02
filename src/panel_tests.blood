@@ -90,7 +90,7 @@ test "every setting has a control, and the keyboard reaches all of them in a sma
         (0, [Target.Value(.Notifications), .Value(.Calm), .Value(.TopBar), .Value(.Heart), .Value(.Border), .Value(.Font), .Value(.Size), .Value(.Fps)])
         (1, [Target.Value(.Clear), .Value(.ClosePane), .Value(.CloseWindow), .Value(.OpenWindow), .Value(.Rule(0)), .Edit(1), .Delete(1), .Add])
         (2, [Target.Value(.Key(0)), .Off(0), .Reset(10), .Value(.Key(4)), .Value(.Key(7))])
-        (3, [Target.Value(.DropEnabled), .Value(.Width), .Value(.Height)])
+        (3, if pulse.host.native_frame() { [Target.Value(.DropEnabled), .Value(.Width), .Value(.Height)] } else { [Target.Value(.DropEnabled), .Value(.DropTray), .Value(.Width), .Value(.Height)] })
     ]
     for (section, targets) in want {
         let p = open_at(section)

@@ -38,8 +38,9 @@ pub struct Settings {
     pub open_window: str = "heartbeat"
     /// Effects for commands that succeed.
     pub commands: Vec<Rule> = []
-    /// The drop-down: whether it starts at login, and its share of the screen in percent.
+    /// The drop-down: whether it starts at login, its tray icon on Linux, and its share of the screen in percent.
     pub drop_down: bool = true
+    pub drop_tray: bool = true
     pub drop_width: u64 = 90
     pub drop_height: u64 = 50
     /// Global shortcut for the drop-down on macOS (physical key). `.None` disables it.
@@ -209,14 +210,12 @@ priv fn pick(e: toml.Entry, text: str, old: Settings, turkish: bool, mut r: Read
 /// One line of `[drop_down]`.
 priv fn drop_down(e: toml.Entry, text: str, old: Settings, turkish: bool, mut r: Reading) {
     let at = place(line_of(text, "drop_down", e.key), turkish)
-    if e.key == "enabled" {
-        match e.value {
-            .Bool { v } => r.set.drop_down = v
-            _ => {
-                r.set.drop_down = old.drop_down
-                r.faults.push(if turkish { "$at: enabled yalnız true veya false olabilir" } else { "$at: enabled must be true or false" })
-            }
+    if e.key == "enabled" || e.key == "tray" {
+        let on: Option<bool> = match e.value { .Bool { v } => .Some(v), _ => .None }
+        if on is .None {
+            r.faults.push(if turkish { "$at: ${e.key} yalnız true veya false olabilir" } else { "$at: ${e.key} must be true or false" })
         }
+        if e.key == "enabled" { r.set.drop_down = on ?? old.drop_down } else { r.set.drop_tray = on ?? old.drop_tray }
         return
     }
     if e.key == "hotkey" {
@@ -590,6 +589,8 @@ const TEMPLATE_TR: str = r##"# Pulse ayarları. Kaydedince hemen uygulanır, Pul
 [drop_down]
 # Oturum açınca gizli olarak başlasın mı? Kapalıysa "pulse toggle" da yeni bir tane başlatmaz.
 #enabled = true
+# Sistem tepsisinde simge göster (Linux). Sağ tık: Göster/Gizle, Yeni pencere, Ayarlar, Kısayolu duraklat, Çıkış.
+#tray = true
 # Ekranın yüzde kaçını kaplasın. width 30 ile 100, height 20 ile 100 arası.
 #width = 90
 #height = 50
@@ -669,6 +670,8 @@ const TEMPLATE: str = r##"# Pulse settings. They apply as soon as you save, no r
 [drop_down]
 # Start it hidden at login? When off, "pulse toggle" does not start one either.
 #enabled = true
+# Show a system tray icon (Linux). Right-click: Show/Hide, New window, Settings, Pause shortcut, Quit.
+#tray = true
 # Its share of the screen in percent. width from 30 to 100, height from 20 to 100.
 #width = 90
 #height = 50
@@ -830,4 +833,11 @@ test "the pin key is set like the others and does not share one" {
     assert read("[keys]\npin = \"f9\"", Settings {}, false).set.keys.pin == pulse.keys.chord("f9", false)
     let open = pulse.keys.spelled(pulse.host.default_keys().open ?? pulse.keys.Chord {})
     assert read("[keys]\npin = \"$open\"", Settings {}, false).faults.len() == 1
+}
+
+test "drop_down tray defaults to true and rejects non-booleans" {
+    assert read("", Settings {}, false).set.drop_tray
+    assert !read("[drop_down]\ntray = false\n", Settings {}, false).set.drop_tray
+    let bad = read("[drop_down]\ntray = \"yes\"\n", Settings { drop_tray: false }, true)
+    assert !bad.set.drop_tray && bad.faults.len() == 1 && bad.faults[0].contains("tray")
 }

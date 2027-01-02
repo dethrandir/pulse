@@ -203,12 +203,21 @@ The header bar stays hidden until the pointer comes near the top edge, as in a w
 ```toml
 [drop_down]
 enabled = true     # false: no start at login, and `pulse toggle` only says that it is off
+tray = true        # Linux: show a system tray icon for the drop-down
 width = 90         # percent of the screen, 30 to 100
 height = 50        # percent of the screen, 20 to 100
 
 [keys]
 pin = "ctrl+shift+p"
 ```
+
+**Tray icon (Linux).** Only the drop-down process shows a tray icon (normal windows do not). It uses StatusNotifierItem and `com.canonical.dbusmenu` over the session D-Bus socket directly, with no extra library dependency, and registers again when the tray host restarts. If D-Bus or a tray host is absent, Pulse keeps working without one. Left-click shows or hides the drop-down; right-click opens a menu with **Show/Hide**, **New window**, **Settings**, **Pause shortcut** (showing your configured key when known), and **Quit**.
+
+- **Pause shortcut** keeps your shells running and releases the KDE shortcut in `kglobalaccel` in memory so `F12` (or your custom key) reaches fullscreen apps and games. The tray icon turns grey with a small pause mark. Uncheck it to take the key back.
+- **Quit** ends the drop-down and releases the KDE shortcut so pressing `F12` does not start Pulse again and reaches your game. If a program is running, Pulse shows the drop-down with its usual close warning first.
+- **Coming back after Quit:** run `pulse toggle`, use the **Drop-down terminal** right-click action on Pulse's application menu entry, or log out and back in. Because `kglobalshortcutsrc` is never edited, the key also comes back at the next login after a crash or power loss (even if you installed with `--no-autostart`).
+
+Set `tray = false` under `[drop_down]` (or toggle it in **Settings > Drop-down**) to hide the icon live. Turning it off unpauses the shortcut if it was paused.
 
 A new size takes effect the next time it shows. An open settings panel is still there when a hidden drop-down comes back; opening the text file closes it. Turning it off does not end one that is already running; that one still answers until you log out. The same goes for an upgrade: the running one keeps the old version.
 
