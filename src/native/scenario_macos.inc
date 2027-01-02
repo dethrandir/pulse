@@ -143,6 +143,15 @@ static void scenario_step(uint64_t host, NSWindow *window, NSArray<NSString *> *
         uint64_t n = pulse_mac_key_label((uint32_t)fields[1].intValue, buf, sizeof(buf) - 1);
         fprintf(stderr, "key-label vk=%d text=%.*s\n", fields[1].intValue, (int)(n <= sizeof(buf) - 1 ? n : 0), (const char *)buf);
         fflush(stderr);
+    } else if ([command isEqualToString:@"autostart-info"]) {
+        NSString *bundlePath = NSBundle.mainBundle.bundleURL.path ?: @"(none)";
+        NSString *ext = NSBundle.mainBundle.bundleURL.pathExtension ?: @"(none)";
+        NSString *bundleId = NSBundle.mainBundle.bundleIdentifier ?: @"(none)";
+        SMAppService *service = [SMAppService loginItemServiceWithIdentifier:@"io.github.dethrandir.pulse.drop"];
+        fprintf(stderr, "autostart-info bundlePath=%s ext=%s bundleId=%s rawStatus=%ld pulseCode=%d\n",
+                bundlePath.UTF8String, ext.UTF8String, bundleId.UTF8String,
+                (long)service.status, (int)pulse_mac_autostart(0));
+        fflush(stderr);
     } else if ([command isEqualToString:@"drop-shot"] && fields.count == 2) {
         const char *path = fields[1].fileSystemRepresentation;
         if (!blood_ui_screenshot(host, (const uint8_t *)path, strlen(path))) {

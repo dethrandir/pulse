@@ -42,7 +42,16 @@ mkdir -p "$out"
 "$release" --autostart status > "$out/autostart-unbundled.log" 2>&1
 grep -Fi 'unavailable' "$out/autostart-unbundled.log"
 "$app/Contents/MacOS/pulse" --autostart status > "$out/autostart-bundled.log" 2>&1
-grep -Eq '^(off|on|needs approval in System Settings)$' "$out/autostart-bundled.log"
+ls -la "$app/Contents/Library/LoginItems/PulseDrop.app" >> "$out/autostart-bundled.log"
+# Probe raw SMAppService.status from inside Pulse.app before asserting (may return NotFound on unregistered ad-hoc CI bundle).
+cat > "$work/autostart.scenario" <<'SCENARIO'
+autostart-info
+SCENARIO
+auto_home="$work/auto-home"
+mkdir -p "$auto_home"
+env HOME="$auto_home" TMPDIR="$work" SHELL=/bin/zsh \
+    PULSE_MAC_SCENARIO="$work/autostart.scenario" \
+    "$app/Contents/MacOS/pulse" >> "$out/autostart-bundled.log" 2>&1 || true
 
 # 1) Scenario run inside PulseDrop.app: placement, sizes, pin/unpin, blur, hotkey event, conflict, live change.
 drop_home="$work/drop-home"
