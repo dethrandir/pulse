@@ -51,6 +51,10 @@ struct App {
     /// The user's own effects, and what is wrong with the settings file.
     book: pulse.book.Book = pulse.book.Book {}
     said: Vec<str> = []
+    /// Registration failure for `[drop_down] hotkey` on macOS.
+    hotkey_fault: str = ""
+    /// Path to the session drop-down's hotkey status file.
+    hotkey_status_path: str = ""
     /// The settings panel, while it is open.
     panel: Option<pulse.panel.Panel> = .None
     /// What the panel wants written.

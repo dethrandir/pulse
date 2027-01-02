@@ -26,6 +26,8 @@ struct Hand {
     File
     /// The panel asks for what `App.edits` holds to be written.
     Edit
+    /// Toggle macOS Login Items registration via SMAppService.
+    Autostart(bool)
 }
 
 priv fn hold(s: pulse.tiles.Seam, st: Hand) -> Hold {
@@ -381,6 +383,12 @@ priv fn panel_took(ev: ui.engine.HostEvent, mut app: App, mut sh: ui.Window, st:
         } else if ev.kind == ui.engine.EV_KEY || ev.b != 32 {
             let code = if ev.a != 0 { ev.a } else { ev.b }
             let mac = pulse.host.native_frame()
+            // For the global drop-down hotkey on macOS, record the physical key (ev.b = kVK_*).
+            if mac && ev.kind == ui.engine.EV_KEY && p.recording == .Some(pulse.panel.DROP_HOTKEY_SLOT) && ev.a != ui.engine.HOST_KEY_ESCAPE {
+                if ev.b > 0 || ev.a == 97 || ev.a == 65 {
+                    if pulse.hotkey.code_of_vk(ev.b.to_u32()) is .Some(phys) { code = phys }
+                }
+            }
             let clipboard = if mac { mods.super_key && !mods.ctrl && !mods.alt && !mods.shift } else { mods.ctrl && !mods.alt }
             if p.recording is .None && p.focus == .Pattern && clipboard {
                 if code == 118 || code == 86 {
@@ -406,6 +414,10 @@ priv fn panel_took(ev: ui.engine.HostEvent, mut app: App, mut sh: ui.Window, st:
             app.edits = move changes
             app.panel = .Some(move p)
             return .Some(.Edit)
+        }
+        .Autostart(want) => {
+            app.panel = .Some(move p)
+            return .Some(.Autostart(want))
         }
     }
     app.panel = .Some(move p)
@@ -483,6 +495,15 @@ priv fn handle(ev: ui.engine.HostEvent, mut app: App, mut scene: ui.Scene<u8>, m
 priv fn route(ev: ui.engine.HostEvent, mut app: App, mut scene: ui.Scene<u8>, mut sh: ui.Window, mut tracker: ui.terminal.InputTracker, mut st: Hand, now: u64, mut out: Vec<ui.terminal.PaneAction>, mut asked: Vec<Asked>) -> Wish
     needs { ui.WindowHost, pulse.host.FrameSys }
 {
+    if ev.kind == ui.engine.EV_HOTKEY {
+        if app.drop is .Some(was) && ev.a.to_u32() == pulse.hotkey.HOTKEY_ID {
+            let d = was
+            d.toggle(now)
+            app.drop = .Some(d)
+            app.dirty = true
+        }
+        return .None
+    }
     if ev.kind == ui.engine.EV_RESIZE {
         let (w, h) = (ev.a.to_f32() / 16.0, ev.b.to_f32() / 16.0)
         app.frame.w = w
