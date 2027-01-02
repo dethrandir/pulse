@@ -220,6 +220,21 @@ pub fn toggle() -> u8 needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Proc
     1
 }
 
+/// Starts the drop-down helper hidden if none is running, without showing it or waiting for it.
+pub fn ensure_hidden() needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, pulse.host.RuntimeSys } {
+    let .Some((dir, display)) = pulse.host.drop_session() else { return }
+    let at = paths(dir, display)
+    match move try std.os.unix_connect(at.door) {
+        .Ok(f) => {
+            std.os.close_quiet(move f)
+            return
+        }
+        .Err(_) => {}
+    }
+    let _ = try { std.sys.Fs.make_dir_all(dir)?; true } catch { std.sys.IoError { .. } => false }
+    let _ = pulse.host.detach(at.log)
+}
+
 /// The right to be the session's drop-down: a lock held for as long as the process lives, and the
 /// socket it listens on.
 pub struct Claim {

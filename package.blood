@@ -12,7 +12,7 @@ Package {
         Dep { name: "ui.tokens", source: .Git { url: "https://github.com/dethrandir/blood.git", rev: "d631aeb6e464d6da4de48260f40fcfc68a568c50", path: "pkg/ui/tokens" } },
         Dep { name: "toml", source: .Git { url: "https://github.com/dethrandir/blood.git", rev: "d631aeb6e464d6da4de48260f40fcfc68a568c50", path: "pkg/toml" } },
     ]
-    ffi: Ffi { symbols: ["blood_linux_frame", "blood_linux_gpu", "blood_linux_refresh", "blood_linux_pending", "blood_linux_activate", "getpid", "inotify_init1", "inotify_add_watch", "read", "geteuid", "pulse_mac_private_dir", "pulse_mac_turkish", "pulse_mac_locale", "pulse_mac_frame", "pulse_mac_refresh", "pulse_mac_raise", "pulse_mac_fonts", "pulse_mac_watch_start", "pulse_mac_watch_add", "pulse_mac_key_label", "pulse_mac_is_iso_keyboard", "pulse_mac_is_drop_bundle", "pulse_mac_autostart"]
+    ffi: Ffi { symbols: ["blood_linux_frame", "blood_linux_gpu", "blood_linux_refresh", "blood_linux_pending", "blood_linux_activate", "getpid", "inotify_init1", "inotify_add_watch", "read", "geteuid", "pulse_mac_private_dir", "pulse_mac_turkish", "pulse_mac_locale", "pulse_mac_frame", "pulse_mac_refresh", "pulse_mac_raise", "pulse_mac_fonts", "pulse_mac_watch_start", "pulse_mac_watch_add", "pulse_mac_key_label", "pulse_mac_is_iso_keyboard", "pulse_mac_is_drop_bundle", "pulse_mac_should_start_drop_helper", "pulse_mac_autostart"]
         macos: Link { c_sources: ["src/native/host_macos.m"], frameworks: ["AppKit", "Carbon", "CoreText", "ServiceManagement"], c_flags: ["-fobjc-arc"] }
     }
     grants: [

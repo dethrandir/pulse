@@ -182,9 +182,34 @@ int32_t pulse_mac_is_iso_keyboard(void) {
     return KBGetLayoutType(LMGetKbdType()) == kKeyboardISO ? 1 : 0;
 }
 
+static bool pulse_mac_helper_exists(void) {
+    NSBundle *bundle = NSBundle.mainBundle;
+    if (![bundle.bundleURL.pathExtension isEqualToString:@"app"]) {
+        return false;
+    }
+    NSURL *helper = [bundle.bundleURL URLByAppendingPathComponent:@"Contents/Library/LoginItems/PulseDrop.app"];
+    return [NSFileManager.defaultManager fileExistsAtPath:helper.path];
+}
+
 int32_t pulse_mac_is_drop_bundle(void) {
     @autoreleasepool {
         return [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"io.github.dethrandir.pulse.drop"];
+    }
+}
+
+int32_t pulse_mac_should_start_drop_helper(void) {
+    @autoreleasepool {
+        if (![NSBundle.mainBundle.bundleIdentifier isEqualToString:@"io.github.dethrandir.pulse"] ||
+            !pulse_mac_helper_exists()) {
+            return 0;
+        }
+#ifdef PULSE_MAC_SCENARIO
+        NSDictionary<NSString *, NSString *> *env = NSProcessInfo.processInfo.environment;
+        if (env[@"PULSE_MAC_SCENARIO"] && ![env[@"PULSE_SCENARIO_START_HELPER"] isEqualToString:@"1"]) {
+            return 0;
+        }
+#endif
+        return 1;
     }
 }
 

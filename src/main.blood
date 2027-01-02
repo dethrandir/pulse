@@ -526,7 +526,12 @@ priv fn run(opts: Options, move door: Vec<pulse.drop.Claim>) -> u8
         }
         app.awake = false
         app.frame.awake = false
-    } else if opts.shot is .None { let _ = sh.set_visible(true) }
+    } else if opts.shot is .None {
+        let _ = sh.set_visible(true)
+        if pulse.host.native_frame() && app.set.drop_down && pulse.host.should_start_drop_helper() {
+            pulse.drop.ensure_hidden()
+        }
+    }
     app.bar = opts.bar
     let _ = app.frame.pin(app.bar || app.set.top_bar, 0)
     if opts.shot is .Some(_) { app.frame.own = true }

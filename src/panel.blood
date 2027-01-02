@@ -216,7 +216,7 @@ priv fn help(p: Panel, id: Id) -> str {
         .Heart => p.say("The line under the header bar.", "Üst çubuğun altındaki çizgi.")
         .Fps => p.say("Typing and clicks do not wait for it.", "Yazdığın, tıkladığın şey bunu beklemez.")
         .DropEnabled => if pulse.host.native_frame() {
-            p.say("When off, \"pulse toggle\" will not start it.", "Kapalıyken \"pulse toggle\" yeni bir tane başlatmaz.")
+            p.say("Starts hidden with Pulse and answers the global shortcut and \"pulse toggle\".", "Pulse ile gizli başlar; genel kısayola ve \"pulse toggle\" komutuna yanıt verir.")
         } else {
             p.say("Hidden until \"pulse toggle\" (F12 on KDE).", "Gizli bekler, \"pulse toggle\" ile iner (KDE'de F12).")
         }
