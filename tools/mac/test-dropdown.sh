@@ -86,7 +86,7 @@ for picture in drop-default drop-pinned drop-unpinned drop-60x35 drop-settings d
     test -s "$out/$picture.png"
 done
 
-# 2) Toggle from shell with none running, toggle twice, single-instance check, and idle CPU while hidden.
+# 2) Toggle from shell with none running, toggle twice, single-instance check, and 10s idle CPU after settle.
 cli_home="$work/cli-home"
 cli_cfg="$cli_home/.config/pulse-terminal/pulse.toml"
 mkdir -p "$(dirname "$cli_cfg")"
@@ -106,15 +106,14 @@ drop_count=$(pgrep -f "$work/pulse-scenario --drop-down" | wc -l | tr -d ' ')
 echo "after-second-launch count=$drop_count" >> "$out/toggle-cli.log"
 test "$drop_count" -eq 1
 
-# Toggle again (hide it), wait for slide-out, then measure idle CPU.
+# Toggle again (hide it), settle for 3s, then measure CPU time delta over 10s.
 env HOME="$cli_home" TMPDIR="$work" SHELL=/bin/zsh "$work/pulse-scenario" toggle >> "$out/toggle-cli.log" 2>&1
-sleep 1
+sleep 3
 {
     echo "idle-cpu-hidden pid=$drop_pid"
-    for _ in 1 2 3 4 5; do
-        sleep 1
-        ps -p "$drop_pid" -o %cpu=,time=
-    done
+    ps -p "$drop_pid" -o cputime=,etime=
+    sleep 10
+    ps -p "$drop_pid" -o cputime=,etime=
 } > "$out/drop-idle.log"
 
 # Toggle back on and confirm the same PID stays alive.
@@ -127,6 +126,54 @@ test "$drop_pid_after" = "$drop_pid"
 # Clean up the CLI-launched drop-down cleanly.
 kill "$drop_pid" 2>/dev/null || true
 wait "$drop_pid" 2>/dev/null || true
+
+# 2b) Compare 10s settled idle loop passes & causes: hidden drop-down (with shell) vs hidden normal window.
+cat > "$work/idle-drop.scenario" <<'SCENARIO'
+wait 1000
+hotkey-event 1
+wait 3000
+idle-reset
+wait 10000
+idle-dump hidden-drop
+quit
+SCENARIO
+cat > "$work/idle-normal.scenario" <<'SCENARIO'
+wait 1000
+hide-window
+wait 3000
+idle-reset
+wait 10000
+idle-dump hidden-normal
+quit
+SCENARIO
+idle_home="$work/idle-home"
+mkdir -p "$idle_home/.config/pulse-terminal"
+printf 'always_show_bar = true\nborder = true\n[drop_down]\nenabled = true\nwidth = 80\nheight = 40\nhotkey = "ctrl+`"\n' > "$idle_home/.config/pulse-terminal/pulse.toml"
+env HOME="$idle_home" TMPDIR="$work" SHELL=/bin/zsh \
+    PULSE_MAC_SCENARIO="$work/idle-drop.scenario" \
+    "$drop/Contents/MacOS/pulse" --drop-down > "$out/idle-causes.log" 2>&1
+env HOME="$idle_home" TMPDIR="$work" SHELL=/bin/zsh \
+    PULSE_MAC_SCENARIO="$work/idle-normal.scenario" \
+    "$app/Contents/MacOS/pulse" >> "$out/idle-causes.log" 2>&1
+
+# 2c) Verify bundled Pulse.app auto-starts PulseDrop.app when enabled = true and asked by scenario.
+helper_home="$work/helper-home"
+mkdir -p "$helper_home/.config/pulse-terminal"
+printf 'always_show_bar = true\nborder = true\n[drop_down]\nenabled = true\nwidth = 80\nheight = 40\nhotkey = "ctrl+`"\n' > "$helper_home/.config/pulse-terminal/pulse.toml"
+cat > "$work/helper-start.scenario" <<'SCENARIO'
+wait 2000
+quit
+SCENARIO
+env HOME="$helper_home" TMPDIR="$work" SHELL=/bin/zsh \
+    PULSE_MAC_SCENARIO="$work/helper-start.scenario" \
+    PULSE_SCENARIO_START_HELPER=1 \
+    "$app/Contents/MacOS/pulse" > "$out/helper-autostart.log" 2>&1 || true
+helper_pid=$(pgrep -f "$drop/Contents/MacOS/pulse --drop-down --hidden" | head -n 1 || true)
+echo "helper-autostart pid=${helper_pid:-none}" >> "$out/helper-autostart.log"
+if [ -n "$helper_pid" ]; then
+    kill "$helper_pid" 2>/dev/null || true
+    wait "$helper_pid" 2>/dev/null || true
+fi
 
 # 3) Focus return: launch Pulse.app as the frontmost regular app, then show and hide PulseDrop.app.
 open --stdout "$out/main-app.log" --stderr "$out/main-app.err" "$app"

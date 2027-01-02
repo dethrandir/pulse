@@ -172,6 +172,41 @@ static void scenario_step(uint64_t host, NSWindow *window, NSArray<NSString *> *
                 vf.origin.x, vf.origin.y, vf.size.width, vf.size.height,
                 scr ? NSMaxY(vf) - NSMaxY(f) : -999.0);
         fflush(stderr);
+    } else if ([command isEqualToString:@"idle-reset"]) {
+        idle_reset();
+    } else if ([command isEqualToString:@"idle-dump"] && fields.count == 2) {
+        uint64_t cpu_us = process_cpu_us() - idle_cpu_start_us;
+        fprintf(stderr,
+                "idle-stats label=%s cpu_ms=%.2f passes=%llu min_wait=%llu max_wait=%llu last_wait=%llu "
+                "causes=0x%llx restless=%llu timed=%llu leaving=%llu api_w=%llu ctl_w=%llu hk_w=%llu "
+                "alerts_w=%llu moving=%llu wake_none=%llu drop_due=%llu hidden=%llu dirty=%llu "
+                "ev_n=%llu ev_pane=%llu ev_api=%llu ev_tick=%llu ev_other=%llu\n",
+                fields[1].UTF8String, (double)cpu_us / 1000.0,
+                (unsigned long long)idle_passes,
+                (unsigned long long)(idle_min_wait == UINT64_MAX ? 0 : idle_min_wait),
+                (unsigned long long)idle_max_wait,
+                (unsigned long long)idle_last_wait,
+                (unsigned long long)idle_causes_or,
+                (unsigned long long)idle_cause_hits[0],
+                (unsigned long long)idle_cause_hits[1],
+                (unsigned long long)idle_cause_hits[2],
+                (unsigned long long)idle_cause_hits[3],
+                (unsigned long long)idle_cause_hits[4],
+                (unsigned long long)idle_cause_hits[5],
+                (unsigned long long)idle_cause_hits[6],
+                (unsigned long long)idle_cause_hits[7],
+                (unsigned long long)idle_cause_hits[8],
+                (unsigned long long)idle_cause_hits[9],
+                (unsigned long long)idle_cause_hits[10],
+                (unsigned long long)idle_cause_hits[11],
+                (unsigned long long)idle_ev_n,
+                (unsigned long long)idle_ev_pane,
+                (unsigned long long)idle_ev_api,
+                (unsigned long long)idle_ev_tick,
+                (unsigned long long)idle_ev_other);
+        fflush(stderr);
+    } else if ([command isEqualToString:@"hide-window"]) {
+        [window orderOut:nil];
     } else if ([command isEqualToString:@"quit"]) {
         if (scenario_conflict_hk) {
             UnregisterEventHotKey(scenario_conflict_hk);

@@ -67,6 +67,69 @@ uint64_t pulse_mac_locale(char *out, uint64_t capacity) {
     }
 }
 
+#include <sys/resource.h>
+
+#ifdef PULSE_MAC_SCENARIO
+static uint64_t idle_passes = 0;
+static uint64_t idle_causes_or = 0;
+static uint64_t idle_cause_hits[16];
+static uint64_t idle_min_wait = UINT64_MAX;
+static uint64_t idle_max_wait = 0;
+static uint64_t idle_last_wait = 0;
+static uint64_t idle_ev_n = 0;
+static uint64_t idle_ev_pane = 0;
+static uint64_t idle_ev_api = 0;
+static uint64_t idle_ev_tick = 0;
+static uint64_t idle_ev_other = 0;
+static uint64_t idle_cpu_start_us = 0;
+
+static uint64_t process_cpu_us(void) {
+    struct rusage ru;
+    if (getrusage(RUSAGE_SELF, &ru) != 0) return 0;
+    uint64_t user = (uint64_t)ru.ru_utime.tv_sec * 1000000ULL + (uint64_t)ru.ru_utime.tv_usec;
+    uint64_t sys = (uint64_t)ru.ru_stime.tv_sec * 1000000ULL + (uint64_t)ru.ru_stime.tv_usec;
+    return user + sys;
+}
+
+static void idle_reset(void) {
+    idle_passes = 0;
+    idle_causes_or = 0;
+    memset(idle_cause_hits, 0, sizeof(idle_cause_hits));
+    idle_min_wait = UINT64_MAX;
+    idle_max_wait = 0;
+    idle_last_wait = 0;
+    idle_ev_n = 0;
+    idle_ev_pane = 0;
+    idle_ev_api = 0;
+    idle_ev_tick = 0;
+    idle_ev_other = 0;
+    idle_cpu_start_us = process_cpu_us();
+}
+
+void pulse_mac_idle_record(uint64_t wait_ms, uint64_t causes, uint64_t ev_n,
+                           uint64_t ev_pane, uint64_t ev_api, uint64_t ev_tick, uint64_t ev_other) {
+    idle_passes++;
+    idle_causes_or |= causes;
+    for (int i = 0; i < 16; i++) {
+        if ((causes & (1ULL << i)) != 0) idle_cause_hits[i]++;
+    }
+    if (wait_ms < idle_min_wait) idle_min_wait = wait_ms;
+    if (wait_ms > idle_max_wait) idle_max_wait = wait_ms;
+    idle_last_wait = wait_ms;
+    idle_ev_n += ev_n;
+    idle_ev_pane += ev_pane;
+    idle_ev_api += ev_api;
+    idle_ev_tick += ev_tick;
+    idle_ev_other += ev_other;
+}
+#else
+void pulse_mac_idle_record(uint64_t wait_ms, uint64_t causes, uint64_t ev_n,
+                           uint64_t ev_pane, uint64_t ev_api, uint64_t ev_tick, uint64_t ev_other) {
+    (void)wait_ms; (void)causes; (void)ev_n;
+    (void)ev_pane; (void)ev_api; (void)ev_tick; (void)ev_other;
+}
+#endif
+
 static void titlebar_double_click(NSWindow *window, NSString *action) {
     if ([action isEqualToString:@"Minimize"]) {
         [window miniaturize:nil];

@@ -299,6 +299,12 @@ pub fn should_start_drop_helper() -> bool needs { RuntimeSys } {
     if std.os.target() is .MacOs { RuntimeSys.mac_should_start_drop_helper() != 0 } else { false }
 }
 
+pub fn idle_record(wait_ms: u64, causes: u64, ev_n: u64, ev_pane: u64, ev_api: u64, ev_tick: u64, ev_other: u64) needs { RuntimeSys } {
+    if std.os.target() is .MacOs {
+        RuntimeSys.mac_idle_record(wait_ms, causes, ev_n, ev_pane, ev_api, ev_tick, ev_other)
+    }
+}
+
 pub fn key_label(vk: u32) -> str needs { RuntimeSys } {
     if !(std.os.target() is .MacOs) { return "" }
     let size = 32u64
@@ -317,6 +323,7 @@ extern service RuntimeSys {
     @target(os: "macos") fn mac_is_drop_bundle() -> i32 = "pulse_mac_is_drop_bundle"
     @target(os: "macos") fn mac_should_start_drop_helper() -> i32 = "pulse_mac_should_start_drop_helper"
     @target(os: "macos") fn mac_autostart(action: i32) -> i32 = "pulse_mac_autostart"
+    @target(os: "macos") fn mac_idle_record(wait_ms: u64, causes: u64, ev_n: u64, ev_pane: u64, ev_api: u64, ev_tick: u64, ev_other: u64) -> () = "pulse_mac_idle_record"
     fn uid() -> u32 = "geteuid"
     @target(os: "macos") fn private_dir(@ptr path: [u8]) -> i32 = "pulse_mac_private_dir"
 }

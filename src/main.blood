@@ -729,7 +729,7 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
         // Out of sight nothing is drawn, so nothing that only shows has to move.
         let visible = app.drop is .None || mapped
         if visible && app.frame.own && app.frame.step(now) { app.dirty = true }
-        if app.frame.native {
+        if visible && app.frame.native {
             let before = app.frame.inset
             app.frame.sync(sh.host_handle())
             if before != app.frame.inset { app.dirty = true }
@@ -737,9 +737,9 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
         if visible && app.digest.step(app.frame.w, now) { app.dirty = true }
         if visible && app.menu.step(now) { app.dirty = true }
         // While output pours in, reading goes on until the next frame is due.
-        let mhz = pulse.host.refresh(sh.host_handle())
-        pace.follow(mhz, app.set.max_fps)
-        let hold = if opts.shot is .None { pace.hold(std.sys.Clock.now()) } else { Option<u64>.None }
+        let mhz = if visible { pulse.host.refresh(sh.host_handle()) } else { 0 }
+        if visible { pace.follow(mhz, app.set.max_fps) }
+        let hold = if visible && opts.shot is .None { pace.hold(std.sys.Clock.now()) } else { Option<u64>.None }
         // In a flood, a frame the display cannot take yet would only stop the reading. Its turn
         // wakes the window.
         if hold is .None && flooded && pulse.host.pending(sh.host_handle()) { hold = .Some(1) }
@@ -809,16 +809,18 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
         if hold is .Some(ms) { if visible { wait = std.num.min(wait, ms) } }
         if !drawable { wait = std.num.min(wait, 2) }
         if hunting.len() > 0 { wait = std.num.min(wait, 20) }
+        let wake_none = false
         for i in 0..app.panes.len() {
-            if shells.lines[i].wake is .None { wait = std.num.min(wait, 4) }
+            if shells.lines[i].wake is .None { wake_none = true; wait = std.num.min(wait, 4) }
             if visible && app.panes[i].shown && app.panes[i].state.next_tick_deadline_ns(now) is .Some(at) {
                 wait = std.num.min(wait, if at <= now { 0 } else { (at - now) / 1000000 + 1 })
             }
         }
         // The surface comes and goes last, so that what it brings is read before the next frame.
+        let drop_due = false
         if app.drop is .Some(was) {
             let d = was
-            if d.due(now) is .Some(ms) { wait = std.num.min(wait, ms) }
+            if d.due(now) is .Some(ms) { drop_due = true; wait = std.num.min(wait, ms) }
             if mapped && !d.seen() {
                 let _ = sh.set_visible(false)
                 if pulse.host.native_frame() {
@@ -843,12 +845,18 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
             app.drop = .Some(d)
         }
         let into = std.buf.slice_mut<ui.engine.HostEvent>(mut evs, 0, EVENTS)
-        if pulse.host.native_frame() { mac_input(app, mut sh) }
+        if pulse.host.native_frame() && visible { mac_input(app, mut sh) }
         let n = sh.poll(wait, mut into)
+        let ev_pane = 0u64
+        let ev_api = 0u64
+        let ev_tick = 0u64
+        let ev_other = 0u64
         let at = std.sys.Clock.now()
         for i in 0..n {
             let ev = evs.get(i)
-            if ev.kind == pulse.pane.event_kind() || ev.kind == pulse.api.event_kind() { continue }
+            if ev.kind == pulse.pane.event_kind() { ev_pane += 1; continue }
+            if ev.kind == pulse.api.event_kind() { ev_api += 1; continue }
+            if ev.kind == ui.engine.EV_TICK { ev_tick += 1 } else { ev_other += 1 }
             if ev.kind != ui.engine.EV_MOVE { pace.touched() }
             // The compositor took the surface away, as when its screen is unplugged.
             if ev.kind == ui.EV_HIDDEN {
@@ -902,6 +910,15 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
                     close_pane(mut app, mut shells, mut sh, id, at, mut asked)
                 }
             }
+        }
+        if pulse.host.native_frame() {
+            let causes = (if restless { 1u64 } else { 0 }) | (if timed { 2u64 } else { 0 }) |
+                (if shells.leaving.len() > 0 { 4u64 } else { 0 }) | (if api.waiting() { 8u64 } else { 0 }) |
+                (if ctl.waiting() { 16u64 } else { 0 }) | (if app.hotkey_wait_until != 0 { 32u64 } else { 0 }) |
+                (if alerts.waiting(now) { 64u64 } else { 0 }) | (if moving { 128u64 } else { 0 }) |
+                (if wake_none { 256u64 } else { 0 }) | (if drop_due { 512u64 } else { 0 }) |
+                (if !visible { 1024u64 } else { 0 }) | (if app.dirty { 2048u64 } else { 0 })
+            pulse.host.idle_record(wait, causes, n, ev_pane, ev_api, ev_tick, ev_other)
         }
         // A new pane takes the size the events have just told.
         if mapped && app.panes.len() == 0 && app.drop is .Some(was) && was.want {
