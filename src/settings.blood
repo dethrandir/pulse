@@ -8,6 +8,9 @@ const SIZE_MIN: f64 = 6.0
 const SIZE_MAX: f64 = 72.0
 const FPS_MIN: i64 = 10
 const FPS_MAX: i64 = 1000
+/// Percent of the screen. Smaller would leave no room to work in.
+const WIDTH_MIN: i64 = 30
+const HEIGHT_MIN: i64 = 20
 
 pub struct Settings {
     pub notifications: bool = true
@@ -29,6 +32,10 @@ pub struct Settings {
     pub open_window: str = "heartbeat"
     /// Effects for commands that succeed.
     pub commands: Vec<Rule> = []
+    /// The drop-down: whether it starts at login, and its share of the screen in percent.
+    pub drop_down: bool = true
+    pub drop_width: u64 = 100
+    pub drop_height: u64 = 50
 }
 
 /// One line of `[effects.commands]`.
@@ -82,7 +89,7 @@ pub fn effect_for(rules: [Rule], command: str) -> str {
 /// What one reading of the file gave.
 pub struct Reading { pub set: Settings, pub faults: Vec<str> = [] }
 
-const KEY_NAMES: [str; 9] = ["new_pane", "close_pane", "zoom", "latest_news", "focus", "move", "workspace", "send", "bring_back"]
+const KEY_NAMES: [str; 10] = ["new_pane", "close_pane", "zoom", "latest_news", "focus", "move", "workspace", "send", "bring_back", "pin"]
 
 /// The line a setting stands on, for messages. 0 when it cannot be found.
 pub fn line_of(text: str, table: str, name: str) -> u64 {
@@ -140,6 +147,8 @@ pub fn read(text: str, old: Settings, turkish: bool) -> Reading {
             }
         } else if e.key == "effects" && e.value is .Table { .. } {
             if e.value is .Table { entries: picks } { for c in picks { pick(c, text, old, turkish, mut r) } }
+        } else if e.key == "drop_down" && e.value is .Table { .. } {
+            if e.value is .Table { entries: parts } { for c in parts { drop_down(c, text, old, turkish, mut r) } }
         } else if e.key == "keys" && e.value is .Table { .. } {
             if e.value is .Table { entries: binds } { for b in binds { bind(b, text, old.keys, turkish, mut r) } }
         } else { r.faults.push(if turkish { "$at: ${e.key} diye bir ayar yok" } else { "$at: there is no setting ${e.key}" }) }
@@ -175,6 +184,31 @@ priv fn pick(e: toml.Entry, text: str, old: Settings, turkish: bool, mut r: Read
     if e.key == "clear" { r.set.clear = good ?? old.clear.clone() } else if e.key == "close_pane" { r.set.close_pane = good ?? old.close_pane.clone() } else { r.set.close_window = good ?? old.close_window.clone() }
 }
 
+/// One line of `[drop_down]`.
+priv fn drop_down(e: toml.Entry, text: str, old: Settings, turkish: bool, mut r: Reading) {
+    let at = place(line_of(text, "drop_down", e.key), turkish)
+    if e.key == "enabled" {
+        match e.value {
+            .Bool { v } => r.set.drop_down = v
+            _ => {
+                r.set.drop_down = old.drop_down
+                r.faults.push(if turkish { "$at: enabled yalnız true veya false olabilir" } else { "$at: enabled must be true or false" })
+            }
+        }
+        return
+    }
+    if e.key != "width" && e.key != "height" {
+        r.faults.push(if turkish { "$at: ${e.key} diye bir açılır uçbirim ayarı yok" } else { "$at: there is no drop-down setting ${e.key}" })
+        return
+    }
+    let least = if e.key == "width" { WIDTH_MIN } else { HEIGHT_MIN }
+    let n: i64 = match e.value { .Int { v } => v, _ => -1 }
+    let good = n >= least && n <= 100
+    if !good { r.faults.push(if turkish { "$at: ${e.key} $least ile 100 arasında bir yüzde (tam sayı) olmalı" } else { "$at: ${e.key} must be a percentage, a whole number from $least to 100" }) }
+    if e.key == "width" { r.set.drop_width = if good { n.to_u64() } else { old.drop_width } }
+    else { r.set.drop_height = if good { n.to_u64() } else { old.drop_height } }
+}
+
 /// "none", a preset, or what can be the name of the user's own effect file.
 priv fn known(name: str) -> bool { name == "none" || pulse.motion.preset(name) is .Some(_) || pulse.book.named(name) }
 
@@ -202,11 +236,11 @@ priv fn rule(e: toml.Entry, text: str, old: Settings, turkish: bool, mut r: Read
 }
 
 priv fn slot(k: pulse.keys.Keys, i: u64) -> Option<pulse.keys.Chord> {
-    match i { 0 => k.open, 1 => k.close, 2 => k.zoom, 3 => k.jump, 4 => k.focus, 5 => k.move_pane, 6 => k.go, 7 => k.send, _ => k.back }
+    match i { 0 => k.open, 1 => k.close, 2 => k.zoom, 3 => k.jump, 4 => k.focus, 5 => k.move_pane, 6 => k.go, 7 => k.send, 8 => k.back, _ => k.pin }
 }
 
 priv fn put(mut k: pulse.keys.Keys, i: u64, c: Option<pulse.keys.Chord>) {
-    match i { 0 => k.open = c, 1 => k.close = c, 2 => k.zoom = c, 3 => k.jump = c, 4 => k.focus = c, 5 => k.move_pane = c, 6 => k.go = c, 7 => k.send = c, _ => k.back = c }
+    match i { 0 => k.open = c, 1 => k.close = c, 2 => k.zoom = c, 3 => k.jump = c, 4 => k.focus = c, 5 => k.move_pane = c, 6 => k.go = c, 7 => k.send = c, 8 => k.back = c, _ => k.pin = c }
 }
 
 /// One line of `[keys]`. An empty text turns the key off.
@@ -230,7 +264,7 @@ priv fn bind(e: toml.Entry, text: str, old: pulse.keys.Keys, turkish: bool, mut 
 /// Two jobs on one key: the first one in the list gets it.
 priv fn clash(turkish: bool, mut r: Reading) {
     let k = r.set.keys
-    for (a, b) in [(0u64, 1u64), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3), (0, 8), (1, 8), (2, 8), (3, 8), (4, 5), (6, 7)] {
+    for (a, b) in [(0u64, 1u64), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3), (0, 8), (1, 8), (2, 8), (3, 8), (0, 9), (1, 9), (2, 9), (3, 9), (8, 9), (4, 5), (6, 7)] {
         if slot(k, a) is .None || slot(k, a) != slot(k, b) { continue }
         let (x, y) = (KEY_NAMES[a], KEY_NAMES[b])
         r.faults.push(if turkish { "pulse.toml: $x ve $y aynı tuşta, $x çalışır" } else { "pulse.toml: $x and $y share a key, $x wins" })
@@ -442,6 +476,8 @@ const TEMPLATE_TR: str = r##"# Pulse ayarları. Kaydedince hemen uygulanır, Pul
 #latest_news = "alt+j"
 # Askıya alınan programı geri getirir ("Geri getir" düğmesi görünürken).
 #bring_back = "ctrl+shift+z"
+# Yalnız açılır uçbirimde: odak başka yere gidince de ekranda kalsın (raptiye).
+#pin = "ctrl+shift+p"
 
 # Bunlar ok tuşlarıyla birlikte basılır.
 #focus = "alt"
@@ -450,6 +486,14 @@ const TEMPLATE_TR: str = r##"# Pulse ayarları. Kaydedince hemen uygulanır, Pul
 # Bunlar 1-9 ile birlikte basılır.
 #workspace = "alt"
 #send = "alt+shift"
+
+# Açılır uçbirim: "pulse toggle" ile ekranın tepesinden iner (KDE'de F12).
+[drop_down]
+# Oturum açınca gizli olarak başlasın mı? Kapalıysa "pulse toggle" da yeni bir tane başlatmaz.
+#enabled = true
+# Ekranın yüzde kaçını kaplasın. width 30 ile 100, height 20 ile 100 arası.
+#width = 100
+#height = 50
 "##
 
 const TEMPLATE: str = r##"# Pulse settings. They apply as soon as you save, no restart needed.
@@ -503,6 +547,8 @@ const TEMPLATE: str = r##"# Pulse settings. They apply as soon as you save, no r
 #latest_news = "alt+j"
 # Brings a suspended program back, while the "Bring back" button shows.
 #bring_back = "ctrl+shift+z"
+# Only in the drop-down: stay when the focus goes elsewhere (the pin).
+#pin = "ctrl+shift+p"
 
 # Held together with the arrows.
 #focus = "alt"
@@ -511,6 +557,14 @@ const TEMPLATE: str = r##"# Pulse settings. They apply as soon as you save, no r
 # Held together with 1 to 9.
 #workspace = "alt"
 #send = "alt+shift"
+
+# The drop-down: comes down from the top of the screen with "pulse toggle" (F12 on KDE).
+[drop_down]
+# Start it hidden at login? When off, "pulse toggle" does not start one either.
+#enabled = true
+# Its share of the screen in percent. width from 30 to 100, height from 20 to 100.
+#width = 100
+#height = 50
 "##
 
 test "an empty file and the files Pulse writes give the defaults" {
@@ -630,4 +684,20 @@ test "max_fps takes 0 or a sensible rate, and keeps the old one otherwise" {
         let r = read(bad, Settings { max_fps: 90 }, false)
         assert r.set.max_fps == 90 && r.faults.len() == 1
     }
+}
+
+test "the drop-down takes percentages within bounds, and says so when they are not" {
+    let r = read("[drop_down]\nenabled = false\nwidth = 60\nheight = 100", Settings {}, false)
+    assert r.faults.len() == 0 && !r.set.drop_down && r.set.drop_width == 60 && r.set.drop_height == 100
+    let d = read("", Settings {}, false).set
+    assert d.drop_down && d.drop_width == 100 && d.drop_height == 50
+    let old = Settings { drop_width: 70, drop_height: 40 }
+    let bad = read("[drop_down]\nenabled = 1\nwidth = 29\nheight = 101\ncolor = 2", old, true)
+    assert bad.faults.len() == 4 && bad.set.drop_width == 70 && bad.set.drop_height == 40 && bad.set.drop_down
+    assert bad.faults[1].starts_with("pulse.toml, satır 3:")
+}
+
+test "the pin key is set like the others and does not share one" {
+    assert read("[keys]\npin = \"f9\"", Settings {}, false).set.keys.pin == pulse.keys.chord("f9", false)
+    assert read("[keys]\npin = \"alt+q\"", Settings {}, false).faults.len() == 1
 }

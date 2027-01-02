@@ -44,6 +44,10 @@ struct App {
     closing: bool = false
     /// The window's opening, until it is over or someone types.
     dawn: Option<pulse.dawn.Dawn> = .None
+    /// Set in the drop-down's process only.
+    drop: Option<pulse.drop.Drop> = .None
+    /// The picture of the drop-down's last pane, which leaves the screen with it.
+    husk: Option<pulse.pane.Pane> = .None
     /// The user's own effects, and what is wrong with the settings file.
     book: pulse.book.Book = pulse.book.Book {}
     said: Vec<str> = []
@@ -107,7 +111,9 @@ struct Shells { lines: Vec<pulse.pane.Line> = [], leaving: Vec<std.sys.Thread<bo
 fn App.area(app: App) -> ui.Rect {
     let strip = if app.digest.any() { pulse.digest.STRIP_H } else { 0.0 }
     let top = app.frame.top()
-    ui.Rect.new(0.0, top, app.frame.w, std.num.max(app.frame.h - strip - top, 0.0))
+    // The drop-down's line rests under the panes.
+    let foot = if app.drop is .Some(_) { pulse.drop.FOOT } else { 0.0 }
+    ui.Rect.new(0.0, top, app.frame.w, std.num.max(app.frame.h - strip - top - foot, 0.0))
 }
 
 /// The workspace a pane is in.
@@ -228,8 +234,10 @@ fn close_pane(mut app: App, mut shells: Shells, mut sh: ui.Window, id: u64, now:
     for p in app.panes { if p.shown && p.id != id { from.push(Slide { id: p.id, from: p.at, to: p.at }) } }
     let ghost: Option<pulse.ghost.Ghost> = .None
     let desk = app.desk
+    // The drop-down outlives its last pane, whose picture leaves the screen with it.
+    let last = app.panes.len() == 1 && app.drop is .Some(_)
     // The last pane takes the window with it.
-    if app.panes.len() == 1 {
+    if app.panes.len() == 1 && !last {
         app.last_look(now)
     } else if app.index(id) is .Some(i) && app.panes[i].shown && app.spec(app.set.close_pane) is .Some(spec) {
         if app.panes[i].state.has_pending_snapshot() { app.panes[i].state.flush_snapshot() }
@@ -242,7 +250,11 @@ fn close_pane(mut app: App, mut shells: Shells, mut sh: ui.Window, id: u64, now:
     for d in mut app.desks { d.close(id) }
     if app.index(id) is .Some(i) {
         app.panes[i].state.release_gpu_media(mut sh)
-        let _ = app.panes.try_remove(i)
+        let gone = app.panes.try_remove(i)
+        if last {
+            app.husk = move gone
+            if app.drop is .Some(was) { let d = was; d.hide(); app.drop = .Some(d) }
+        }
     }
     for i in 0..shells.lines.len() {
         if shells.lines[i].id != id { continue }
@@ -250,6 +262,13 @@ fn close_pane(mut app: App, mut shells: Shells, mut sh: ui.Window, id: u64, now:
         break
     }
     if app.tiles.count() == 0 && nearest_used(app) is .Some(n) { app.bring(n) }
+    // The next show begins anew: first workspace, home folder.
+    if last {
+        app.bring(0)
+        app.cwd = ""
+        app.title = ""
+        app.digest.clear()
+    }
     app.settle(now, mut actions)
     app.gone = .None
     app.slides = []
@@ -362,30 +381,52 @@ fn App.tabs(app: App) -> Vec<pulse.frame.Tab> {
 
 priv fn draw(app: App, mut v: ui.View<u8>) {
     let black = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0, 1.0)), clip_children: true })
-    let many = app.tiles.count() > 1
-    v.stack("root", ui.Box.fill().with_style(black)) { mut v =>
-        if app.farewell is .Some(g) && app.closing {
-            pulse.ghost.draw(g, [], 0, mut v)
-            return
-        }
-        for p in app.panes {
-            if !p.shown { continue }
-            let edge: Option<ui.Color> = if !many { .None } else if app.target == .Some(p.id) { .Some(ui.Color.from_rgb(0xFF5A68, 1.0)) }
-                else if p.id == app.tiles.focus { .Some(ui.Color.from_rgb(pulse.theme.BLOOD, 0.85)) } else { .Some(ui.Color.from_rgb(0x242424, 1.0)) }
-            pulse.pane.draw(p, app.place(p), app.kit.pt, edge, pulse.keys.label(app.set.keys.back), app.menu.turkish, mut v)
-        }
-        if app.gone is .Some(g) {
-            if app.veil {
-                let dark = 1.0 - pulse.motion.ease(.InOut, pulse.motion.through(g.t, 0.35, 0.9))
-                let shade = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0, dark)) })
-                v.col("veil", ui.Box.fill().with_style(shade)) { mut _v => }
-            }
-            v.col("gone", ui.Box { h: .Fill, pad: ui.Insets { left: g.area.x, top: g.area.y, right: 0.0, bottom: 0.0 } }) { mut v => pulse.ghost.draw(g, [], 0, mut v) }
-        }
-        pulse.digest.draw(app.digest, app.frame.w, app.frame.h, mut v)
-        pulse.menu.draw(app.menu, app.set.keys, mut v)
-        if app.ask is .Some(a) { pulse.paste.draw(a, app.frame.w, app.frame.h, app.kit.face, app.menu.turkish, mut v) }
-        pulse.frame.draw(app.frame, app.tabs(), mut v)
-        if app.dawn is .Some(d) { pulse.dawn.draw(d, app.frame.w, app.frame.h, mut v) }
+    let .Some(d) = app.drop else {
+        v.stack("root", ui.Box.fill().with_style(black)) { mut v => content(app, mut v) }
+        return
     }
+    // Whatever is not painted here is see-through. The terminal hangs from the line, so it comes
+    // down from above the screen.
+    let (w, h) = (app.frame.w, app.frame.h)
+    let down = h * pulse.drop.reveal(d.p)
+    let clip = v.style(ui.Style { clip_children: true })
+    let top = v.style(ui.Style { overlay: true })
+    v.stack("drop", ui.Box.fill()) { mut v =>
+        if down > 0.0 {
+            v.col("pull", ui.Box { style: clip, h: .Fixed { pt: down }, justify: .End }) { mut v =>
+                v.stack("root", ui.Box { style: black, w: .Fill, h: .Fixed { pt: h } }) { mut v => content(app, mut v) }
+            }
+        }
+        v.col("line", ui.Box.fill().with_style(top)) { mut v =>
+            v.canvas("beat", ui.Size { w, h }, |mut c, _| pulse.drop.paint(d, w, h, mut c))
+        }
+    }
+}
+
+priv fn content(app: App, mut v: ui.View<u8>) {
+    let many = app.tiles.count() > 1
+    if app.farewell is .Some(g) && app.closing {
+        pulse.ghost.draw(g, [], 0, mut v)
+        return
+    }
+    if app.panes.len() == 0 && app.husk is .Some(p) { pulse.pane.draw(p, p.at, app.kit.pt, .None, "", app.menu.turkish, mut v) }
+    for p in app.panes {
+        if !p.shown { continue }
+        let edge: Option<ui.Color> = if !many { .None } else if app.target == .Some(p.id) { .Some(ui.Color.from_rgb(0xFF5A68, 1.0)) }
+            else if p.id == app.tiles.focus { .Some(ui.Color.from_rgb(pulse.theme.BLOOD, 0.85)) } else { .Some(ui.Color.from_rgb(0x242424, 1.0)) }
+        pulse.pane.draw(p, app.place(p), app.kit.pt, edge, pulse.keys.label(app.set.keys.back), app.menu.turkish, mut v)
+    }
+    if app.gone is .Some(g) {
+        if app.veil {
+            let dark = 1.0 - pulse.motion.ease(.InOut, pulse.motion.through(g.t, 0.35, 0.9))
+            let shade = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0, dark)) })
+            v.col("veil", ui.Box.fill().with_style(shade)) { mut _v => }
+        }
+        v.col("gone", ui.Box { h: .Fill, pad: ui.Insets { left: g.area.x, top: g.area.y, right: 0.0, bottom: 0.0 } }) { mut v => pulse.ghost.draw(g, [], 0, mut v) }
+    }
+    pulse.digest.draw(app.digest, app.frame.w, app.frame.h, mut v)
+    pulse.menu.draw(app.menu, app.set.keys, mut v)
+    if app.ask is .Some(a) { pulse.paste.draw(a, app.frame.w, app.frame.h, app.kit.face, app.menu.turkish, mut v) }
+    pulse.frame.draw(app.frame, app.tabs(), mut v)
+    if app.dawn is .Some(d) { pulse.dawn.draw(d, app.frame.w, app.frame.h, mut v) }
 }

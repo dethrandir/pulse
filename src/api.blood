@@ -82,6 +82,15 @@ pub fn open(sh: ui.Window) -> Api needs { ui.WindowHost, std.os.Libc, std.sys.En
     a
 }
 
+/// Takes in callers on a socket that already listens.
+pub fn adopt(sh: ui.Window, move door: std.os.Fd, path: str) -> Api needs { ui.WindowHost, std.os.Libc } {
+    let a = Api { path: path.clone() }
+    let _ = try { std.os.set_nonblocking(door)?; true } catch { std.os.Errno { .. } => false }
+    a.wake = sh.watch_fd(door.borrow().raw_fd(), WAKE)
+    a.door.push(move door)
+    a
+}
+
 pub fn none() -> Api { Api {} }
 
 pub fn close(move a: Api) needs { ui.WindowHost, std.os.Libc } {
@@ -136,7 +145,12 @@ pub fn Api.hear(mut a: Api, sh: ui.Window, now: u64) -> Vec<Call> needs { ui.Win
         if !a.clients[i].listens {
             let said = read_line(a.clients[i].got.view_of(), gone)
             if said is .Some(c) {
-                if c.call == "watch" && !gone { a.clients[i].listens = true } else { calls.push(c.clone()); gone = true }
+                if c.call == "watch" && !gone { a.clients[i].listens = true } else {
+                    // Whoever toggles the drop-down waits to hear that it arrived.
+                    if c.call == "toggle" || c.call == "show" { let _ = try { std.os.send(a.clients[i].fd, std.bytes.of_str("ok\n"))? } catch { std.os.Errno { .. } => 0 } }
+                    calls.push(c.clone())
+                    gone = true
+                }
             } else if now - std.num.min(now, a.clients[i].since) > PATIENCE_NS { gone = true }
         }
         if gone {
@@ -177,6 +191,8 @@ const HELP: str = r##"pulse                      open a terminal
 pulse notify TEXT          show a message
 pulse status STATE [TEXT]  report working, waiting, done, failed or clear
 pulse watch                print events from every window as lines of JSON
+pulse toggle               show or hide the drop-down
+pulse --drop-down          start the drop-down; with --hidden it waits out of sight
 "##
 
 /// Runs a subcommand, or `.None` when the arguments ask for a window.

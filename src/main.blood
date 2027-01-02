@@ -10,7 +10,8 @@ const REST_MS: u64 = 60000
 const FLOOD: u64 = 262144
 
 /// `--shot FILE` renders without a window and exits. `--bar` keeps the header bar in view. `--type TEXT` runs a line in the shell first.
-struct Options { shot: Option<str> = .None, typed: Option<str> = .None, bar: bool = false }
+/// `--drop-down` is the drop-down of the session, and with `--hidden` it starts out of sight.
+struct Options { shot: Option<str> = .None, typed: Option<str> = .None, bar: bool = false, drop: bool = false, hidden: bool = false }
 
 const SHOT_NS: u64 = 3000000000
 /// A shot is taken earlier when an effect is running, so the effect is in it.
@@ -21,6 +22,8 @@ priv fn options(args: [str]) -> Options {
     let o = Options {}
     for i in 0..args.len() {
         if args[i] == "--bar" { o.bar = true }
+        if args[i] == "--drop-down" { o.drop = true }
+        if args[i] == "--hidden" { o.hidden = true }
         if i + 1 >= args.len() { break }
         if args[i] == "--shot" { o.shot = .Some(args[i + 1].clone()) }
         if args[i] == "--type" { o.typed = .Some(args[i + 1].clone()) }
@@ -293,14 +296,27 @@ priv fn xdg_open(address: str) needs { std.sys.Process } {
     let _ = try { std.sys.Process.run_status(cmd)?; true } catch { std.sys.IoError { .. } => false }
 }
 
-priv fn run(opts: Options) -> u8
-    needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Process, std.sys.Threads, std.sys.Env, std.sys.Fs, std.sys.Clock, pulse.frame.FrameSys, pulse.alert.RaiseSys, pulse.api.SelfSys, ui.terminal.KittyTransferSys, pulse.watch.NotifySys, pulse.gpu.GpuSys }
+/// `door` holds the claim of the drop-down, and nothing for a normal window.
+priv fn run(opts: Options, move door: Vec<pulse.drop.Claim>) -> u8
+    needs { ui.WindowHost, ui.WaylandHost, pty.PtySys, std.os.Libc, std.sys.Process, std.sys.Threads, std.sys.Env, std.sys.Fs, std.sys.Clock, pulse.frame.FrameSys, pulse.alert.RaiseSys, pulse.api.SelfSys, ui.terminal.KittyTransferSys, pulse.watch.NotifySys, pulse.gpu.GpuSys }
 {
     let mode: ui.SurfaceMode = if opts.shot is .Some(_) { .Headless { scale: .Retina2x } } else { .Standard { start_hidden: true, min_w_pt: 240.0, min_h_pt: 140.0 } }
     let unset = pulse.gpu.ours()
     if opts.shot is .None { pulse.gpu.defer() }
-    let sh = ui.Window.open(960.0, 600.0, "Pulse", ui.tokens.Theme.Dark, mode)
-    if !sh.is_open() { return 1 }
+    let sh = if opts.drop {
+        // Along the top edge until the first show says how large and on which screen.
+        let hidden: ui.SurfaceMode = .FloatingPanel { start_hidden: true }
+        let along = ui.WaylandOptions { layer: .Some(.Top), top: .Some(0), left: .Some(0), right: .Some(0), keyboard: .OnDemand }
+        ui.Window.open_layer(960.0, 400.0, "Pulse drop down", ui.tokens.Theme.Dark, hidden, along)
+    } else {
+        ui.Window.open(960.0, 600.0, "Pulse", ui.tokens.Theme.Dark, mode)
+    }
+    // Without layer-shell the window would be an ordinary one, which is not what was asked for.
+    if !sh.is_open() || (opts.drop && !sh.uses_layer_shell()) {
+        for c in move door { pulse.drop.refuse(move c) }
+        sh.close()
+        return 1
+    }
     let program = std.sys.Env.var("SHELL") ?? "/bin/sh"
     let home = std.sys.Env.var("HOME") ?? "/"
     let start = pulse.shell.launch(program, home)
@@ -317,6 +333,13 @@ priv fn run(opts: Options) -> u8
         }
     }
     let api = if opts.shot is .None { pulse.api.open(sh) } else { pulse.api.none() }
+    let ctl = pulse.api.none()
+    let held: Vec<std.os.Fd> = []
+    for c in move door {
+        let pulse.drop.Claim { lock, door: listening, paths } = move c
+        pulse.api.close(std.mem.replace(mut ctl, pulse.api.adopt(sh, move listening, paths.door)))
+        held.push(move lock)
+    }
     let kit = pulse.pane.Kit { cell: metrics(sh, face, set.size), pt: set.size, face, program, home, start, socket: api.path.clone(), media: ui.terminal.KittyTransferLimits.local_with_tmpdir(std.sys.Env.var("TMPDIR")) }
     let menu = pulse.menu.new(turkish)
     let app = App { tiles: pulse.tiles.new(), desks: no_desks(), digest: pulse.digest.new(), window: api.window, kit, frame: pulse.frame.new(960.0, 600.0), menu, set }
@@ -327,21 +350,30 @@ priv fn run(opts: Options) -> u8
     app.slow = slow_of(std.sys.Env.var("PULSE_EFFECT_SLOW") ?? "")
     // Asked for while hidden, so the compositor's own title bar never appears.
     app.frame.claim(sh.host_handle())
-    if opts.shot is .None { let _ = sh.set_visible(true) }
+    if opts.drop {
+        let d = pulse.drop.new(app.slow)
+        if !opts.hidden { d.show(std.sys.Clock.now()) }
+        app.drop = .Some(d)
+        app.frame.drop = true
+        app.awake = false
+        app.frame.awake = false
+    } else if opts.shot is .None { let _ = sh.set_visible(true) }
     app.bar = opts.bar
     let _ = app.frame.pin(app.bar || app.set.top_bar, 0)
     if opts.shot is .Some(_) { app.frame.own = true }
-    if opts.shot is .None && !app.set.calm { if pulse.dawn.kind(app.set.open_window) is .Some(kind) { app.dawn = .Some(pulse.dawn.Dawn { kind, slow: app.slow }) } }
+    if opts.shot is .None && !opts.drop && !app.set.calm { if pulse.dawn.kind(app.set.open_window) is .Some(kind) { app.dawn = .Some(pulse.dawn.Dawn { kind, slow: app.slow }) } }
 
     let shells = Shells {}
     // The shells must be closed even when the session fails, so errors stop here.
     let alerts = pulse.alert.new()
     let guard: Vec<std.sys.Thread<bool>> = []
-    let result = try serve(opts, faults, mut file, mut api, mut shells, mut alerts, mut app, mut guard, mut sh)
+    let result = try serve(opts, faults, mut file, mut api, mut ctl, mut shells, mut alerts, mut app, mut guard, mut sh)
     alerts.withdraw(.None)
     if alerts.any() { std.sys.Clock.sleep(std.time.millis(LAST_WORD_MS)) }
     for p in mut app.panes { p.state.release_gpu_media(mut sh) }
     pulse.api.close(move api)
+    pulse.api.close(move ctl)
+    for f in move held { std.os.close_quiet(move f) }
     sh.close()
     let Shells { lines, leaving } = move shells
     for line in move lines { pulse.pane.leave(move line, mut leaving) }
@@ -354,7 +386,7 @@ priv fn run(opts: Options) -> u8
     code
 }
 
-priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mut api: pulse.api.Api, mut shells: Shells, mut alerts: pulse.alert.Alerts, mut app: App, mut guard: Vec<std.sys.Thread<bool>>, mut sh: ui.Window)
+priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mut api: pulse.api.Api, mut ctl: pulse.api.Api, mut shells: Shells, mut alerts: pulse.alert.Alerts, mut app: App, mut guard: Vec<std.sys.Thread<bool>>, mut sh: ui.Window)
     needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Process, std.sys.Threads, std.sys.Fs, std.sys.Clock, pulse.frame.FrameSys, pulse.alert.RaiseSys, ui.terminal.KittyTransferSys, pulse.watch.NotifySys, pulse.gpu.GpuSys } fails { std.sys.IoError }
 {
     let scene = ui.Scene.open<u8>(512, 960.0, 600.0)
@@ -370,13 +402,16 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
     let typed = false
     let meter = pulse.meter.new(app.meter)
     let open = true
+    // Whether the drop-down has a surface on screen. A normal window is always there.
+    let mapped = false
     // A picture without a window has its GPU from the start.
     let drawable = opts.shot is .Some(_)
-    if !open_pane(mut app, mut shells, sh, started, mut asked) { fail std.sys.IoError { kind: .Invalid, path: app.kit.program.clone() } }
+    // The drop-down starts its shell when it first comes down, at the size it then has.
+    if app.drop is .None && !open_pane(mut app, mut shells, sh, started, mut asked) { fail std.sys.IoError { kind: .Invalid, path: app.kit.program.clone() } }
     app.said = faults.clone()
     complain(mut app, sh, started, mut asked)
 
-    while open && app.panes.len() > 0 && sh.is_open() {
+    while open && (app.panes.len() > 0 || app.drop is .Some(_)) && sh.is_open() {
         let now = std.sys.Clock.now()
         if !drawable {
             match pulse.gpu.poll(sh.host_handle()) {
@@ -390,7 +425,7 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
             shells.lines[0].send(std.bytes.of_str("$text\r"))
         }
         // All panes together take in at most 1 MB before drawing.
-        let most = FLOOD / app.panes.len()
+        let most = FLOOD / std.num.max(app.panes.len(), 1)
         let flooded = false
         let ended: Option<u64> = .None
         for n in 0..shells.lines.len() {
@@ -416,6 +451,14 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
             continue
         }
         for c in api.hear(sh, now) { answer(c, mut app, sh, now, mut asked) }
+        for c in ctl.hear(sh, now) {
+            if app.drop is .Some(was) {
+                let d = was
+                if c.call == "toggle" { d.toggle(now) }
+                if c.call == "show" { d.show(now) }
+                app.drop = .Some(d)
+            }
+        }
         let restless = eye.restless(watched(file, app.book).view_of(), now)
         if file.changed(now) is .Some(text) {
             apply(text, mut app, mut sh, now, mut asked)
@@ -434,15 +477,18 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
         for w in std.mem.replace(mut app.wishes, []) { alerts.raise(w, sh, app.menu.turkish) }
         for c in alerts.hear(mut rx, mut shells.leaving) {
             pulse.alert.come_forward(sh.host_handle(), c.token)
+            if app.drop is .Some(was) { let d = was; d.show(now); app.drop = .Some(d) }
             if app.index(c.pane) is .Some(_) { visit(c.pane, mut app, now, mut asked) }
         }
         pulse.pane.sweep(mut shells.leaving)
         for id in app.leftovers() { close_pane(mut app, mut shells, mut sh, id, now, mut asked) }
         name_window(mut app, sh)
 
-        if app.frame.own && app.frame.step(now) { app.dirty = true }
-        if app.digest.step(app.frame.w, now) { app.dirty = true }
-        if app.menu.step(now) { app.dirty = true }
+        // Out of sight nothing is drawn, so nothing that only shows has to move.
+        let visible = app.drop is .None || mapped
+        if visible && app.frame.own && app.frame.step(now) { app.dirty = true }
+        if visible && app.digest.step(app.frame.w, now) { app.dirty = true }
+        if visible && app.menu.step(now) { app.dirty = true }
         // While output pours in, reading goes on until the next frame is due.
         let mhz = pulse.gpu.refresh(sh.host_handle())
         pace.follow(mhz, app.set.max_fps)
@@ -457,6 +503,16 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
             moving = true
             if app.gone is .None { app.slides = [] }
         }
+        if app.drop is .Some(was) {
+            let d = was
+            if d.flee(now) { app.dirty = true }
+            // The clock waits for the GPU, so that a cold start is seen too.
+            if mapped && drawable {
+                if d.step(now, app.set.calm) { app.dirty = true }
+                if d.moving() { moving = true }
+            }
+            app.drop = .Some(d)
+        }
         if app.dawn is .Some(was) {
             let d = was
             let going = d.step(now)
@@ -468,13 +524,13 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
             if p.haunt(now) && p.shown { app.dirty = true; if p.ghost is .Some(_) { moving = true } }
             if p.effect.step(now) && p.shown { app.dirty = true }
             if p.effect.ms > SHOT_EFFECT_MS { shot_now = true }
-            if !p.shown { continue }
+            if !p.shown || !visible { continue }
             if p.effect.moving() { moving = true }
             if hold is .None && p.state.has_pending_snapshot() { p.state.flush_snapshot() }
             if drawable && hold is .None && p.state.has_pending_media_sync() { p.state.sync_gpu_media(mut sh) }
             if p.state.dirty { app.dirty = true; p.state.dirty = false }
         }
-        if drawable && hold is .None && (app.dirty || sh.has_pending_submit()) {
+        if visible && drawable && hold is .None && (app.dirty || sh.has_pending_submit()) {
             let kind = ui.engine.FrameKind.Idle
             if app.dirty {
                 app.dirty = false
@@ -499,16 +555,40 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
             break
         }
         // With nothing that goes by the clock, only news wakes the window.
-        let idle = if restless || opts.typed is .Some(_) || opts.shot is .Some(_) || sh.has_pending_submit() || app.timed() || shells.leaving.len() > 0 || api.waiting() { FALLBACK_MS } else { REST_MS }
+        let timed = visible && (app.timed() || sh.has_pending_submit())
+        let idle = if restless || opts.typed is .Some(_) || opts.shot is .Some(_) || timed || shells.leaving.len() > 0 || api.waiting() || ctl.waiting() { FALLBACK_MS } else { REST_MS }
         let step = pace.step_ms()
-        let wait = if flooded { 0 } else if moving { step } else { std.num.min(app.digest.due(step) ?? idle, app.frame.due(now, step) ?? idle) }
-        if hold is .Some(ms) { wait = std.num.min(wait, ms) }
+        let wait = if flooded { 0 } else if !visible { idle } else if moving { step } else { std.num.min(app.digest.due(step) ?? idle, app.frame.due(now, step) ?? idle) }
+        if hold is .Some(ms) { if visible { wait = std.num.min(wait, ms) } }
         if !drawable { wait = std.num.min(wait, 2) }
         for i in 0..app.panes.len() {
             if shells.lines[i].wake is .None { wait = std.num.min(wait, 4) }
-            if app.panes[i].shown && app.panes[i].state.next_tick_deadline_ns(now) is .Some(at) {
+            if visible && app.panes[i].shown && app.panes[i].state.next_tick_deadline_ns(now) is .Some(at) {
                 wait = std.num.min(wait, if at <= now { 0 } else { (at - now) / 1000000 + 1 })
             }
+        }
+        // The surface comes and goes last, so that what it brings is read before the next frame.
+        if app.drop is .Some(was) {
+            let d = was
+            if d.due(now) is .Some(ms) { wait = std.num.min(wait, ms) }
+            if mapped && !d.seen() {
+                let _ = sh.set_visible(false)
+                mapped = false
+                st = Hand {}
+                app.put_away(mut sh)
+                wait = 0
+            } else if d.want && (!mapped || d.again) {
+                // On screen but without the keyboard: only a new surface gets it.
+                if mapped { let _ = sh.set_visible(false) }
+                let _ = pulse.frame.place(sh.host_handle(), app.set.drop_width, app.set.drop_height)
+                let _ = sh.set_visible(true)
+                mapped = true
+                d.again = false
+                app.husk = .None
+                app.dirty = true
+                wait = 0
+            }
+            app.drop = .Some(d)
         }
         let into = std.buf.slice_mut<ui.engine.HostEvent>(mut evs, 0, EVENTS)
         let n = sh.poll(wait, mut into)
@@ -517,11 +597,24 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
             let ev = evs.get(i)
             if ev.kind == pulse.pane.event_kind() || ev.kind == pulse.api.event_kind() { continue }
             if ev.kind != ui.engine.EV_MOVE { pace.touched() }
+            // The compositor took the surface away, as when its screen is unplugged.
+            if ev.kind == ui.EV_HIDDEN {
+                if app.drop is .Some(was) {
+                    let d = was
+                    d.hide()
+                    d.p = 0.0
+                    app.drop = .Some(d)
+                    mapped = false
+                    app.put_away(mut sh)
+                }
+                continue
+            }
             let wish = handle(ev, mut app, mut scene, mut sh, mut tracker, mut st, at, mut asked)
             perform(mut asked, mut app, mut shells, sh, at)
             match wish {
                 .None => {}
                 .Quit => { open = false; break }
+                .Hide => if app.drop is .Some(was) { let d = was; d.hide(); app.drop = .Some(d) }
                 // A window without room or processes to spare keeps the panes it has.
                 .Open => { let _ = open_pane(mut app, mut shells, sh, at, mut asked) }
                 .Settings => if file.create(app.menu.turkish) { xdg_open(file.path) } else {
@@ -535,14 +628,35 @@ priv fn serve(opts: Options, faults: Vec<str>, mut file: pulse.settings.File, mu
                 }
             }
         }
+        // A new pane takes the size the events have just told.
+        if mapped && app.panes.len() == 0 && app.drop is .Some(was) && was.want {
+            if !open_pane(mut app, mut shells, sh, std.sys.Clock.now(), mut asked) {
+                let d = was
+                d.hide()
+                app.drop = .Some(d)
+            }
+            perform(mut asked, mut app, mut shells, sh, std.sys.Clock.now())
+        }
     }
     // The shells end now. Only the window stays for its last moment.
-    if !open && app.panes.len() > 0 && opts.shot is .None { app.last_look(std.sys.Clock.now()) }
+    if !open && app.panes.len() > 0 && opts.shot is .None && app.drop is .None { app.last_look(std.sys.Clock.now()) }
     while shells.lines.len() > 0 {
         if move shells.lines.try_remove(0) is .Some(line) { pulse.pane.leave(move line, mut shells.leaving) }
     }
     if opts.shot is .None { linger(mut app, mut scene, mut guard, mut sh, mut evs) }
     scene.close()
+}
+
+/// Forgets what only a surface on screen has: where the pointer was, an open menu, pictures in
+/// motion.
+priv fn App.put_away(mut app: App, mut sh: ui.Window) needs { ui.WindowHost } {
+    app.frame.let_go()
+    app.menu.open = false
+    app.gone = .None
+    app.slides = []
+    app.veil = false
+    app.husk = .None
+    let _ = sh.set_cursor(.Text)
 }
 
 priv fn watched(file: pulse.settings.File, book: pulse.book.Book) -> Vec<str> {
@@ -590,11 +704,16 @@ priv fn linger(mut app: App, mut scene: ui.Scene<u8>, mut guard: Vec<std.sys.Thr
 }
 
 pub fn main() -> u8 {
-    provide { pulse.frame.FrameSys, pulse.alert.RaiseSys, pulse.api.SelfSys, ui.terminal.KittyTransferSys, ui.WindowHost, pulse.watch.NotifySys, pulse.gpu.GpuSys, pty.PtySys, std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.FsSys, std.sys.SystemProcess, std.sys.Threads.Live, std.sys.Clock.Live } {
+    provide { pulse.frame.FrameSys, pulse.alert.RaiseSys, pulse.api.SelfSys, ui.terminal.KittyTransferSys, ui.WindowHost, ui.WaylandHost, pulse.watch.NotifySys, pulse.gpu.GpuSys, pty.PtySys, std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.FsSys, std.sys.SystemProcess, std.sys.Threads.Live, std.sys.Clock.Live } {
         std.sys.Process.ignore_sigpipe()
         let args = std.os.args()
         if pulse.api.command(args) is .Some(code) { return code }
+        if args.len() > 0 && args[0] == "toggle" { return pulse.drop.toggle() }
         let opts = options(args)
-        run(opts)
+        if !opts.drop { return run(opts, []) }
+        match move pulse.drop.claim(opts.hidden) {
+            .Serve(claim) => run(opts, [move claim])
+            .Done(code) => code
+        }
     }
 }
