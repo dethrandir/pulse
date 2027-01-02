@@ -38,10 +38,10 @@ jobs:
             libcairo2-dev libxcb1-dev libxcb-randr0-dev \
             libharfbuzz-dev libfontconfig1-dev libfreetype-dev libdbus-1-dev
           curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/llvm-archive-keyring.gpg
-          echo "deb [signed-by=/usr/share/keyrings/llvm-archive-keyring.gpg] https://apt.llvm.org/jammy/ llvm-toolchain-jammy-18 main" | sudo tee /etc/apt/sources.list.d/llvm-18.list >/dev/null
+          echo "deb [signed-by=/usr/share/keyrings/llvm-archive-keyring.gpg] https://apt.llvm.org/jammy/ llvm-toolchain-jammy-19 main" | sudo tee /etc/apt/sources.list.d/llvm-19.list >/dev/null
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang-18 lld-18
-          sudo ln -sf /usr/bin/ld.lld-18 /usr/local/bin/ld.lld
+          sudo apt-get install -y --no-install-recommends clang-19 lld-19
+          sudo ln -sf /usr/bin/ld.lld-19 /usr/local/bin/ld.lld
       - name: Install Blood 0.0.28 and wgpu-native v29.0.1.1
         env:
           WGPU_INSTALL_SYSTEM: "1"
@@ -50,7 +50,7 @@ jobs:
           bash tools/linux/install-wgpu.sh "${{ matrix.arch }}"
       - name: Check, test, and build release binary
         env:
-          PULSE_CLANG: clang-18
+          PULSE_CLANG: clang-19
         run: |
           export BLOOD_CC="$PWD/tools/linux/cc-wrapper.sh"
           blood check
