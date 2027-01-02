@@ -7,6 +7,11 @@ set -eu
 
 cc="${PULSE_CLANG:-clang}"
 
+c23_flag=-std=c23
+if ! "$cc" -std=c23 -x c -fsyntax-only /dev/null >/dev/null 2>&1; then
+    c23_flag=-std=c2x
+fi
+
 n=$#
 i=0
 while [ "$i" -lt "$n" ]; do
@@ -15,6 +20,10 @@ while [ "$i" -lt "$n" ]; do
     i=$((i + 1))
     case "$a" in
         -Wl,-rpath,/usr/local/lib|-Wl,-rpath=/usr/local/lib)
+            continue
+            ;;
+        -std=c23)
+            set -- "$@" "$c23_flag"
             continue
             ;;
     esac
